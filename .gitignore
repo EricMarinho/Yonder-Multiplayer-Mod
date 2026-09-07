@@ -1,0 +1,21 @@
+# Pastas de build e compilação geradas pelo Visual Studio
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+# Arquivos de usuário do Visual Studio
+*.suo
+*.user
+*.userprefs
+*.csproj.user
+*.sln.docstates
+
+# Arquivos de cache e temporários do sistema
+.vs/
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.pidb
+*.unityproj
