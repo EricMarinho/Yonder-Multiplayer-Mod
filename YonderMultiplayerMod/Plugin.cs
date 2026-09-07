@@ -1,21 +1,219 @@
 ﻿using BepInEx;
+using System;
 using UnityEngine;
+using YonderMultiplayerMod.Core;
 
 [BepInPlugin("com.seuusuario.yondermultiplayer", "Yonder Multiplayer Mod", "1.0.0")]
 public class Plugin : BaseUnityPlugin
 {
+    private float _nextDiagTime;
+    private IInputSource _p1Source;
+    private IInputSource _p2Source;
+    private P2JoinWatcher _p2Watcher;
+
     private void Awake()
     {
         // Este método roda assim que o jogo inicia e carrega o mod
         Logger.LogInfo("O mod do Yonder foi carregado com sucesso!");
+
+        try
+        {
+            string unityVer = Application.unityVersion;
+            string pluginName = Info.Metadata.Name;
+            string pluginVer = Info.Metadata.Version.ToString();
+            string guid = Info.Metadata.GUID;
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] Awake - {0} v{1} ({2}) | Unity {3}", pluginName, pluginVer, guid, unityVer));
+        }
+        catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] Awake unityVersion log falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
+
+        try
+        {
+            string bepinRoot = BepInEx.Paths.BepInExRootPath;
+            string pluginPath = BepInEx.Paths.PluginPath;
+            string processName = BepInEx.Paths.ProcessName;
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] BepInEx Paths - root={0} | plugins={1} | process={2}", bepinRoot, pluginPath, processName));
+        }
+        catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] BepInEx Paths indisponivel: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
+
+        try
+        {
+            _nextDiagTime = Time.realtimeSinceStartup + 10f;
+        }
+        catch
+        {
+            _nextDiagTime = 10f;
+        }
+
+        // WP1 wiring — abstração de input modular (sem spawn/câmera)
+        try
+        {
+            _p1Source = new LocalInputSource(0);
+            _p2Source = new LocalInputSource(1);
+            _p2Watcher = new P2JoinWatcher(_p2Source, Logger);
+            Logger.LogInfo("[YonderMultiplayerMod] WP1 Core wiring OK — P1Source(0) P2Source(1) P2JoinWatcher ready (F9 alternativo)");
+        }
+        catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] WP1 wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
     }
 
     private void Update()
     {
+        // WP1 — tick do P2JoinWatcher (isolado, não afeta P1 vanilla). Preserva 100% da lógica WP0 abaixo.
+        try
+        {
+            if (_p2Watcher != null) _p2Watcher.Tick();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2Watcher Tick outer falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
+
         // Exemplo: Se você apertar a tecla F1 no teclado dentro do jogo, ele avisa no console
         if (Input.GetKeyDown(KeyCode.F1))
         {
             Logger.LogInfo("A tecla F1 foi pressionada!");
+        }
+
+        bool doDiag = false;
+        try
+        {
+            if (Input.GetKeyDown(KeyCode.F2))
+            {
+                doDiag = true;
+            }
+            else if (Time.realtimeSinceStartup >= _nextDiagTime)
+            {
+                doDiag = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] Update diag trigger falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
+
+        if (doDiag)
+        {
+            try
+            {
+                _nextDiagTime = Time.realtimeSinceStartup + 10f;
+            }
+            catch
+            {
+                _nextDiagTime += 10f;
+            }
+            LogDiagnostics();
+        }
+    }
+
+    private void LogDiagnostics()
+    {
+        try
+        {
+            string pcStatus = "unknown";
+            try
+            {
+                var inst = PlayerController.instance;
+                pcStatus = (inst != null) ? "PlayerController.instance != null (carregado)" : "PlayerController.instance == null (ainda nao carregado)";
+            }
+            catch (Exception ex)
+            {
+                pcStatus = string.Format("PlayerController check falhou: {0}: {1}", ex.GetType().Name, ex.Message);
+            }
+
+            string joystickInfo = "unknown";
+            try
+            {
+                var names = Input.GetJoystickNames();
+                if (names == null)
+                {
+                    joystickInfo = "joystickNames == null";
+                }
+                else if (names.Length == 0)
+                {
+                    joystickInfo = "joystickNames=[] (nenhum joystick)";
+                }
+                else
+                {
+                    joystickInfo = string.Format("joystickNames=[{0}] ({1})", string.Join(", ", names), names.Length);
+                }
+            }
+            catch (Exception ex)
+            {
+                joystickInfo = string.Format("joystickNames falhou: {0}: {1}", ex.GetType().Name, ex.Message);
+            }
+
+            string rewiredInfo = "unknown";
+            try
+            {
+                // Uso de reflection para nao quebrar JIT se Rewired_Core.dll ausente em runtime
+                var reInputType = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(reInputType, null))
+                {
+                    rewiredInfo = "Rewired.ReInput type nao encontrado (DLL ausente ou nao carregada)";
+                }
+                else
+                {
+                    string isReadyStr = "unknown";
+                    try
+                    {
+                        var isReadyProp = reInputType.GetProperty("isReady");
+                        if (!ReferenceEquals(isReadyProp, null))
+                        {
+                            var val = isReadyProp.GetValue(null, null);
+                            isReadyStr = !ReferenceEquals(val, null) ? val.ToString() : "null";
+                        }
+                    }
+                    catch (Exception ex2)
+                    {
+                        isReadyStr = string.Format("isReady falhou: {0}", ex2.GetType().Name);
+                    }
+
+                    string countStr = "unknown";
+                    string playersStr = "null";
+                    try
+                    {
+                        var playersProp = reInputType.GetProperty("players");
+                        if (!ReferenceEquals(playersProp, null))
+                        {
+                            var playersObj = playersProp.GetValue(null, null);
+                            if (!ReferenceEquals(playersObj, null))
+                            {
+                                playersStr = playersObj.ToString();
+                                var pcProp = playersObj.GetType().GetProperty("playerCount");
+                                if (!ReferenceEquals(pcProp, null))
+                                {
+                                    var c = pcProp.GetValue(playersObj, null);
+                                    countStr = !ReferenceEquals(c, null) ? c.ToString() : "null";
+                                }
+                            }
+                        }
+                    }
+                    catch (Exception ex2)
+                    {
+                        countStr = string.Format("playerCount falhou: {0}", ex2.GetType().Name);
+                    }
+
+                    rewiredInfo = string.Format("ReInput.isReady={0} | players.playerCount={1} | players={2}", isReadyStr, countStr, playersStr);
+                }
+            }
+            catch (Exception ex)
+            {
+                rewiredInfo = string.Format("Rewired check falhou: {0}: {1}", ex.GetType().Name, ex.Message);
+            }
+
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] Diag | {0} | {1} | {2}", pcStatus, rewiredInfo, joystickInfo));
+        }
+        catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] Diag outer exception: {0}: {1}", ex.GetType().Name, ex.Message));
         }
     }
 }
