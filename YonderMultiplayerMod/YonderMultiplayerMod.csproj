@@ -58,10 +58,14 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Core\CoopConfig.cs" />
+    <Compile Include="Core\CoopPlayer.cs" />
+    <Compile Include="Core\CoopSpawner.cs" />
+    <Compile Include="Core\SplitScreen.cs" />
     <Compile Include="Core\IInputSource.cs" />
     <Compile Include="Core\LocalInputSource.cs" />
     <Compile Include="Core\P2JoinWatcher.cs" />
     <Compile Include="Core\PlayerRegistry.cs" />
+    <Compile Include="Core\SaveGuard.cs" />
     <Compile Include="Plugin.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

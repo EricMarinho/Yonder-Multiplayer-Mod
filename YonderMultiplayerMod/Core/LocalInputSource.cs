@@ -4,10 +4,11 @@ using UnityEngine;
 namespace YonderMultiplayerMod.Core
 {
     /// <summary>
-    /// Implementação local de IInputSource via UnityEngine.Input + reflexão Rewired (sem referência estática a Rewired).
+    /// Implementacao local de IInputSource via UnityEngine.Input + reflexao Rewired (sem referencia estatica a Rewired).
     /// P1 (index 0): WASD/setas + Joystick1 (Horizontal/Vertical + Joystick1Button0-19)
-    /// P2 (index 1): Joystick2 (Horizontal2/Vertical2 fallback + Joystick2Button0-19)
-    /// Tutto com try/catch e null checks para não quebrar se eixos/control ausentes.
+    /// P2 (index 1): Joystick2 exclusivo — prioriza ReInput.controllers.Joysticks[1] por reflexao quando nome contem Wireless/axisCount>0,
+    /// fallback Unity "Joystick 2 Axis X/Y" + Horizontal2/Vertical2 se existirem; deadzone 0.2, clamp; NUNCA eixo generico Horizontal p/ P2.
+    /// Tudo com try/catch e null checks para nao quebrar se eixos/control ausentes. net35 Unity 5.6 CLR2.
     /// </summary>
     public class LocalInputSource : IInputSource
     {
@@ -16,10 +17,11 @@ namespace YonderMultiplayerMod.Core
         private readonly string _hAxis;
         private readonly string _vAxis;
 
+        private const float Deadzone = 0.2f;
+
         public LocalInputSource(int playerIndex)
         {
             PlayerIndex = playerIndex < 0 ? 0 : playerIndex;
-            // Eixos Unity padrão: P1 usa "Horizontal"/"Vertical", P2 tenta "Horizontal2"/"Vertical2" com fallback
             if (PlayerIndex == 0)
             {
                 _hAxis = "Horizontal";
@@ -36,14 +38,10 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                // Checar Rewired via reflexão (opcional, sem quebrar JIT se DLL ausente) — apenas sondagem, não obrigatório
                 TryPollRewiredAnyButton();
 
                 if (PlayerIndex == 0)
                 {
-                    // P1: teclado relevante não deve contar como "any button" genérico para não conflitar?
-                    // Mas para AnyButtonDown do P1 não é usado no watcher; mantemos detecção apenas de joystick1 para isolamento.
-                    // Ainda assim, permitimos detecção de Joystick1 buttons isoladamente.
                     for (int i = 0; i < 20; i++)
                     {
                         try
@@ -51,14 +49,12 @@ namespace YonderMultiplayerMod.Core
                             KeyCode kc = (KeyCode)((int)KeyCode.Joystick1Button0 + i);
                             if (Input.GetKeyDown(kc)) return true;
                         }
-                        catch { /* ignora KeyCode inválido */ }
+                        catch { }
                     }
-                    // Não considerar teclado aqui para não disparar P1 AnyButtonDown com typing; P2 watcher não usa P1.
                     return false;
                 }
                 else
                 {
-                    // P2: apenas Joystick2 — garante que pressionar P2 não move P1
                     for (int i = 0; i < 20; i++)
                     {
                         try
@@ -68,7 +64,11 @@ namespace YonderMultiplayerMod.Core
                         }
                         catch { }
                     }
-                    // Fallback adicional: detectar qualquer joystick button 2 via Input.GetKeyDown com string? já coberto
+                    try
+                    {
+                        if (TryGetRewiredJoystick1ButtonDown()) return true;
+                    }
+                    catch { }
                     return false;
                 }
             }
@@ -78,17 +78,186 @@ namespace YonderMultiplayerMod.Core
             }
         }
 
+        public bool TryGetRewiredJoystick1ButtonDown()
+        {
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return false;
+                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                if (ReferenceEquals(controllersProp, null)) return false;
+                object controllersObj = controllersProp.GetValue(null, null);
+                if (ReferenceEquals(controllersObj, null)) return false;
+
+                object joysticks = null;
+                System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                if (!ReferenceEquals(joysticksProp, null))
+                {
+                    try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { joysticks = null; }
+                }
+                if (ReferenceEquals(joysticks, null))
+                {
+                    System.Reflection.PropertyInfo joysticksProp2 = controllersObj.GetType().GetProperty("joysticks");
+                    if (!ReferenceEquals(joysticksProp2, null))
+                    {
+                        try { joysticks = joysticksProp2.GetValue(controllersObj, null); } catch { joysticks = null; }
+                    }
+                }
+                if (ReferenceEquals(joysticks, null)) return false;
+
+                int count = 0;
+                bool hasCount = false;
+                try
+                {
+                    System.Reflection.PropertyInfo countProp = joysticks.GetType().GetProperty("Count");
+                    if (!ReferenceEquals(countProp, null))
+                    {
+                        object c = countProp.GetValue(joysticks, null);
+                        if (c is int) { count = (int)c; hasCount = true; }
+                    }
+                }
+                catch { }
+                if (!hasCount)
+                {
+                    try
+                    {
+                        System.Reflection.PropertyInfo countProp2 = joysticks.GetType().GetProperty("count");
+                        if (!ReferenceEquals(countProp2, null))
+                        {
+                            object c = countProp2.GetValue(joysticks, null);
+                            if (c is int) { count = (int)c; hasCount = true; }
+                        }
+                    }
+                    catch { }
+                }
+                if (hasCount && count <= 1) return false;
+
+                object joy2 = null;
+                try
+                {
+                    System.Reflection.MethodInfo getItem = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(getItem, null))
+                    {
+                        joy2 = getItem.Invoke(joysticks, new object[] { 1 });
+                    }
+                }
+                catch { joy2 = null; }
+                if (ReferenceEquals(joy2, null))
+                {
+                    try
+                    {
+                        System.Reflection.MethodInfo getJoystick = controllersObj.GetType().GetMethod("GetJoystick", new Type[] { typeof(int) });
+                        if (!ReferenceEquals(getJoystick, null))
+                        {
+                            joy2 = getJoystick.Invoke(controllersObj, new object[] { 1 });
+                        }
+                    }
+                    catch { joy2 = null; }
+                }
+                if (ReferenceEquals(joy2, null)) return false;
+
+                bool valid = false;
+                string joyName = "";
+                try
+                {
+                    System.Reflection.PropertyInfo nameProp = joy2.GetType().GetProperty("name");
+                    if (!ReferenceEquals(nameProp, null))
+                    {
+                        object n = nameProp.GetValue(joy2, null);
+                        if (n is string) joyName = (string)n;
+                    }
+                    else
+                    {
+                        System.Reflection.PropertyInfo hwNameProp = joy2.GetType().GetProperty("hardwareName");
+                        if (!ReferenceEquals(hwNameProp, null))
+                        {
+                            object n = hwNameProp.GetValue(joy2, null);
+                            if (n is string) joyName = (string)n;
+                        }
+                    }
+                }
+                catch { joyName = ""; }
+                try
+                {
+                    if (!ReferenceEquals(joyName, null) && joyName.IndexOf("Wireless") >= 0) valid = true;
+                    if (!ReferenceEquals(joyName, null) && joyName.IndexOf("wireless") >= 0) valid = true;
+                }
+                catch { }
+
+                int axisCount = -1;
+                try
+                {
+                    System.Reflection.PropertyInfo acProp = joy2.GetType().GetProperty("axisCount");
+                    if (!ReferenceEquals(acProp, null))
+                    {
+                        object ac = acProp.GetValue(joy2, null);
+                        if (ac is int) axisCount = (int)ac;
+                    }
+                    else
+                    {
+                        System.Reflection.PropertyInfo acProp2 = joy2.GetType().GetProperty("AxisCount");
+                        if (!ReferenceEquals(acProp2, null))
+                        {
+                            object ac = acProp2.GetValue(joy2, null);
+                            if (ac is int) axisCount = (int)ac;
+                        }
+                    }
+                }
+                catch { axisCount = -1; }
+                if (axisCount > 0) valid = true;
+                if (!valid)
+                {
+                    if (hasCount && count >= 2) valid = true;
+                    else
+                    {
+                        if (!ReferenceEquals(joyName, null) && joyName.Length > 0) valid = true;
+                    }
+                }
+                if (!valid) return false;
+
+                for (int i = 0; i < 20; i++)
+                {
+                    bool down = false;
+                    try
+                    {
+                        System.Reflection.MethodInfo getButtonDown = joy2.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
+                        if (!ReferenceEquals(getButtonDown, null))
+                        {
+                            object r = getButtonDown.Invoke(joy2, new object[] { i });
+                            if (r is bool && (bool)r) down = true;
+                        }
+                    }
+                    catch { down = false; }
+                    if (down) return true;
+                    try
+                    {
+                        System.Reflection.MethodInfo getButton = joy2.GetType().GetMethod("GetButton", new Type[] { typeof(int) });
+                        if (!ReferenceEquals(getButton, null))
+                        {
+                            object r = getButton.Invoke(joy2, new object[] { i });
+                            if (r is bool && (bool)r) down = true;
+                        }
+                    }
+                    catch { }
+                    if (down) return true;
+                }
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public float MoveX()
         {
             try
             {
-                // Tentar Rewired primeiro via reflexão (se disponível), depois Unity Input
-                float rewired = TryGetRewiredAxis("Move Horizontal");
-                if (!float.IsNaN(rewired) && Math.Abs(rewired) > 0.001f) return rewired;
-
                 if (PlayerIndex == 0)
                 {
-                    // Keyboard WASD/setas
+                    float rewired = TryGetRewiredAxis("Move Horizontal");
+                    if (!float.IsNaN(rewired) && Math.Abs(rewired) > 0.001f) return ApplyDeadzoneClamp(rewired);
+
                     float kb = 0f;
                     try
                     {
@@ -97,26 +266,57 @@ namespace YonderMultiplayerMod.Core
                     }
                     catch { }
 
-                    // Unity axis Horizontal (+ fallback)
                     float axis = 0f;
                     try { axis = Input.GetAxis(_hAxis); } catch { axis = 0f; }
-                    // Se não há eixo configurado, GetAxis pode lançar ou retornar 0 — já protegido
-                    // Prioriza maior magnitude entre teclado e eixo
-                    if (Math.Abs(axis) > Math.Abs(kb)) return axis;
-                    return kb;
+                    float axisClamped = ApplyDeadzoneClamp(axis);
+                    float kbClamped = ApplyDeadzoneClamp(kb);
+                    if (Math.Abs(axisClamped) > Math.Abs(kbClamped)) return axisClamped;
+                    return kbClamped;
                 }
                 else
                 {
-                    // P2: apenas joystick 2 eixos — não usar teclado
-                    float axis = 0f;
-                    try { axis = Input.GetAxis(_hAxis); } catch { axis = 0f; }
-                    // Fallback: tentar "Horizontal" genérico apenas se "Horizontal2" não existe? Mas isso moveria P1 — evitar.
-                    // Se valor é 0, tentar eixo alternativo "Horizontal_P2" ou "Horizontal 2"
-                    if (Math.Abs(axis) < 0.001f)
+                    float joy = TryGetRewiredJoystick2Axis(0);
+                    if (!float.IsNaN(joy) && Math.Abs(joy) > 0.001f)
                     {
-                        try { axis = Input.GetAxis("Horizontal_P2"); } catch { }
+                        float c = ApplyDeadzoneClamp(joy);
+                        if (Math.Abs(c) > 0.001f) return c;
+                        // se deadzone zerou, continua para fallback mas ja consumiu joystick
+                        // retorna 0 se joystick presente mas dentro deadzone — nao cair para fallback que poderia pegar P1
+                        // Contudo se Joystick2 existe, devemos respeitar seu zero, entao retorna 0
+                        // Checa se joystick foi considerado valido (nome Wireless ou axisCount>0) — TryGetRewiredJoystick2Axis so retorna valor se valido
+                        return 0f;
                     }
-                    return axis;
+
+                    float a = 0f;
+                    // Fallback 1: "Joystick 2 Axis X" (Unity naming com espaco)
+                    try { a = Input.GetAxis("Joystick 2 Axis X"); } catch { a = 0f; }
+                    if (Math.Abs(a) > 0.001f)
+                    {
+                        float c = ApplyDeadzoneClamp(a);
+                        if (Math.Abs(c) > 0.001f) return c;
+                        if (IsAxisConfigured("Joystick 2 Axis X")) return 0f;
+                    }
+                    // Fallback 2: Horizontal2
+                    try { a = Input.GetAxis(_hAxis); } catch { a = 0f; }
+                    if (Math.Abs(a) > 0.001f)
+                    {
+                        float c = ApplyDeadzoneClamp(a);
+                        if (Math.Abs(c) > 0.001f) return c;
+                        if (IsAxisConfigured(_hAxis)) return 0f;
+                    }
+                    // Fallback 3: Horizontal_P2
+                    try { a = Input.GetAxis("Horizontal_P2"); } catch { a = 0f; }
+                    if (Math.Abs(a) > 0.001f)
+                    {
+                        float c = ApplyDeadzoneClamp(a);
+                        if (Math.Abs(c) > 0.001f) return c;
+                        if (IsAxisConfigured("Horizontal_P2")) return 0f;
+                    }
+                    // Fallback 4: "Joystick 2 Axis X" alternativo sem espaco extra ou via KeyCode axis
+                    try { a = Input.GetAxis("Joystick2 Axis X"); } catch { a = 0f; }
+                    if (Math.Abs(a) > 0.001f) return ApplyDeadzoneClamp(a);
+
+                    return 0f;
                 }
             }
             catch
@@ -129,11 +329,11 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                float rewired = TryGetRewiredAxis("Move Vertical");
-                if (!float.IsNaN(rewired) && Math.Abs(rewired) > 0.001f) return rewired;
-
                 if (PlayerIndex == 0)
                 {
+                    float rewired = TryGetRewiredAxis("Move Vertical");
+                    if (!float.IsNaN(rewired) && Math.Abs(rewired) > 0.001f) return ApplyDeadzoneClamp(rewired);
+
                     float kb = 0f;
                     try
                     {
@@ -144,18 +344,47 @@ namespace YonderMultiplayerMod.Core
 
                     float axis = 0f;
                     try { axis = Input.GetAxis(_vAxis); } catch { axis = 0f; }
-                    if (Math.Abs(axis) > Math.Abs(kb)) return axis;
-                    return kb;
+                    float axisClamped = ApplyDeadzoneClamp(axis);
+                    float kbClamped = ApplyDeadzoneClamp(kb);
+                    if (Math.Abs(axisClamped) > Math.Abs(kbClamped)) return axisClamped;
+                    return kbClamped;
                 }
                 else
                 {
-                    float axis = 0f;
-                    try { axis = Input.GetAxis(_vAxis); } catch { axis = 0f; }
-                    if (Math.Abs(axis) < 0.001f)
+                    float joy = TryGetRewiredJoystick2Axis(1);
+                    if (!float.IsNaN(joy) && Math.Abs(joy) > 0.001f)
                     {
-                        try { axis = Input.GetAxis("Vertical_P2"); } catch { }
+                        float c = ApplyDeadzoneClamp(joy);
+                        if (Math.Abs(c) > 0.001f) return c;
+                        return 0f;
                     }
-                    return axis;
+
+                    float a = 0f;
+                    try { a = Input.GetAxis("Joystick 2 Axis Y"); } catch { a = 0f; }
+                    if (Math.Abs(a) > 0.001f)
+                    {
+                        float c = ApplyDeadzoneClamp(a);
+                        if (Math.Abs(c) > 0.001f) return c;
+                        if (IsAxisConfigured("Joystick 2 Axis Y")) return 0f;
+                    }
+                    try { a = Input.GetAxis(_vAxis); } catch { a = 0f; }
+                    if (Math.Abs(a) > 0.001f)
+                    {
+                        float c = ApplyDeadzoneClamp(a);
+                        if (Math.Abs(c) > 0.001f) return c;
+                        if (IsAxisConfigured(_vAxis)) return 0f;
+                    }
+                    try { a = Input.GetAxis("Vertical_P2"); } catch { a = 0f; }
+                    if (Math.Abs(a) > 0.001f)
+                    {
+                        float c = ApplyDeadzoneClamp(a);
+                        if (Math.Abs(c) > 0.001f) return c;
+                        if (IsAxisConfigured("Vertical_P2")) return 0f;
+                    }
+                    try { a = Input.GetAxis("Joystick2 Axis Y"); } catch { a = 0f; }
+                    if (Math.Abs(a) > 0.001f) return ApplyDeadzoneClamp(a);
+
+                    return 0f;
                 }
             }
             catch
@@ -172,7 +401,6 @@ namespace YonderMultiplayerMod.Core
                 {
                     try { if (Input.GetKeyDown(KeyCode.Space)) return true; } catch { }
                     try { if (Input.GetKeyDown(KeyCode.Joystick1Button0)) return true; } catch { }
-                    // Rewired jump fallback via reflexão já sondado em AnyButton — não necessário
                     return false;
                 }
                 else
@@ -203,21 +431,49 @@ namespace YonderMultiplayerMod.Core
             catch { return false; }
         }
 
-        // ---- Rewired reflection helpers (sem referência estática) ----
+        private float ApplyDeadzoneClamp(float v)
+        {
+            try
+            {
+                if (Math.Abs(v) < Deadzone) return 0f;
+                float clamped = Mathf.Clamp(v, -1f, 1f);
+                return clamped;
+            }
+            catch
+            {
+                return 0f;
+            }
+        }
+
+        private bool IsAxisConfigured(string axisName)
+        {
+            // Heuristica: tenta GetAxis e ve se nao lanca; se existe configurado retorna true mesmo que valor 0
+            // Nao ha API para checar existencia, entao tentamos e se nao lanca consideramos configurado.
+            // Se axis nao existe, Unity pode logar warning mas nao lanca; entao assumimos configurado se chamada sucedeu.
+            // Para evitar falso positivo, apenas retornamos true se try nao lancou.
+            try
+            {
+                float dummy = Input.GetAxis(axisName);
+                // se chegou aqui sem excecao, considera configurado
+                dummy = dummy + 0f;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
 
         private void TryPollRewiredAnyButton()
         {
-            // Sondagem leve: apenas verifica se ReInput existe e está ready; não altera comportamento.
-            // Se falhar ou DLL ausente, silencia.
             try
             {
-                var t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
                 if (ReferenceEquals(t, null)) return;
-                var isReadyProp = t.GetProperty("isReady");
+                System.Reflection.PropertyInfo isReadyProp = t.GetProperty("isReady");
                 if (ReferenceEquals(isReadyProp, null)) return;
-                var isReady = isReadyProp.GetValue(null, null);
+                object isReady = isReadyProp.GetValue(null, null);
                 if (ReferenceEquals(isReady, null) || !(isReady is bool) || !(bool)isReady) return;
-                // Não consumir input Rewired aqui — apenas garantir que tipo carrega sem JIT error.
             }
             catch { }
         }
@@ -226,22 +482,226 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                var t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
                 if (ReferenceEquals(t, null)) return float.NaN;
-                var playersProp = t.GetProperty("players");
+                System.Reflection.PropertyInfo playersProp = t.GetProperty("players");
                 if (ReferenceEquals(playersProp, null)) return float.NaN;
-                var playersObj = playersProp.GetValue(null, null);
+                object playersObj = playersProp.GetValue(null, null);
                 if (ReferenceEquals(playersObj, null)) return float.NaN;
-                // players.GetPlayer(PlayerIndex)
-                var getPlayer = playersObj.GetType().GetMethod("GetPlayer", new Type[] { typeof(int) });
+                System.Reflection.MethodInfo getPlayer = playersObj.GetType().GetMethod("GetPlayer", new Type[] { typeof(int) });
                 if (ReferenceEquals(getPlayer, null)) return float.NaN;
-                var playerObj = getPlayer.Invoke(playersObj, new object[] { PlayerIndex });
+                object playerObj = getPlayer.Invoke(playersObj, new object[] { PlayerIndex });
                 if (ReferenceEquals(playerObj, null)) return float.NaN;
-                var getAxis = playerObj.GetType().GetMethod("GetAxis", new Type[] { typeof(string) });
+                System.Reflection.MethodInfo getAxis = playerObj.GetType().GetMethod("GetAxis", new Type[] { typeof(string) });
                 if (ReferenceEquals(getAxis, null)) return float.NaN;
-                var val = getAxis.Invoke(playerObj, new object[] { actionName });
+                object val = getAxis.Invoke(playerObj, new object[] { actionName });
                 if (val is float) { float f = (float)val; return f; }
                 return float.NaN;
+            }
+            catch
+            {
+                return float.NaN;
+            }
+        }
+
+        private float TryGetRewiredJoystick2Axis(int axisIndex)
+        {
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return float.NaN;
+                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                if (ReferenceEquals(controllersProp, null)) return float.NaN;
+                object controllersObj = controllersProp.GetValue(null, null);
+                if (ReferenceEquals(controllersObj, null)) return float.NaN;
+
+                // Tentar obter Joysticks colecao
+                object joysticks = null;
+                System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                if (!ReferenceEquals(joysticksProp, null))
+                {
+                    try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { joysticks = null; }
+                }
+                if (ReferenceEquals(joysticks, null))
+                {
+                    System.Reflection.PropertyInfo joysticksProp2 = controllersObj.GetType().GetProperty("joysticks");
+                    if (!ReferenceEquals(joysticksProp2, null))
+                    {
+                        try { joysticks = joysticksProp2.GetValue(controllersObj, null); } catch { joysticks = null; }
+                    }
+                }
+                if (ReferenceEquals(joysticks, null)) return float.NaN;
+
+                // Count
+                int count = 0;
+                bool hasCount = false;
+                try
+                {
+                    System.Reflection.PropertyInfo countProp = joysticks.GetType().GetProperty("Count");
+                    if (!ReferenceEquals(countProp, null))
+                    {
+                        object c = countProp.GetValue(joysticks, null);
+                        if (c is int) { count = (int)c; hasCount = true; }
+                    }
+                }
+                catch { }
+                if (!hasCount)
+                {
+                    try
+                    {
+                        System.Reflection.PropertyInfo countProp2 = joysticks.GetType().GetProperty("count");
+                        if (!ReferenceEquals(countProp2, null))
+                        {
+                            object c = countProp2.GetValue(joysticks, null);
+                            if (c is int) { count = (int)c; hasCount = true; }
+                        }
+                    }
+                    catch { }
+                }
+                if (hasCount && count <= 1) return float.NaN;
+
+                // Obter Joystick[1]
+                object joy2 = null;
+                try
+                {
+                    System.Reflection.MethodInfo getItem = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(getItem, null))
+                    {
+                        joy2 = getItem.Invoke(joysticks, new object[] { 1 });
+                    }
+                }
+                catch { joy2 = null; }
+                if (ReferenceEquals(joy2, null))
+                {
+                    try
+                    {
+                        System.Reflection.MethodInfo getJoystick = controllersObj.GetType().GetMethod("GetJoystick", new Type[] { typeof(int) });
+                        if (!ReferenceEquals(getJoystick, null))
+                        {
+                            joy2 = getJoystick.Invoke(controllersObj, new object[] { 1 });
+                        }
+                    }
+                    catch { joy2 = null; }
+                }
+                if (ReferenceEquals(joy2, null)) return float.NaN;
+
+                // Validar nome contem Wireless ou axisCount>0
+                bool valid = false;
+                string joyName = "";
+                try
+                {
+                    System.Reflection.PropertyInfo nameProp = joy2.GetType().GetProperty("name");
+                    if (!ReferenceEquals(nameProp, null))
+                    {
+                        object n = nameProp.GetValue(joy2, null);
+                        if (n is string) joyName = (string)n;
+                    }
+                    else
+                    {
+                        System.Reflection.PropertyInfo hwNameProp = joy2.GetType().GetProperty("hardwareName");
+                        if (!ReferenceEquals(hwNameProp, null))
+                        {
+                            object n = hwNameProp.GetValue(joy2, null);
+                            if (n is string) joyName = (string)n;
+                        }
+                    }
+                }
+                catch { joyName = ""; }
+                try
+                {
+                    if (!ReferenceEquals(joyName, null) && joyName.IndexOf("Wireless") >= 0) valid = true;
+                    if (!ReferenceEquals(joyName, null) && joyName.IndexOf("wireless") >= 0) valid = true;
+                }
+                catch { }
+
+                int axisCount = -1;
+                try
+                {
+                    System.Reflection.PropertyInfo acProp = joy2.GetType().GetProperty("axisCount");
+                    if (!ReferenceEquals(acProp, null))
+                    {
+                        object ac = acProp.GetValue(joy2, null);
+                        if (ac is int) axisCount = (int)ac;
+                    }
+                    else
+                    {
+                        System.Reflection.PropertyInfo acProp2 = joy2.GetType().GetProperty("AxisCount");
+                        if (!ReferenceEquals(acProp2, null))
+                        {
+                            object ac = acProp2.GetValue(joy2, null);
+                            if (ac is int) axisCount = (int)ac;
+                        }
+                    }
+                }
+                catch { axisCount = -1; }
+                if (axisCount > 0) valid = true;
+                // Se nao conseguiu validar mas joystick existe, ainda considera valido com fallback para nao retornar NaN quando 2 joysticks conectados
+                if (!valid)
+                {
+                    // Se count >=2, assume valido mesmo sem nome/axisCount
+                    if (hasCount && count >= 2) valid = true;
+                    else
+                    {
+                        // Tenta checar se name nao vazio
+                        if (!ReferenceEquals(joyName, null) && joyName.Length > 0) valid = true;
+                    }
+                }
+                if (!valid) return float.NaN;
+
+                // Ler eixo: tentar GetAxis(int), GetAxisRaw(int), polled
+                float val = float.NaN;
+                try
+                {
+                    System.Reflection.MethodInfo getAxis = joy2.GetType().GetMethod("GetAxis", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(getAxis, null))
+                    {
+                        object r = getAxis.Invoke(joy2, new object[] { axisIndex });
+                        if (r is float) val = (float)r;
+                    }
+                }
+                catch { val = float.NaN; }
+                if (!float.IsNaN(val)) return val;
+
+                try
+                {
+                    System.Reflection.MethodInfo getAxisRaw = joy2.GetType().GetMethod("GetAxisRaw", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(getAxisRaw, null))
+                    {
+                        object r = getAxisRaw.Invoke(joy2, new object[] { axisIndex });
+                        if (r is float) val = (float)r;
+                    }
+                }
+                catch { }
+                if (!float.IsNaN(val)) return val;
+
+                // Tentar via polling: GetAxis2D? fallback via indexer axes
+                try
+                {
+                    System.Reflection.PropertyInfo axesProp = joy2.GetType().GetProperty("axes");
+                    if (!ReferenceEquals(axesProp, null))
+                    {
+                        object axes = axesProp.GetValue(joy2, null);
+                        if (!ReferenceEquals(axes, null))
+                        {
+                            System.Reflection.MethodInfo axesGetItem = axes.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                            if (!ReferenceEquals(axesGetItem, null))
+                            {
+                                object axisObj = axesGetItem.Invoke(axes, new object[] { axisIndex });
+                                if (!ReferenceEquals(axisObj, null))
+                                {
+                                    System.Reflection.PropertyInfo valueProp = axisObj.GetType().GetProperty("value");
+                                    if (!ReferenceEquals(valueProp, null))
+                                    {
+                                        object v = valueProp.GetValue(axisObj, null);
+                                        if (v is float) val = (float)v;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+                return val;
             }
             catch
             {

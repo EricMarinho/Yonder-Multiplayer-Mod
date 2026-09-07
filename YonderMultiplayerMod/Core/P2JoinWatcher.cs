@@ -14,11 +14,13 @@ namespace YonderMultiplayerMod.Core
     {
         private readonly IInputSource _p2Source;
         private readonly ManualLogSource _logger;
+        private float _nextVerboseTime;
 
         public P2JoinWatcher(IInputSource p2Source, ManualLogSource logger)
         {
             _p2Source = p2Source;
             _logger = logger;
+            _nextVerboseTime = 0f;
         }
 
         /// <summary>
@@ -28,46 +30,173 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                if (_p2Source == null) return;
+                if (ReferenceEquals(_p2Source, null)) return;
                 if (PlayerRegistry.P2JoinRequested) return;
 
-                // Gate: só quando P1 existe (não exigir MenuManager — apenas P1 != null para não travar em menu)
                 bool p1Available;
                 try { p1Available = PlayerRegistry.IsP1Available; }
                 catch { p1Available = false; }
-                if (!p1Available) return;
 
-                bool shouldJoin = false;
-
-                // 1) Detecção via abstração IInputSource (Joystick2) — isolada de P1
+                bool anyButton = false;
                 try
                 {
-                    if (_p2Source.AnyButtonDown()) shouldJoin = true;
+                    if (!ReferenceEquals(_p2Source, null) && _p2Source.AnyButtonDown()) anyButton = true;
                 }
                 catch (Exception ex)
                 {
-                    if (CoopConfig.VerboseInputLog && _logger != null)
+                    if (CoopConfig.VerboseInputLog && !ReferenceEquals(_logger, null))
                         _logger.LogInfo(string.Format("[YonderMultiplayerMod] P2JoinWatcher AnyButtonDown falhou: {0}: {1}", ex.GetType().Name, ex.Message));
                 }
 
-                // 2) Tecla alternativa F9 para teste sem 2º controle
-                if (!shouldJoin)
+                bool f9Pressed = false;
+                try
+                {
+                    if (Input.GetKeyDown(CoopConfig.JoinKeyAlternativo)) f9Pressed = true;
+                }
+                catch { }
+
+                if (CoopConfig.VerboseInputLog && !ReferenceEquals(_logger, null))
                 {
                     try
                     {
-                        if (Input.GetKeyDown(CoopConfig.JoinKeyAlternativo)) shouldJoin = true;
+                        float now = 0f;
+                        bool gotTime = false;
+                        try { now = Time.realtimeSinceStartup; gotTime = true; } catch { gotTime = false; }
+                        bool hasThrottle = false;
+                        try
+                        {
+                            if (gotTime) { if (now >= _nextVerboseTime) hasThrottle = true; }
+                            else { hasThrottle = true; }
+                        }
+                        catch { hasThrottle = true; }
+
+                        if (hasThrottle)
+                        {
+                            bool joy1Pressed = false;
+                            try
+                            {
+                                for (int i = 0; i < 20; i++)
+                                {
+                                    KeyCode kc = (KeyCode)((int)KeyCode.Joystick1Button0 + i);
+                                    if (Input.GetKeyDown(kc)) { joy1Pressed = true; break; }
+                                }
+                            }
+                            catch { joy1Pressed = false; }
+
+                            bool joy2Pressed = false;
+                            try
+                            {
+                                for (int i = 0; i < 20; i++)
+                                {
+                                    KeyCode kc = (KeyCode)((int)KeyCode.Joystick2Button0 + i);
+                                    if (Input.GetKeyDown(kc)) { joy2Pressed = true; break; }
+                                }
+                            }
+                            catch { joy2Pressed = false; }
+
+                            bool rewiredJoy1Pressed = false;
+                            try
+                            {
+                                if (!ReferenceEquals(_p2Source, null) && _p2Source is LocalInputSource)
+                                {
+                                    LocalInputSource lis = (LocalInputSource)_p2Source;
+                                    rewiredJoy1Pressed = lis.TryGetRewiredJoystick1ButtonDown();
+                                }
+                            }
+                            catch { rewiredJoy1Pressed = false; }
+
+                            bool anyDetected = joy1Pressed || joy2Pressed || f9Pressed || rewiredJoy1Pressed || anyButton;
+
+                            if (anyDetected)
+                            {
+                                if (!p1Available && (anyButton || f9Pressed))
+                                {
+                                    try
+                                    {
+                                        if (gotTime) _nextVerboseTime = now + CoopConfig.VerboseThrottleSec;
+                                        else _nextVerboseTime += CoopConfig.VerboseThrottleSec;
+                                    }
+                                    catch { try { _nextVerboseTime = Time.realtimeSinceStartup + CoopConfig.VerboseThrottleSec; } catch { } }
+                                    _logger.LogInfo(string.Format("[YonderMultiplayerMod] verbose input gate fechado (P1 nao disponivel) AnyButton={0} F9={1} Joy1={2} Joy2={3} RewiredJoy1={4}", anyButton, f9Pressed, joy1Pressed, joy2Pressed, rewiredJoy1Pressed));
+                                }
+                                else if (p1Available)
+                                {
+                                    bool didLog = false;
+                                    if (joy1Pressed)
+                                    {
+                                        try
+                                        {
+                                            if (gotTime) _nextVerboseTime = now + CoopConfig.VerboseThrottleSec;
+                                            else _nextVerboseTime += CoopConfig.VerboseThrottleSec;
+                                        }
+                                        catch { }
+                                        _logger.LogInfo(string.Format("[YonderMultiplayerMod] verbose input Joystick1Button detectado ignorado P1 (throttle {0}s)", CoopConfig.VerboseThrottleSec));
+                                        didLog = true;
+                                        gotTime = false;
+                                        try { now = Time.realtimeSinceStartup; gotTime = true; } catch { gotTime = false; }
+                                    }
+                                    if (joy2Pressed)
+                                    {
+                                        if (!didLog)
+                                        {
+                                            try
+                                            {
+                                                if (gotTime) _nextVerboseTime = now + CoopConfig.VerboseThrottleSec;
+                                                else _nextVerboseTime += CoopConfig.VerboseThrottleSec;
+                                            }
+                                            catch { }
+                                        }
+                                        _logger.LogInfo("[YonderMultiplayerMod] verbose input Joystick2Button detectado via Unity Joy2");
+                                        didLog = true;
+                                    }
+                                    if (f9Pressed)
+                                    {
+                                        if (!didLog)
+                                        {
+                                            try
+                                            {
+                                                if (gotTime) _nextVerboseTime = now + CoopConfig.VerboseThrottleSec;
+                                                else _nextVerboseTime += CoopConfig.VerboseThrottleSec;
+                                            }
+                                            catch { }
+                                        }
+                                        _logger.LogInfo("[YonderMultiplayerMod] verbose input F9 detectado via F9");
+                                        didLog = true;
+                                    }
+                                    if (rewiredJoy1Pressed)
+                                    {
+                                        if (!didLog)
+                                        {
+                                            try
+                                            {
+                                                if (gotTime) _nextVerboseTime = now + CoopConfig.VerboseThrottleSec;
+                                                else _nextVerboseTime += CoopConfig.VerboseThrottleSec;
+                                            }
+                                            catch { }
+                                        }
+                                        _logger.LogInfo("[YonderMultiplayerMod] verbose input Rewired Joy[1] button detectado via Rewired Joy[1]");
+                                        didLog = true;
+                                    }
+                                }
+                            }
+                        }
                     }
                     catch { }
                 }
 
+                if (!p1Available) return;
+
+                bool shouldJoin = false;
+                if (anyButton) shouldJoin = true;
+                if (!shouldJoin && f9Pressed) shouldJoin = true;
+
                 if (!shouldJoin) return;
 
-                // Dispara uma única vez
                 bool first;
                 try { first = PlayerRegistry.RequestP2Join(); }
                 catch (Exception ex)
                 {
-                    if (_logger != null) _logger.LogInfo(string.Format("[YonderMultiplayerMod] RequestP2Join falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+                    if (!ReferenceEquals(_logger, null)) _logger.LogInfo(string.Format("[YonderMultiplayerMod] RequestP2Join falhou: {0}: {1}", ex.GetType().Name, ex.Message));
                     return;
                 }
 
@@ -75,7 +204,7 @@ namespace YonderMultiplayerMod.Core
                 {
                     try
                     {
-                        if (_logger != null)
+                        if (!ReferenceEquals(_logger, null))
                             _logger.LogInfo("[YonderMultiplayerMod] P2 join request");
                         else
                             Debug.Log("[YonderMultiplayerMod] P2 join request");
@@ -87,7 +216,7 @@ namespace YonderMultiplayerMod.Core
             {
                 try
                 {
-                    if (_logger != null)
+                    if (!ReferenceEquals(_logger, null))
                         _logger.LogInfo(string.Format("[YonderMultiplayerMod] P2JoinWatcher Tick falhou: {0}: {1}", ex.GetType().Name, ex.Message));
                 }
                 catch { }

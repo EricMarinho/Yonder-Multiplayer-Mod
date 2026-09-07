@@ -9,6 +9,7 @@ namespace YonderMultiplayerMod.Core
     public static class PlayerRegistry
     {
         private static bool _p2JoinRequested;
+        private static PlayerController _p2;
         private static readonly object _lock = new object();
 
         /// <summary>Indica se P2 já solicitou join (disparo único).</summary>
@@ -82,10 +83,72 @@ namespace YonderMultiplayerMod.Core
             return true;
         }
 
+        /// <summary>P2 instanciado via clone sanitizado.</summary>
+        public static PlayerController P2
+        {
+            get
+            {
+                try
+                {
+                    lock (_lock) { return _p2; }
+                }
+                catch
+                {
+                    return null;
+                }
+            }
+            private set
+            {
+                try
+                {
+                    lock (_lock) { _p2 = value; }
+                }
+                catch { }
+            }
+        }
+
+        /// <summary>True quando P2 existe e ainda está em cena.</summary>
+        public static bool IsP2Active
+        {
+            get
+            {
+                try
+                {
+                    var p2 = P2;
+                    if (ReferenceEquals(p2, null)) return false;
+                    // GameObject pode ter sido destruído
+                    try { if (ReferenceEquals(p2.gameObject, null)) return false; } catch { return false; }
+                    return true;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+        }
+
+        public static void SetP2(PlayerController c)
+        {
+            try
+            {
+                lock (_lock) { _p2 = c; }
+            }
+            catch { }
+        }
+
+        public static void ClearP2()
+        {
+            try
+            {
+                lock (_lock) { _p2 = null; }
+            }
+            catch { }
+        }
+
         /// <summary>Reset para testes — não usado em jogo normal.</summary>
         public static void ResetForTesting()
         {
-            lock (_lock) { _p2JoinRequested = false; }
+            lock (_lock) { _p2JoinRequested = false; _p2 = null; }
         }
     }
 }

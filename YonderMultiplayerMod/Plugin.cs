@@ -10,6 +10,7 @@ public class Plugin : BaseUnityPlugin
     private IInputSource _p1Source;
     private IInputSource _p2Source;
     private P2JoinWatcher _p2Watcher;
+    private PlayerRegistry.P2JoinRequestHandler _p2JoinHandler;
 
     private void Awake()
     {
@@ -62,6 +63,52 @@ public class Plugin : BaseUnityPlugin
         {
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] WP1 wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
         }
+
+        // WP2.1 — SaveGuard + Spawn wiring (preserva WP1)
+        try
+        {
+            SaveGuard.Init(Logger);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] SaveGuard Init falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
+
+        try
+        {
+            _p2JoinHandler = new PlayerRegistry.P2JoinRequestHandler(OnP2JoinRequested);
+            PlayerRegistry.OnP2JoinRequest += _p2JoinHandler;
+            Logger.LogInfo("[YonderMultiplayerMod] WP2.1 wiring OK — OnP2JoinRequest subscribed, SaveGuard applied");
+        }
+        catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] WP2.1 wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
+    }
+
+    private void OnP2JoinRequested()
+    {
+        try
+        {
+            CoopSpawner.TrySpawnP2(Logger, _p2Source);
+            // WP3.1 — garante split após spawn (CoopSpawner já chama EnableSplit, duplo-safe)
+            try { if (PlayerRegistry.IsP2Active) SplitScreen.EnableSplit(); } catch { }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] OnP2JoinRequested falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
+    }
+
+    private void OnDestroy()
+    {
+        try
+        {
+            if (!ReferenceEquals(_p2JoinHandler, null)) PlayerRegistry.OnP2JoinRequest -= _p2JoinHandler;
+        }
+        catch { }
+        try { SplitScreen.DisableSplit(); } catch { }
+        try { CoopSpawner.DespawnP2(); } catch { }
     }
 
     private void Update()
@@ -75,6 +122,9 @@ public class Plugin : BaseUnityPlugin
         {
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2Watcher Tick outer falhou: {0}: {1}", ex.GetType().Name, ex.Message));
         }
+
+        // WP3.1 — split-screen tick (segue P2, corta em pausa/cutscene/menu/despawn)
+        try { SplitScreen.Tick(); } catch { }
 
         // Exemplo: Se você apertar a tecla F1 no teclado dentro do jogo, ele avisa no console
         if (Input.GetKeyDown(KeyCode.F1))
@@ -209,7 +259,74 @@ public class Plugin : BaseUnityPlugin
                 rewiredInfo = string.Format("Rewired check falhou: {0}: {1}", ex.GetType().Name, ex.Message);
             }
 
-            Logger.LogInfo(string.Format("[YonderMultiplayerMod] Diag | {0} | {1} | {2}", pcStatus, rewiredInfo, joystickInfo));
+            string isP1AvailableStr = "unknown";
+            try
+            {
+                bool v = PlayerRegistry.IsP1Available;
+                isP1AvailableStr = v.ToString();
+            }
+            catch (Exception ex)
+            {
+                isP1AvailableStr = string.Format("falhou:{0}", ex.GetType().Name);
+            }
+
+            string p2JoinRequestedStr = "unknown";
+            try
+            {
+                bool v = PlayerRegistry.P2JoinRequested;
+                p2JoinRequestedStr = v.ToString();
+            }
+            catch (Exception ex)
+            {
+                p2JoinRequestedStr = string.Format("falhou:{0}", ex.GetType().Name);
+            }
+
+            string joinKeyStr = "unknown";
+            try
+            {
+                KeyCode kc = CoopConfig.JoinKeyAlternativo;
+                joinKeyStr = kc.ToString();
+            }
+            catch (Exception ex)
+            {
+                joinKeyStr = string.Format("falhou:{0}", ex.GetType().Name);
+            }
+
+            string verboseStr = "unknown";
+            try
+            {
+                bool v = CoopConfig.VerboseInputLog;
+                verboseStr = v.ToString();
+            }
+            catch (Exception ex)
+            {
+                verboseStr = string.Format("falhou:{0}", ex.GetType().Name);
+            }
+
+            string anyKeyDownStr = "unknown";
+            try
+            {
+                bool v = Input.anyKeyDown;
+                anyKeyDownStr = v.ToString();
+            }
+            catch (Exception ex)
+            {
+                anyKeyDownStr = string.Format("falhou:{0}", ex.GetType().Name);
+            }
+
+            string joystickCountStr = "unknown";
+            try
+            {
+                var names2 = Input.GetJoystickNames();
+                if (ReferenceEquals(names2, null)) joystickCountStr = "0 (null)";
+                else joystickCountStr = names2.Length.ToString();
+            }
+            catch (Exception ex)
+            {
+                joystickCountStr = string.Format("falhou:{0}", ex.GetType().Name);
+            }
+
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] Diag | IsP1Available={0} | P2JoinRequested={1} | JoinKeyAlternativo={2} | VerboseInputLog={3} | Input.anyKeyDown={4} | joystick count={5} | {6} | {7} | {8}", isP1AvailableStr, p2JoinRequestedStr, joinKeyStr, verboseStr, anyKeyDownStr, joystickCountStr, pcStatus, rewiredInfo, joystickInfo));
         }
         catch (Exception ex)
         {
