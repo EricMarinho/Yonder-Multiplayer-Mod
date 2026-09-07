@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using UnityEngine;
 
 namespace YonderMultiplayerMod.Core
@@ -13,6 +14,7 @@ namespace YonderMultiplayerMod.Core
         private IInputSource _source;
         private PlayerController _p2;
         private float _nextInteractTime;
+        private float _nextToolTime;
         private float _nextLogTime;
         private Vector3 _lastPos;
         private bool _hasLastPos;
@@ -29,6 +31,7 @@ namespace YonderMultiplayerMod.Core
             }
             catch { _p2 = null; }
             _nextInteractTime = 0f;
+            _nextToolTime = 0f;
             try { _nextLogTime = Time.realtimeSinceStartup + 1f; } catch { _nextLogTime = 1f; }
             _hasLastPos = false;
             _lastPos = Vector3.zero;
@@ -97,6 +100,37 @@ namespace YonderMultiplayerMod.Core
                     try { MaybeLogPause(); } catch { }
                     return;
                 }
+
+                // se ja esta no chao, restaura airControl vanilla (0f) - antes estava 0.5f temporario para sair do hover
+                try
+                {
+                    if (!ReferenceEquals(_p2.loco, null))
+                    {
+                        bool grounded = false;
+                        try
+                        {
+                            FieldInfo bg = _p2.loco.GetType().GetField("bGrounded", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(bg, null)) { object v = bg.GetValue(_p2.loco); if (v is bool) grounded = (bool)v; }
+                        }
+                        catch { }
+                        if (grounded)
+                        {
+                            try
+                            {
+                                FieldInfo acF2 = _p2.loco.GetType().GetField("airControl", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                if (!ReferenceEquals(acF2, null))
+                                {
+                                    object cur = acF2.GetValue(_p2.loco);
+                                    float curF = 0f;
+                                    if (cur is float) curF = (float)cur;
+                                    if (Math.Abs(curF - 0.5f) < 0.01f) acF2.SetValue(_p2.loco, 0f);
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
 
                 float mx = 0f;
                 float my = 0f;
@@ -168,6 +202,20 @@ namespace YonderMultiplayerMod.Core
                     catch { }
                 }
 
+                // garantir P2 nunca fique em stasis (streaming pode religar)
+                try
+                {
+                    bool st = false;
+                    try
+                    {
+                        MethodInfo gm = _p2.GetType().GetMethod("GetStasis", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(gm, null)) { object r = gm.Invoke(_p2, null); if (r is bool) st = (bool)r; }
+                    }
+                    catch { }
+                    if (st) try { _p2.SetStasis(false); } catch { }
+                }
+                catch { }
+
                 bool interact = false;
                 try { interact = _source.InteractDown(); } catch { interact = false; }
                 if (interact)
@@ -177,8 +225,56 @@ namespace YonderMultiplayerMod.Core
                     if (now >= _nextInteractTime)
                     {
                         _nextInteractTime = now + 0.2f;
-                        // Neste WP nao implementa pickup, apenas debounce sem quebrar P1
+                        try { _p2.AttemptInteraction(); } catch { }
+                        try { Debug.Log("[YonderMultiplayerMod] P2 interact"); } catch { }
                     }
+                }
+
+                bool altInteract = false;
+                try { altInteract = _source.AltInteractDown(); } catch { altInteract = false; }
+                if (altInteract)
+                {
+                    float now2 = 0f;
+                    try { now2 = Time.realtimeSinceStartup; } catch { try { now2 = Time.time; } catch { now2 = 0f; } }
+                    if (now2 >= _nextInteractTime)
+                    {
+                        _nextInteractTime = now2 + 0.2f;
+                        try { _p2.AttemptAlternativeInteraction(); } catch { }
+                        try { Debug.Log("[YonderMultiplayerMod] P2 alt interact"); } catch { }
+                    }
+                }
+
+                bool toolPrev = false;
+                try { toolPrev = _source.ToolPrevDown(); } catch { toolPrev = false; }
+                if (toolPrev)
+                {
+                    float now3 = 0f;
+                    try { now3 = Time.realtimeSinceStartup; } catch { try { now3 = Time.time; } catch { now3 = 0f; } }
+                    if (now3 >= _nextToolTime)
+                    {
+                        _nextToolTime = now3 + 0.2f;
+                        try { _p2.ScrollSelectTool(-1); } catch { }
+                        try { Debug.Log("[YonderMultiplayerMod] P2 tool prev"); } catch { }
+                    }
+                }
+                bool toolNext = false;
+                try { toolNext = _source.ToolNextDown(); } catch { toolNext = false; }
+                if (toolNext)
+                {
+                    float now4 = 0f;
+                    try { now4 = Time.realtimeSinceStartup; } catch { try { now4 = Time.time; } catch { now4 = 0f; } }
+                    if (now4 >= _nextToolTime)
+                    {
+                        _nextToolTime = now4 + 0.2f;
+                        try { _p2.ScrollSelectTool(1); } catch { }
+                        try { Debug.Log("[YonderMultiplayerMod] P2 tool next"); } catch { }
+                    }
+                }
+                bool useTool = false;
+                try { useTool = _source.UseToolDown(); } catch { useTool = false; }
+                if (useTool)
+                {
+                    try { _p2.UseSelecedTool(); } catch { }
                 }
 
                 try { MaybeLogDrive(mx, my); } catch { }

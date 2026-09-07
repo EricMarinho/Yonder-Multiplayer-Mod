@@ -490,11 +490,90 @@ namespace YonderMultiplayerMod.Core
                 {
                     try { if (Input.GetKeyDown(KeyCode.E)) return true; } catch { }
                     try { if (Input.GetKeyDown(KeyCode.Joystick1Button1)) return true; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) return true; } catch { }
                     return false;
                 }
                 else
                 {
                     try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) return true; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) return true; } catch { }
+                    return false;
+                }
+            }
+            catch { return false; }
+        }
+
+        public bool AltInteractDown()
+        {
+            try
+            {
+                if (PlayerIndex == 0)
+                {
+                    try { if (Input.GetKeyDown(KeyCode.Q)) return true; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) return true; } catch { }
+                    return false;
+                }
+                else
+                {
+                    try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) return true; } catch { }
+                    return false;
+                }
+            }
+            catch { return false; }
+        }
+
+        public bool ToolPrevDown()
+        {
+            try
+            {
+                if (PlayerIndex == 0)
+                {
+                    try { if (Input.GetKeyDown(KeyCode.Joystick1Button4)) return true; } catch { }
+                    return false;
+                }
+                else
+                {
+                    try { if (Input.GetKeyDown(KeyCode.Joystick2Button4)) return true; } catch { }
+                    return false;
+                }
+            }
+            catch { return false; }
+        }
+
+        public bool ToolNextDown()
+        {
+            try
+            {
+                if (PlayerIndex == 0)
+                {
+                    try { if (Input.GetKeyDown(KeyCode.Joystick1Button5)) return true; } catch { }
+                    return false;
+                }
+                else
+                {
+                    try { if (Input.GetKeyDown(KeyCode.Joystick2Button5)) return true; } catch { }
+                    return false;
+                }
+            }
+            catch { return false; }
+        }
+
+        public bool UseToolDown()
+        {
+            try
+            {
+                if (PlayerIndex == 0)
+                {
+                    try { if (Input.GetKey(KeyCode.Mouse0)) return true; } catch { }
+                    try { if (Input.GetKey(KeyCode.Joystick1Button2)) return true; } catch { }
+                    try { if (Input.GetKey(KeyCode.Joystick1Button7)) return true; } catch { }
+                    return false;
+                }
+                else
+                {
+                    try { if (Input.GetKey(KeyCode.Joystick2Button2)) return true; } catch { }
+                    try { if (Input.GetKey(KeyCode.Joystick2Button7)) return true; } catch { }
+                    try { if (Input.GetKey(KeyCode.Joystick2Button3)) return true; } catch { }
                     return false;
                 }
             }
@@ -717,6 +796,7 @@ namespace YonderMultiplayerMod.Core
                     }
                 }
                 if (!valid) return float.NaN;
+                if (axisCount != -1 && axisIndex >= axisCount) return float.NaN;
 
                 // Ler eixo: tentar GetAxis(int), GetAxisRaw(int), polled
                 float val = float.NaN;

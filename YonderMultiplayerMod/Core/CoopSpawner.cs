@@ -80,6 +80,31 @@ namespace YonderMultiplayerMod.Core
                             if (cloneInstanceID != 0) pendingCloneIDs.Add(cloneInstanceID);
                         }
                         catch { }
+                        // aloca novos handles ANTES do SetActive(false) para nao corromper lista do P1 (shared handleId)
+                        try
+                        {
+                            PlayerController p2h = null;
+                            try { p2h = cloneGO.GetComponent<PlayerController>(); } catch { p2h = null; }
+                            if (!ReferenceEquals(p2h, null))
+                            {
+                                Type umbType = typeof(UpdateMonoBehaviour);
+                                string[] handleNames = new string[] { "updateHandle", "fixedUpdateHandle", "lateUpdateHandle", "preFixedUpdateHandle", "flagCheckingHandle" };
+                                for (int hi = 0; hi < handleNames.Length; hi++)
+                                {
+                                    try
+                                    {
+                                        FieldInfo hf = umbType.GetField(handleNames[hi], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                        if (ReferenceEquals(hf, null)) continue;
+                                        UpdateControllerHandle newH = new UpdateControllerHandle();
+                                        newH.behaviour = p2h;
+                                        newH.handleId = -1;
+                                        hf.SetValue(p2h, newH);
+                                    }
+                                    catch { }
+                                }
+                            }
+                        }
+                        catch { }
                         // also pending via GameObject hash for safety - store instanceID already covers
                     }
                 }
@@ -192,6 +217,58 @@ namespace YonderMultiplayerMod.Core
                 try { P2InputGuard.RegisterP2(p2); } catch { }
 
                 try { cloneGO.SetActive(true); } catch { }
+
+                // garante chao apos ativar (CC so cola quando active) - warp + Move para primar isGrounded
+                try
+                {
+                    Vector3 curPos = Vector3.zero;
+                    try { curPos = p2.transform.position; } catch { }
+                    Vector3 grounded2 = curPos;
+                    try { grounded2 = p2.GetSpawnPosWithRaycast(curPos, false); } catch { grounded2 = curPos; }
+                    try
+                    {
+                        bool same2 = false;
+                        try { same2 = (grounded2 - curPos).sqrMagnitude < 0.0001f; } catch { same2 = false; }
+                        if (same2)
+                        {
+                            RaycastHit hit2;
+                            Vector3 from2 = curPos + Vector3.up * 32f;
+                            try { if (Physics.Raycast(from2, Vector3.down, out hit2, 64f)) grounded2 = hit2.point + Vector3.up * 0.12f; } catch { }
+                        }
+                        else
+                        {
+                            try { grounded2 = grounded2 + Vector3.up * 0.12f; } catch { }
+                        }
+                    }
+                    catch { }
+                    try
+                    {
+                        CharacterController cc2 = null;
+                        try { cc2 = p2.GetComponent<CharacterController>(); } catch { cc2 = null; }
+                        if (!ReferenceEquals(cc2, null) && cc2.enabled)
+                        {
+                            try { p2.transform.position = grounded2; } catch { }
+                            try { cc2.Move(Vector3.down * 0.25f); } catch { }
+                        }
+                        else
+                        {
+                            try { p2.transform.position = grounded2; } catch { }
+                            try { cloneGO.transform.position = grounded2; } catch { }
+                        }
+                        // atualiza cachedPos para nao snap back via interpolador
+                        try
+                        {
+                            FieldInfo fCache = p2.GetType().GetField("cachedPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(fCache, null)) try { fCache.SetValue(p2, grounded2); } catch { }
+                            FieldInfo fTrans = p2.GetType().GetField("cachedTransform", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(fTrans, null)) try { fTrans.SetValue(p2, p2.transform); } catch { }
+                            if (!ReferenceEquals(p2.interpolatedTransform, null)) try { p2.interpolatedTransform.ForgetPreviousTransforms(); } catch { }
+                        }
+                        catch { }
+                    }
+                    catch { }
+                }
+                catch { }
 
                 // pós-SetActive(true): varrer PlayerController[] via FindObjectsOfType, se >1 com nome Player(P2) destruir extras mantendo PlayerRegistry.P2, companion null, log "extra P2 destroyed"
                 try
@@ -332,6 +409,74 @@ namespace YonderMultiplayerMod.Core
             // Limpar InterpolatedTransform duplicados
             try { SanitizeInterpolated(cloneGO, p2); } catch { }
 
+            // Reset UpdateController handles copiados via Instantiate (senao P2 nunca entra em FixedTick)
+            // Correto: aloca novos handles (se so zerar id no objeto compartilhado, corrompe P1)
+            try
+            {
+                Type upb = null;
+                try { upb = typeof(UpdateMonoBehaviour); } catch { upb = null; }
+                if (!ReferenceEquals(upb, null))
+                {
+                    string[] handleNames = new string[] { "updateHandle", "fixedUpdateHandle", "lateUpdateHandle", "preFixedUpdateHandle", "flagCheckingHandle" };
+                    for (int hi = 0; hi < handleNames.Length; hi++)
+                    {
+                        try
+                        {
+                            FieldInfo hf = upb.GetField(handleNames[hi], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (ReferenceEquals(hf, null)) continue;
+                            UpdateControllerHandle newH = new UpdateControllerHandle();
+                            newH.behaviour = p2;
+                            newH.handleId = -1;
+                            hf.SetValue(p2, newH);
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+
+            // Limpa double-body: destroy mesh orfa congelada do clone antes de rebuildar
+            try
+            {
+                GameObject skRoot = null;
+                try
+                {
+                    CharacterSkeletonRefs sk = null;
+                    try { sk = p2.GetSkeletonRef(); } catch { sk = null; }
+                    if (!ReferenceEquals(sk, null)) skRoot = sk.gameObject;
+                    else
+                    {
+                        // fallback via reflection private field skeletonRoot
+                        FieldInfo fSk = p2.GetType().GetField("skeletonRoot", BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fSk, null)) skRoot = fSk.GetValue(p2) as GameObject;
+                    }
+                }
+                catch { skRoot = null; }
+                if (!ReferenceEquals(skRoot, null))
+                {
+                    Renderer[] orphans = null;
+                    try { orphans = skRoot.GetComponentsInChildren<Renderer>(true); } catch { orphans = null; }
+                    if (!ReferenceEquals(orphans, null))
+                    {
+                        for (int oi = 0; oi < orphans.Length; oi++)
+                        {
+                            try
+                            {
+                                Renderer r = orphans[oi];
+                                if (ReferenceEquals(r, null)) continue;
+                                GameObject goR = r.gameObject;
+                                if (!ReferenceEquals(goR, null) && !ReferenceEquals(goR, skRoot))
+                                {
+                                    try { UnityEngine.Object.DestroyImmediate(goR); } catch { try { UnityEngine.Object.Destroy(goR); } catch { } }
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+
             // Companions / held items / movimento
             try { p2.DestroySpriteCompanion(); } catch { }
             try
@@ -347,6 +492,49 @@ namespace YonderMultiplayerMod.Core
             try { p2.DetachSupportItem(false); } catch { }
             try { p2.DetachHeldTool(); } catch { }
             try { p2.DetachFishingBobber(); } catch { }
+
+            // garantir P2 saudavel: sair de stasis, habilitar locomocao e controller
+            try
+            {
+                try { p2.SetStasis(false); } catch { }
+                try
+                {
+                    // limpa bStasis via reflexao se metodo nao resolver
+                    Type at = typeof(Actor);
+                    FieldInfo fb = null;
+                    try { fb = at.GetField("bStasis", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { fb = null; }
+                    if (!ReferenceEquals(fb, null)) try { fb.SetValue(p2, false); } catch { }
+                    try { fb = at.GetField("bAutoStasis", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { }
+                    if (!ReferenceEquals(fb, null)) try { fb.SetValue(p2, false); } catch { }
+                }
+                catch { }
+                try
+                {
+                    if (!ReferenceEquals(p2.loco, null))
+                    {
+                        try { ((Behaviour)p2.loco).enabled = true; } catch { }
+                        try
+                        {
+                            FieldInfo ccF = p2.loco.GetType().GetField("cc", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(ccF, null))
+                            {
+                                object ccObj = ccF.GetValue(p2.loco);
+                                CharacterController cc = ccObj as CharacterController;
+                                if (!ReferenceEquals(cc, null)) try { cc.enabled = true; } catch { }
+                            }
+                        }
+                        catch { }
+                        try
+                        {
+                            CharacterController cc2 = p2.GetComponent<CharacterController>();
+                            if (!ReferenceEquals(cc2, null)) try { cc2.enabled = true; } catch { }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            }
+            catch { }
 
             // dollData clone + rebuild paperdoll
             try
@@ -382,10 +570,75 @@ namespace YonderMultiplayerMod.Core
                 try { pos = p1.GetPos(); } catch { try { pos = p1.transform.position; } catch { } }
                 try { right = p1.GetRight(); } catch { try { right = p1.transform.right; } catch { } }
                 Vector3 target = pos + right * 2f;
+                // raycast para chao: evita bGrounded=False / hover -> airControl 0 mata walk
+                try
+                {
+                    Vector3 grounded = target;
+                    try { grounded = p1.GetSpawnPosWithRaycast(target, false); } catch { grounded = target; }
+                    // fallback local se vanilla ray retornou o proprio target (array.Length 0 ou layerMask invalido)
+                    try
+                    {
+                        bool same = false;
+                        try { same = (grounded - target).sqrMagnitude < 0.0001f; } catch { same = false; }
+                        if (same)
+                        {
+                            RaycastHit hit;
+                            Vector3 from = target + Vector3.up * 32f;
+                            try
+                            {
+                                if (Physics.Raycast(from, Vector3.down, out hit, 64f))
+                                {
+                                    grounded = hit.point + Vector3.up * 0.08f;
+                                }
+                            }
+                            catch { }
+                        }
+                        else
+                        {
+                            // garante pequeno offset acima do chao para o CC nao enterrar
+                            try { grounded = grounded + Vector3.up * 0.08f; } catch { }
+                        }
+                    }
+                    catch { }
+                    target = grounded;
+                }
+                catch { }
 
-                // position direto sem SetPlayerPos
-                try { cloneGO.transform.position = target; } catch { }
-                try { p2.transform.position = target; } catch { }
+                // position direto sem SetPlayerPos (warp manual, nao chama Reset) - faz CC warp correto para nao ficar hover
+                try
+                {
+                    CharacterController ccWarp = null;
+                    try { ccWarp = p2.GetComponent<CharacterController>(); } catch { ccWarp = null; }
+                    if (!ReferenceEquals(ccWarp, null))
+                    {
+                        try { ccWarp.enabled = false; } catch { }
+                        try { cloneGO.transform.position = target; } catch { }
+                        try { p2.transform.position = target; } catch { }
+                        try { ccWarp.enabled = true; } catch { }
+                        try { ccWarp.Move(Vector3.down * 0.2f); } catch { }
+                    }
+                    else
+                    {
+                        try { cloneGO.transform.position = target; } catch { }
+                        try { p2.transform.position = target; } catch { }
+                    }
+                }
+                catch
+                {
+                    try { cloneGO.transform.position = target; } catch { }
+                    try { p2.transform.position = target; } catch { }
+                }
+
+                // da airControl temporario ate primeiro bGrounded True (senao sem chao nao anda)
+                try
+                {
+                    if (!ReferenceEquals(p2.loco, null))
+                    {
+                        FieldInfo acF = p2.loco.GetType().GetField("airControl", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(acF, null)) try { acF.SetValue(p2.loco, 0.5f); } catch { }
+                    }
+                }
+                catch { }
 
                 // cachedTransform = transform
                 try

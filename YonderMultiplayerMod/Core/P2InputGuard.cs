@@ -310,4 +310,24 @@ namespace YonderMultiplayerMod.Core
             return true;
         }
     }
+
+    [HarmonyPatch(typeof(PlayerController), "UpdateUmbrella")]
+    internal static class Patch_PlayerController_UpdateUmbrella
+    {
+        static bool Prefix(PlayerController __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool isP2 = false;
+                try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
+                if (isP2) return false;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2InputGuard patch skipped UpdateUmbrella: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+            return true;
+        }
+    }
 }

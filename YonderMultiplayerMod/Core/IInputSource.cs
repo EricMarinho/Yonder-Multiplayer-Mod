@@ -28,6 +28,14 @@ namespace YonderMultiplayerMod.Core
         bool JumpDown();
 
         bool InteractDown();
+
+        bool AltInteractDown();
+
+        bool ToolPrevDown();
+
+        bool ToolNextDown();
+
+        bool UseToolDown();
     }
 
     /// <summary>
