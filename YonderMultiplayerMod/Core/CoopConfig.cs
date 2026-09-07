@@ -7,7 +7,9 @@ namespace YonderMultiplayerMod.Core
     /// </summary>
     public static class CoopConfig
     {
-        /// <summary>Se false, join só é permitido quando P1 existe em cena (gate mínimo WP1).</summary>
+        /// <summary>Se false, join só é permitido quando P1 existe em cena e gameplay pronto (gate mínimo WP1).
+    /// GameplayGate.IsGameplayReady() exige GameController.GetGameState()=="GAME" + !cine + IsP1Available; GameController.instance nulo => false.
+    /// EnableJoinInMenus==true bypassa o gate (útil para testes em menu/FRONTEND/LOAD). Padrão false mantém jogo vanilla sem P2 em menus.</summary>
         public static bool EnableJoinInMenus = false;
 
         /// <summary>Tecla alternativa para testar join sem 2º controle (F9).</summary>
@@ -22,7 +24,13 @@ namespace YonderMultiplayerMod.Core
         /// <summary>Se false, split-screen desabilitado (single-P1).</summary>
         public static bool SplitEnabled = true;
 
-        /// <summary>True = stacked vertical (P1 topo, P2 baixo) — padrão ultrawide 2560x1080; false reserva lado-a-lado futuro.</summary>
+        /// <summary>True = stacked vertical (P1 topo 0,0.5,1,0.5 / P2 baixo 0,0,1,0.5) — padrão ultrawide 2560x1080; false = lado-a-lado P1(0,0,0.5,1)/P2(0.5,0,0.5,1). Lido por SplitScreen.ApplyRects() com clamp 0..1.</summary>
         public static bool SplitVertical = true;
+
+        /// <summary>Se true, P2PostMirror copia barato seguro p1->p2 (depthTextureMode/renderingPath/useOcclusionCulling/HDR/allowMSAA) e desabilita caro (PP_JDoF disabled por padrão). Default true — mantém bottom sem rosa/preto e sem "invalid pass".</summary>
+        public static bool P2PostMirrorCheap = true;
+
+        /// <summary>Se true, permite copiar HBAO/PP_PostLighting/GIProxy CommandBuffers p1->p2. Default false — nunca copiar HBAO (custo ~igual, evita invalid pass com HBAO off).</summary>
+        public static bool P2PostMirrorHBAO = false;
     }
 }

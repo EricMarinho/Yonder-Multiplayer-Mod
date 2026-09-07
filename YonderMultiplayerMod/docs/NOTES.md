@@ -101,3 +101,48 @@
 - Resultado esperado: Build Release limpo, `grep "SplitScreen|AudioListener|camera.rect"` reporta hits em `SplitScreen.cs/CoopSpawner/Plugin`, `grep "\$\"|event Action|\?\."` vazio (net35 guard), 1 AudioListener em split, cutscene/pausa/menu => single-P1
 - Arquivos permitidos: `Core/SplitScreen.cs` (novo), `Plugin.cs` (Tick/Enable/Disable), `Core/CoopConfig.cs` (SplitEnabled/SplitVertical), `Core/CoopSpawner.cs` (Enable/Disable), `YonderMultiplayerMod.csproj`, `docs/NOTES.md`
 - Proibido tocar: `PlayerRegistry/P2JoinWatcher/LocalInputSource/CoopPlayer/SaveGuard/IInputSource`
+
+## PKG-1 + PKG-2 — Gate de gameplay + spawn saudável (fix NRE menu/FRONTEND/LOAD + Tag + clone seguro)
+
+- **Sintomas anteriores:** join antes do save => `P2 spawned` no menu + `NullReferenceException SetPlayerPos<-Reset<-InitActor<-ActorStart` + `Tag: C is not defined.`; mesmo NRE em gameplay. `IsP1Available=True` até no menu, então gate insuficiente.
+- **Core/GameplayGate.cs (novo):** `IsGameplayReady()` = `GameController.GetGameState().ToString()=="GAME"` via reflection (`Type.GetType("GameController, Assembly-CSharp")` + `instance` field/property + `GetGameState` Invoke, padrão SplitScreen.cs:102-139) + `!cine` (IsCinematicActive via `CameraController.instance` fields `cinematicCameraRig/cinematicRig/...` + `activeInHierarchy`, se trivial) + `IsP1Available`; `GameController.instance` nulo => `false`. Try/catch total, sem `$"`/`?.`/`LINQ`.
+- **Core/P2JoinWatcher.cs (edit):** early-return se `!GameplayGate.IsGameplayReady()` com log `[YonderMultiplayerMod] gate fechado`, respeita `CoopConfig.EnableJoinInMenus==true` como bypass (bypass mantém comportamento de testes em menu). Mantém 100% da lógica `AnyButtonDown`/`F9`/`VerboseInputLog` existente; gate verifica após `p1Available` e antes de `RequestP2Join`, loga apenas quando há tentativa de join (`anyButton||F9`).
+- **Core/CoopSpawner.cs (edit):** gate em `TrySpawnP2:15` (checa `GameplayGate.IsGameplayReady()` salvo bypass antes de qualquer spawn); `isCloning bool` -> `int` counter + `HashSet<int> pendingCloneIDs`; set pending antes de `Instantiate` (incrementa `isCloning`, após `Instantiate` adiciona `cloneGO.GetInstanceID()` + `p2.GetInstanceID()` ao set), clear após `SetActive(true)+log` (remove ambos IDs); `RemoveAllMovement` guardado; tag `CoopP2` removida -> `Untagged` direto (`cloneGO.tag="Untagged"`); init manual mínimo sem `SetPlayerPos`: `cachedTransform=transform`, `cachedPos` (ou `m_cachedPos`) via reflection `=target`, `safeRespawnPos` array via reflection `safeRespawnNum` (ou `m_safeRespawnNum`) índice = num clampado `arr[idx]=target`, `ForgetPreviousTransforms` em `p2.interpolatedTransform` + `GetComponentInChildren`, `position` direto `cloneGO.transform.position=p2.transform.position=target`; `RemoveAllMovement` guardado antes/depois. Preserva `SetGUID/type/layer/dollData/SanitizeInterpolated/RemoveAudio`.
+- **Core/SaveGuard.cs (edit):** adiciona Prefix `InitActor` + `ActorStart` (em `Actor`) que retorna `false` (skip) quando `instanceID` (`__instance.GetInstanceID()` ou `gameObject.GetInstanceID()`) em `pendingCloneIDs`; mantém `PreInitActor` (agora `isCloning!=0`) + `Serialize(bool)` (skip quando `__instance==P2`). `PatchAll` continua capturando todos; `Init` com try/catch + log. Evita `NRE Reset<-InitActor<-ActorStart` durante clone pending.
+- **Core/CoopConfig.cs (edit doc):** só documenta `EnableJoinInMenus` (bypass do gate); sem flags novas, preserva `JoinKeyAlternativo/VerboseInputLog/SplitEnabled/SplitVertical`.
+- **Plugin.cs (mínimo):** preservado 100% WP1/WP2/WP3.1 wiring; sem lógica nova (gate já em watcher/spawner). `SaveGuard.Init` + `OnP2JoinRequest` intactos.
+- **csproj:** adiciona `Compile Include="Core\GameplayGate.cs"`.
+- **net35 guard:** sem `$"`, sem `?.`, sem `Action`/`Func`/`LINQ`; `string.Format` + `ReferenceEquals` + `try/catch` + reflection `Type.GetType`.
+- **Descoberta gate:** `GameController.GetGameState()` enum `GAME` vs `FRONTEND/LOAD/PAUSED` + `CameraController cinematicCameraRig.activeInHierarchy` + `PlayerRegistry.IsP1Available`; `IsGameplayReady` retorna `false` se `instance` nulo (cena não carregada), impedindo spawn no menu mesmo com `IsP1Available` legado true.
+
+## Verificação PKG-1+2
+
+- Comando: `dotnet build -c Release` (net35, Unity 5.6 CLR2) — exit 0, 0 warnings relevantes
+- Resultado esperado: `grep "GameplayGate|gate fechado|pendingClone|Untagged"` reporta hits em `GameplayGate.cs/P2JoinWatcher/CoopSpawner/SaveGuard`; `grep "\$\"|event Action|\?\\."` vazio (net35 guard); `isCloning` agora `int` + `pendingCloneIDs` visível; tag `CoopP2` removida
+- Arquivos permitidos: `Core/GameplayGate.cs` (novo), `Core/P2JoinWatcher.cs` (gate early-return + log), `Core/CoopSpawner.cs` (gate+counter+pending+Untagged+init manual), `Core/SaveGuard.cs` (InitActor+ActorStart pending skip), `Core/CoopConfig.cs` (doc EnableJoinInMenus), `Plugin.cs` (mínimo), `YonderMultiplayerMod.csproj` (Include), `docs/NOTES.md`
+- Proibido tocar: `CoopPlayer/LocalInputSource/SplitScreen/PlayerRegistry/IInputSource` — intocados
+
+## PKG-3+4+5 — Throttle log drive 1/s + ApplyRects vertical/horizontal + P2PostMirror
+
+- **Core/CoopPlayer.cs (PKG-3):** adiciona throttle 1/s em FixedUpdate com `MoveX/Y` + `cachedHor/Vert` via reflection `cachedHorInput/Vert` + `loco velocity` (`currentVel/velocity` via reflection) + `position delta` via `_lastPos/Vector3.Distance`; `JumpDown->QueueJump` já ok preservado; log quando pausa via `MaybeLogPause()` com `state` via `GameController.GetGameState()` + throttle 1/s (`Debug.Log "[YonderMultiplayerMod] CoopPlayer paused state=..."`); `MaybeLogDrive` loga `"[YonderMultiplayerMod] CoopPlayer drive mx=.. my=.. cachedHor=.. cachedVert=.. vel=.. dPos=.. pos=.."` provando `mx->cached->pos`; sem Harmony PollInput, só drive direto FixedUpdate. Campos `_nextLogTime/_lastPos/_hasLastPos`.
+
+- **Core/SplitScreen.cs (PKG-4):** extrai `ApplyRects()` lendo `CoopConfig.SplitVertical` — stacked `P1(0,0.5,1,0.5)/P2(0,0,1,0.5)` vs side-by-side `P1(0,0,0.5,1)/P2(0.5,0,0.5,1)` com `Mathf.Clamp` 0..1; `EnableSplit()` e `Tick()` chamam `ApplyRects()`; toggle sem Destroy na troca (só atualiza `rect`, não recria `p2camGO`). Preserva `CopyFrom` + `cullingMask/depth/...`.
+
+- **Plugin.cs (PKG-4):** toggle `F7` em `Update` + `Joy1Start+Joy2Start (Button7 ambos no mesmo frame -> Joystick1Button7 && Joystick2Button7 com GetKeyDown)` flipa `CoopConfig.SplitVertical = !cur` + `SplitScreen.ApplyRects()` + `Logger.LogInfo "split H/V toggled -> V/H"` (contém literal `split H/V` para grep); preserva tudo (`F1/F2/diag/Tick/P2Watcher`).
+
+- **Core/P2PostMirror.cs (PKG-5 NOVO) + 1 call em SplitScreen após CopyFrom:** copiar barato seguro `depthTextureMode/renderingPath/useOcclusionCulling/hdr/allowHDR/allowMSAA` p1->p2; logar 1x nomes dos Components na p1cam (`p1cam.GetComponents<Component>()` -> `Debug.Log "P2PostMirror p1cam comps: ..."`); copiar barato e desabilitar caro: `PP_JDoF` disabled por padrão (via `enabled=false` + `Behaviour.enabled` + shader unsupported check `shader.isSupported==false -> disabled`); NUNCA copiar `HBAO/PP_PostLighting/GIProxy` CommandBuffers salvo flag `P2PostMirrorHBAO=false` default (faz `RemoveAllCommandBuffers()` + `enabled=false` nos comps HBAO/PostLighting/GIProxy); se shader unsupported deixa disabled; respeita `CoopConfig.P2PostMirrorCheap=true` e `P2PostMirrorHBAO=false`.
+
+- **Core/CoopConfig.cs (PKG-5):** adiciona `P2PostMirrorCheap=true`, `P2PostMirrorHBAO=false` + documenta `SplitVertical` (stacked vs side-by-side com clamp + ApplyRects); preserva `EnableJoinInMenus/JoinKeyAlternativo/VerboseInputLog/SplitEnabled`.
+
+- **csproj + NOTES.md:** csproj adiciona `Compile Include="Core\P2PostMirror.cs"`; NOTES documenta PKG-3/4/5.
+
+- **net35 guard:** sem `$"`, sem `?.`, sem `Action/Func/LINQ`; `string.Format` + `ReferenceEquals` + `try/catch` + `Type.GetType` + `Mathf.Clamp`.
+
+- **Descoberta P2PostMirror:** `Camera depthTextureMode/renderingPath/useOcclusionCulling/hdr/allowMSAA` baratos; `PP_JDoF` caro desabilitado evita invalid pass e rosa/preto bottom; HBAO off mantém custo ~igual.
+
+## Verificação PKG-3+4+5
+
+- Comando: `dotnet build -c Release` (net35, Unity 5.6 CLR2) — exit 0
+- Resultado esperado: `grep "ApplyRects|split H/V|P2PostMirror|CoopPlayer drive"` reporta hits em `CoopPlayer.cs/SplitScreen.cs/Plugin.cs/P2PostMirror.cs`; `grep "\$\"|event Action|\?\\."` vazio (net35 guard); `F7` alterna sem recriar câmera (ApplyRects sem Destroy); bottom sem rosa/preto e sem novo "invalid pass" com HBAO off.
+- Arquivos permitidos: `Core/CoopPlayer.cs` (throttle log), `Core/SplitScreen.cs` (ApplyRects + P2PostMirror call), `Plugin.cs` (F7 + Joy7+7 flip), `Core/P2PostMirror.cs` (novo), `Core/CoopConfig.cs` (2 flags + doc), `YonderMultiplayerMod.csproj` + `docs/NOTES.md`.
+- Proibido tocar: `P2JoinWatcher/GameplayGate/CoopSpawner/SaveGuard/PlayerRegistry/LocalInputSource/IInputSource` — intocados.

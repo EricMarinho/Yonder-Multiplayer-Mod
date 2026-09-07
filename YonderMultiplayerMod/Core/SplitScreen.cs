@@ -240,6 +240,45 @@ namespace YonderMultiplayerMod.Core
             return false;
         }
 
+        public static void ApplyRects()
+        {
+            try
+            {
+                if (ReferenceEquals(_p1cam, null) || ReferenceEquals(_p2cam, null)) return;
+                bool vertical = true;
+                try { vertical = CoopConfig.SplitVertical; } catch { vertical = true; }
+                Rect r1;
+                Rect r2;
+                if (vertical)
+                {
+                    r1 = new Rect(0f, 0.5f, 1f, 0.5f);
+                    r2 = new Rect(0f, 0f, 1f, 0.5f);
+                }
+                else
+                {
+                    r1 = new Rect(0f, 0f, 0.5f, 1f);
+                    r2 = new Rect(0.5f, 0f, 0.5f, 1f);
+                }
+                try
+                {
+                    r1.x = Mathf.Clamp(r1.x, 0f, 1f);
+                    r1.y = Mathf.Clamp(r1.y, 0f, 1f);
+                    r1.width = Mathf.Clamp(r1.width, 0f, 1f);
+                    r1.height = Mathf.Clamp(r1.height, 0f, 1f);
+                    r2.x = Mathf.Clamp(r2.x, 0f, 1f);
+                    r2.y = Mathf.Clamp(r2.y, 0f, 1f);
+                    r2.width = Mathf.Clamp(r2.width, 0f, 1f);
+                    r2.height = Mathf.Clamp(r2.height, 0f, 1f);
+                }
+                catch { }
+                try { _p1cam.rect = r1; } catch { }
+                try { _p2cam.rect = r2; } catch { }
+                try { _p1cam.targetTexture = null; } catch { }
+                try { _p2cam.targetTexture = null; } catch { }
+            }
+            catch { }
+        }
+
         public static void EnableSplit()
         {
             try
@@ -294,7 +333,7 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { _defaultOffset = new Vector3(0f, 2f, 0f); }
 
-                try { p1cam.rect = new Rect(0f, 0.5f, 1f, 0.5f); } catch { }
+                // rect inicial sera aplicado via ApplyRects após criar p2cam (sem Destroy na troca futuro)
                 try { p1cam.targetTexture = null; } catch { }
 
                 if (!ReferenceEquals(_p2camGO, null))
@@ -309,6 +348,7 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(_p2cam, null)) return;
 
                 try { _p2cam.CopyFrom(p1cam); } catch { }
+                try { P2PostMirror.Mirror(p1cam, _p2cam, _p2camGO); } catch { }
 
                 try { _p2cam.cullingMask = p1cam.cullingMask; } catch { }
                 try { _p2cam.depth = p1cam.depth; } catch { }
@@ -320,9 +360,8 @@ namespace YonderMultiplayerMod.Core
                 try { _p2cam.orthographic = p1cam.orthographic; } catch { }
                 try { if (p1cam.orthographic) _p2cam.orthographicSize = p1cam.orthographicSize; } catch { }
 
-                try { _p2cam.rect = new Rect(0f, 0f, 1f, 0.5f); } catch { }
-                try { _p2cam.targetTexture = null; } catch { }
                 try { _p2cam.enabled = true; } catch { }
+                try { ApplyRects(); } catch { }
 
                 // destruir AudioListener/AkGameObj no ramo P2
                 try
@@ -536,18 +575,7 @@ namespace YonderMultiplayerMod.Core
                     return;
                 }
 
-                try
-                {
-                    Rect r = _p1cam.rect;
-                    if (r.y != 0.5f || r.height != 0.5f) _p1cam.rect = new Rect(0f, 0.5f, 1f, 0.5f);
-                }
-                catch { }
-                try
-                {
-                    Rect r2 = _p2cam.rect;
-                    if (r2.y != 0f || r2.height != 0.5f) _p2cam.rect = new Rect(0f, 0f, 1f, 0.5f);
-                }
-                catch { }
+                try { ApplyRects(); } catch { }
 
                 PlayerController p2 = null;
                 try { p2 = PlayerRegistry.P2; } catch { p2 = null; }

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Reflection;
 using UnityEngine;
 using BepInEx.Logging;
 
@@ -6,12 +8,22 @@ namespace YonderMultiplayerMod.Core
 {
     public static class CoopSpawner
     {
-        public static bool isCloning = false;
+        public static int isCloning = 0;
+        public static HashSet<int> pendingCloneIDs = new HashSet<int>();
 
         public static void TrySpawnP2(ManualLogSource log, IInputSource p2source)
         {
             try
             {
+                bool bypass = false;
+                try { bypass = CoopConfig.EnableJoinInMenus; } catch { bypass = false; }
+                if (!bypass)
+                {
+                    bool ready = false;
+                    try { ready = GameplayGate.IsGameplayReady(); } catch { ready = false; }
+                    if (!ready) return;
+                }
+
                 if (!PlayerRegistry.IsP1Available) return;
                 if (PlayerRegistry.IsP2Active) return;
                 PlayerController p1 = null;
@@ -20,22 +32,51 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(p1.gameObject, null)) return;
 
                 GameObject cloneGO = null;
+                int cloneInstanceID = 0;
                 try
                 {
-                    isCloning = true;
+                    isCloning++;
                     cloneGO = UnityEngine.Object.Instantiate(p1.gameObject);
+                    if (!ReferenceEquals(cloneGO, null))
+                    {
+                        try { cloneInstanceID = cloneGO.GetInstanceID(); } catch { cloneInstanceID = 0; }
+                        try
+                        {
+                            if (cloneInstanceID != 0) pendingCloneIDs.Add(cloneInstanceID);
+                        }
+                        catch { }
+                        // also pending via GameObject hash for safety - store instanceID already covers
+                    }
                 }
                 catch (Exception ex)
                 {
                     try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] TrySpawnP2 Instantiate falhou: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+                    try
+                    {
+                        if (cloneInstanceID != 0) pendingCloneIDs.Remove(cloneInstanceID);
+                    }
+                    catch { }
                     return;
                 }
                 finally
                 {
-                    try { isCloning = false; } catch { }
+                    try
+                    {
+                        isCloning--;
+                        if (isCloning < 0) isCloning = 0;
+                    }
+                    catch { }
                 }
 
-                if (ReferenceEquals(cloneGO, null)) return;
+                if (ReferenceEquals(cloneGO, null))
+                {
+                    try
+                    {
+                        if (cloneInstanceID != 0) pendingCloneIDs.Remove(cloneInstanceID);
+                    }
+                    catch { }
+                    return;
+                }
 
                 try { cloneGO.SetActive(false); } catch { }
 
@@ -44,9 +85,24 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(p2, null))
                 {
                     try { UnityEngine.Object.Destroy(cloneGO); } catch { }
+                    try
+                    {
+                        if (cloneInstanceID != 0) pendingCloneIDs.Remove(cloneInstanceID);
+                    }
+                    catch { }
                     try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] TrySpawnP2 clone sem PlayerController - destruido"); } catch { }
                     return;
                 }
+
+                // garantir pending para p2 instance (PlayerController may have different instanceID? usar GameObject ID)
+                try
+                {
+                    int p2id = 0;
+                    try { p2id = p2.GetInstanceID(); } catch { p2id = 0; }
+                    if (p2id != 0) pendingCloneIDs.Add(p2id);
+                    // também garantir cloneGO id ainda pending (já adicionado)
+                }
+                catch { }
 
                 try
                 {
@@ -57,6 +113,14 @@ namespace YonderMultiplayerMod.Core
                     try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] TrySpawnP2 Sanitize falhou: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
                     try { UnityEngine.Object.Destroy(cloneGO); } catch { }
                     try { PlayerRegistry.ClearP2(); } catch { }
+                    try
+                    {
+                        if (cloneInstanceID != 0) pendingCloneIDs.Remove(cloneInstanceID);
+                        int p2id2 = 0;
+                        try { p2id2 = p2.GetInstanceID(); } catch { p2id2 = 0; }
+                        if (p2id2 != 0) pendingCloneIDs.Remove(p2id2);
+                    }
+                    catch { }
                     return;
                 }
 
@@ -76,28 +140,47 @@ namespace YonderMultiplayerMod.Core
 
                 try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] P2 spawned"); } catch { }
 
+                // limpar pending após ativação + log
+                try
+                {
+                    if (cloneInstanceID != 0 && pendingCloneIDs.Contains(cloneInstanceID)) pendingCloneIDs.Remove(cloneInstanceID);
+                }
+                catch { }
+                try
+                {
+                    int p2id3 = 0;
+                    try { p2id3 = p2.GetInstanceID(); } catch { p2id3 = 0; }
+                    if (p2id3 != 0 && pendingCloneIDs.Contains(p2id3)) pendingCloneIDs.Remove(p2id3);
+                }
+                catch { }
+                try
+                {
+                    int goId = 0;
+                    try { goId = cloneGO.GetInstanceID(); } catch { goId = 0; }
+                    if (goId != 0 && pendingCloneIDs.Contains(goId)) pendingCloneIDs.Remove(goId);
+                }
+                catch { }
+
                 // WP3.1 — ativa split vertical (P1 topo / P2 baixo)
                 try { SplitScreen.EnableSplit(); } catch { }
             }
             catch (Exception ex)
             {
                 try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] TrySpawnP2 outer falhou: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
-                try { isCloning = false; } catch { }
+                try
+                {
+                    isCloning--;
+                    if (isCloning < 0) isCloning = 0;
+                }
+                catch { }
             }
         }
 
         private static void SanitizeClone(PlayerController p1, PlayerController p2, GameObject cloneGO, ManualLogSource log)
         {
-            // Nome e tag
+            // Nome e tag - PKG-2 remove CoopP2, vai direto Untagged
             try { cloneGO.name = "Player(P2)"; } catch { }
-            try
-            {
-                cloneGO.tag = "CoopP2";
-            }
-            catch
-            {
-                try { cloneGO.tag = "Untagged"; } catch { }
-            }
+            try { cloneGO.tag = "Untagged"; } catch { }
 
             // GUID novo, type, layer
             try { p2.SetGUID(Guid.NewGuid().ToString()); } catch { }
@@ -156,7 +239,7 @@ namespace YonderMultiplayerMod.Core
             }
             catch { }
 
-            // Remover movimento e posicionar ao lado de P1
+            // PKG-2 init manual minimo sem SetPlayerPos: cachedTransform, cachedPos, safeRespawnPos, ForgetPreviousTransforms, position direto, RemoveAllMovement guardado
             try { p2.RemoveAllMovement(); } catch { }
             try
             {
@@ -165,14 +248,116 @@ namespace YonderMultiplayerMod.Core
                 try { pos = p1.GetPos(); } catch { try { pos = p1.transform.position; } catch { } }
                 try { right = p1.GetRight(); } catch { try { right = p1.transform.right; } catch { } }
                 Vector3 target = pos + right * 2f;
-                try { p2.SetPlayerPos(target); } catch
+
+                // position direto sem SetPlayerPos
+                try { cloneGO.transform.position = target; } catch { }
+                try { p2.transform.position = target; } catch { }
+
+                // cachedTransform = transform
+                try
                 {
-                    try { cloneGO.transform.position = target; } catch { }
+                    FieldInfo f = p2.GetType().GetField("cachedTransform", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null))
+                    {
+                        try { f.SetValue(p2, p2.transform); } catch { }
+                    }
                 }
-                // Forcar ForgetPreviousTransforms apos mover
+                catch { }
+
+                // cachedPos
+                try
+                {
+                    FieldInfo f2 = p2.GetType().GetField("cachedPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f2, null))
+                    {
+                        try { f2.SetValue(p2, target); } catch { }
+                    }
+                    else
+                    {
+                        FieldInfo f2b = p2.GetType().GetField("m_cachedPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(f2b, null))
+                        {
+                            try { f2b.SetValue(p2, target); } catch { }
+                        }
+                    }
+                }
+                catch { }
+
+                // safeRespawnPos array via safeRespawnNum
+                try
+                {
+                    FieldInfo fNum = p2.GetType().GetField("safeRespawnNum", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (ReferenceEquals(fNum, null))
+                    {
+                        try { fNum = p2.GetType().GetField("m_safeRespawnNum", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { fNum = null; }
+                    }
+                    FieldInfo fArr = p2.GetType().GetField("safeRespawnPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (ReferenceEquals(fArr, null))
+                    {
+                        try { fArr = p2.GetType().GetField("safeRespawnPositions", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { fArr = null; }
+                    }
+                    if (ReferenceEquals(fArr, null))
+                    {
+                        try { fArr = p2.GetType().GetField("m_safeRespawnPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { fArr = null; }
+                    }
+                    if (!ReferenceEquals(fNum, null) && !ReferenceEquals(fArr, null))
+                    {
+                        object numObj = null;
+                        try { numObj = fNum.GetValue(p2); } catch { numObj = null; }
+                        int num = 0;
+                        if (numObj is int) num = (int)numObj;
+                        object arrObj = null;
+                        try { arrObj = fArr.GetValue(p2); } catch { arrObj = null; }
+                        if (arrObj is Vector3[])
+                        {
+                            Vector3[] arr = (Vector3[])arrObj;
+                            if (!ReferenceEquals(arr, null) && arr.Length > 0)
+                            {
+                                int idx = num;
+                                if (idx < 0) idx = 0;
+                                if (idx >= arr.Length) idx = arr.Length - 1;
+                                try { arr[idx] = target; } catch { }
+                                try { fArr.SetValue(p2, arr); } catch { }
+                            }
+                        }
+                        else if (!ReferenceEquals(arrObj, null) && arrObj is Array)
+                        {
+                            try
+                            {
+                                Array arr2 = (Array)arrObj;
+                                if (!ReferenceEquals(arr2, null) && arr2.Length > 0)
+                                {
+                                    int idx = num;
+                                    if (idx < 0) idx = 0;
+                                    if (idx >= arr2.Length) idx = arr2.Length - 1;
+                                    try { arr2.SetValue(target, idx); } catch { }
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
+
+                // ForgetPreviousTransforms apos mover
                 try
                 {
                     if (!ReferenceEquals(p2.interpolatedTransform, null)) p2.interpolatedTransform.ForgetPreviousTransforms();
+                }
+                catch { }
+                try
+                {
+                    InterpolatedTransform it = null;
+                    try { it = cloneGO.GetComponentInChildren<InterpolatedTransform>(); } catch { it = null; }
+                    if (!ReferenceEquals(it, null)) it.ForgetPreviousTransforms();
+                }
+                catch { }
+
+                // RemoveAllMovement guardado apos posicionar
+                try { p2.RemoveAllMovement(); } catch { }
+                try
+                {
+                    if (!ReferenceEquals(p2.loco, null)) p2.loco.RemoveAllMovement();
                 }
                 catch { }
             }
@@ -305,6 +490,8 @@ namespace YonderMultiplayerMod.Core
             }
             catch { }
             try { PlayerRegistry.ClearP2(); } catch { }
+            try { pendingCloneIDs.Clear(); } catch { }
+            try { isCloning = 0; } catch { }
         }
     }
 }

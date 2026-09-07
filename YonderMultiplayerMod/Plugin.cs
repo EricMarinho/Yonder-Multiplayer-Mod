@@ -126,6 +126,41 @@ public class Plugin : BaseUnityPlugin
         // WP3.1 — split-screen tick (segue P2, corta em pausa/cutscene/menu/despawn)
         try { SplitScreen.Tick(); } catch { }
 
+        // PKG-4 — toggle F7 + Joy1Start+Joy2Start (Button7 ambos no mesmo frame) flipa SplitVertical + ApplyRects + log "split H/V" sem Destroy
+        try
+        {
+            bool toggle = false;
+            try
+            {
+                if (Input.GetKeyDown(KeyCode.F7)) toggle = true;
+            }
+            catch { }
+            try
+            {
+                bool j1 = false;
+                bool j2 = false;
+                try { j1 = Input.GetKeyDown(KeyCode.Joystick1Button7); } catch { j1 = false; }
+                try { j2 = Input.GetKeyDown(KeyCode.Joystick2Button7); } catch { j2 = false; }
+                if (j1 && j2) toggle = true;
+            }
+            catch { }
+            if (toggle)
+            {
+                try
+                {
+                    bool cur = true;
+                    try { cur = CoopConfig.SplitVertical; } catch { cur = true; }
+                    try { CoopConfig.SplitVertical = !cur; } catch { }
+                    try { SplitScreen.ApplyRects(); } catch { }
+                    string mode = "";
+                    try { mode = CoopConfig.SplitVertical ? "V" : "H"; } catch { mode = "unknown"; }
+                    try { Logger.LogInfo(string.Format("[YonderMultiplayerMod] split H/V toggled -> {0} (SplitVertical={1})", mode, CoopConfig.SplitVertical)); } catch { }
+                }
+                catch { }
+            }
+        }
+        catch { }
+
         // Exemplo: Se você apertar a tecla F1 no teclado dentro do jogo, ele avisa no console
         if (Input.GetKeyDown(KeyCode.F1))
         {

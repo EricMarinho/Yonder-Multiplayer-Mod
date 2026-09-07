@@ -60,6 +60,8 @@
     <Compile Include="Core\CoopConfig.cs" />
     <Compile Include="Core\CoopPlayer.cs" />
     <Compile Include="Core\CoopSpawner.cs" />
+    <Compile Include="Core\GameplayGate.cs" />
+    <Compile Include="Core\P2PostMirror.cs" />
     <Compile Include="Core\SplitScreen.cs" />
     <Compile Include="Core\IInputSource.cs" />
     <Compile Include="Core\LocalInputSource.cs" />

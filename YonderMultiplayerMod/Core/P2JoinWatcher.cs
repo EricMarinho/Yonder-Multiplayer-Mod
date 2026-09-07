@@ -186,6 +186,25 @@ namespace YonderMultiplayerMod.Core
 
                 if (!p1Available) return;
 
+                // PKG-1 gate: bloqueia join fora de GAME (menu/FRONTEND/LOAD/cutscene) salvo bypass
+                bool bypass = false;
+                try { bypass = CoopConfig.EnableJoinInMenus; } catch { bypass = false; }
+                if (!bypass)
+                {
+                    bool ready = false;
+                    try { ready = GameplayGate.IsGameplayReady(); } catch { ready = false; }
+                    if (!ready)
+                    {
+                        bool shouldLogGate = false;
+                        try { if (anyButton || f9Pressed) shouldLogGate = true; } catch { shouldLogGate = false; }
+                        if (shouldLogGate)
+                        {
+                            try { if (!ReferenceEquals(_logger, null)) _logger.LogInfo("[YonderMultiplayerMod] gate fechado"); } catch { }
+                        }
+                        return;
+                    }
+                }
+
                 bool shouldJoin = false;
                 if (anyButton) shouldJoin = true;
                 if (!shouldJoin && f9Pressed) shouldJoin = true;
