@@ -91,8 +91,6 @@ public class Plugin : BaseUnityPlugin
         try
         {
             CoopSpawner.TrySpawnP2(Logger, _p2Source);
-            // WP3.1 — garante split após spawn (CoopSpawner já chama EnableSplit, duplo-safe)
-            try { if (PlayerRegistry.IsP2Active) SplitScreen.EnableSplit(); } catch { }
         }
         catch (Exception ex)
         {
@@ -111,6 +109,12 @@ public class Plugin : BaseUnityPlugin
         try { CoopSpawner.DespawnP2(); } catch { }
     }
 
+    private void LateUpdate()
+    {
+        // PKG-1: LateTickP2 espelhado de EvaluateOrbitCamera (LateTick) - preserva Update/Tick/F7, NUNCA escrever em CameraController.instance
+        try { SplitScreen.LateTickP2(); } catch { }
+    }
+
     private void Update()
     {
         // WP1 — tick do P2JoinWatcher (isolado, não afeta P1 vanilla). Preserva 100% da lógica WP0 abaixo.
@@ -123,7 +127,7 @@ public class Plugin : BaseUnityPlugin
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2Watcher Tick outer falhou: {0}: {1}", ex.GetType().Name, ex.Message));
         }
 
-        // WP3.1 — split-screen tick (segue P2, corta em pausa/cutscene/menu/despawn)
+        // WP3.1 — split-screen tick (segue P2, corta em pausa/cutscene/menu/despawn) - mantem rect/AudioListener, follow vai em LateTickP2
         try { SplitScreen.Tick(); } catch { }
 
         // PKG-4 — toggle F7 + Joy1Start+Joy2Start (Button7 ambos no mesmo frame) flipa SplitVertical + ApplyRects + log "split H/V" sem Destroy

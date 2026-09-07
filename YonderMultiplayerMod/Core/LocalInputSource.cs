@@ -393,6 +393,76 @@ namespace YonderMultiplayerMod.Core
             }
         }
 
+        public float CameraX()
+        {
+            try
+            {
+                if (PlayerIndex == 0) return 0f;
+                float joy = TryGetRewiredJoystick2Axis(2);
+                if (!float.IsNaN(joy) && Math.Abs(joy) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(joy);
+                    if (Math.Abs(c) > 0.001f) return c;
+                    return 0f;
+                }
+                float a = 0f;
+                try { a = Input.GetAxis("Joystick 2 Axis 3"); } catch { a = 0f; }
+                if (Math.Abs(a) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(a);
+                    if (Math.Abs(c) > 0.001f) return c;
+                    if (IsAxisConfigured("Joystick 2 Axis 3")) return 0f;
+                }
+                try { a = Input.GetAxis("Horizontal2_R"); } catch { a = 0f; }
+                if (Math.Abs(a) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(a);
+                    if (Math.Abs(c) > 0.001f) return c;
+                    if (IsAxisConfigured("Horizontal2_R")) return 0f;
+                }
+                return 0f;
+            }
+            catch
+            {
+                return 0f;
+            }
+        }
+
+        public float CameraY()
+        {
+            try
+            {
+                if (PlayerIndex == 0) return 0f;
+                float joy = TryGetRewiredJoystick2Axis(3);
+                if (!float.IsNaN(joy) && Math.Abs(joy) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(joy);
+                    if (Math.Abs(c) > 0.001f) return c;
+                    return 0f;
+                }
+                float a = 0f;
+                try { a = Input.GetAxis("Joystick 2 Axis 4"); } catch { a = 0f; }
+                if (Math.Abs(a) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(a);
+                    if (Math.Abs(c) > 0.001f) return c;
+                    if (IsAxisConfigured("Joystick 2 Axis 4")) return 0f;
+                }
+                try { a = Input.GetAxis("Vertical2_R"); } catch { a = 0f; }
+                if (Math.Abs(a) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(a);
+                    if (Math.Abs(c) > 0.001f) return c;
+                    if (IsAxisConfigured("Vertical2_R")) return 0f;
+                }
+                return 0f;
+            }
+            catch
+            {
+                return 0f;
+            }
+        }
+
         public bool JumpDown()
         {
             try

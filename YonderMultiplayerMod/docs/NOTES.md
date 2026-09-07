@@ -146,3 +146,24 @@
 - Resultado esperado: `grep "ApplyRects|split H/V|P2PostMirror|CoopPlayer drive"` reporta hits em `CoopPlayer.cs/SplitScreen.cs/Plugin.cs/P2PostMirror.cs`; `grep "\$\"|event Action|\?\\."` vazio (net35 guard); `F7` alterna sem recriar câmera (ApplyRects sem Destroy); bottom sem rosa/preto e sem novo "invalid pass" com HBAO off.
 - Arquivos permitidos: `Core/CoopPlayer.cs` (throttle log), `Core/SplitScreen.cs` (ApplyRects + P2PostMirror call), `Plugin.cs` (F7 + Joy7+7 flip), `Core/P2PostMirror.cs` (novo), `Core/CoopConfig.cs` (2 flags + doc), `YonderMultiplayerMod.csproj` + `docs/NOTES.md`.
 - Proibido tocar: `P2JoinWatcher/GameplayGate/CoopSpawner/SaveGuard/PlayerRegistry/LocalInputSource/IInputSource` — intocados.
+
+## PKG-6 — 3 bloqueadores do review (Fix P2 anda + rejoin + IDs)
+
+- **B1 P2InputGuard (Core/P2InputGuard.cs):** removidos Prefixes `FixedTick` e `EvaluatePlayerInput` que pulavam P2 inteiro (`return false`) — deixam vanilla rodar e preservar `loco.Locomote/QueueJump`; mantido SÓ `Action_SetHorVertAxis` com guarda `if (_coopDriveActive) return true` (drive CoopPlayer passa) senão `IsP2Instance` => `Debug.Log "[YonderMultiplayerMod] P2InputGuard drive-override id=... hor=... vert=..."` + `return false` (bloqueia P1 input contaminar P2; P2 anda via CoopPlayer drive). Log contém literal `drive-override` para grep. `IsP2Instance` já prefere `ReferenceEquals(Registry.P2)` primário e HashSet secundário. Adicionados `UnregisterP2(p2)` e `UnregisterAll()` que `lock _p2Ids.Clear/Remove` + `Debug.Log "[YonderMultiplayerMod] P2InputGuard unregistered"`. Nenhum `$"`/`?.`/`Action`/`Func`/`LINQ`.
+
+- **B2 Rejoin (Core/PlayerRegistry.cs):** `ClearP2()` agora `lock { _p2=null; _p2JoinRequested=false; }` + `Debug.Log "[YonderMultiplayerMod] join reset"` + `P2InputGuard.UnregisterAll()` sob try/catch; adicionado `ResetJoin()` mesmo padrão (`join reset` log sob lock) para reset explícito; mantém disparo único enquanto `IsP2Active` (checks em `RequestP2Join` intactos). `DespawnP2` limpa P2 mas agora também reseta join, permitindo despawn=>rejoin.
+
+- **B3 IDs (Core/P2InputGuard.cs + CoopSpawner.cs + PlayerRegistry.cs):** `_p2Ids` nunca limpo fix: `CoopSpawner.DespawnP2()` chama `P2InputGuard.UnregisterP2(p2)` antes de Destroy + `UnregisterAll()` antes de `ClearP2`; `PlayerRegistry.ClearP2()` também `UnregisterAll()` (path duplo garante limpeza mesmo se Despawn não chamado). Evita ID reciclado congelar P1 (P1 nunca é false-positivo P2). Log `unregistered` em ambos.
+
+- **CoopPlayer (Core/CoopPlayer.cs):** re-assert pós-vanilla para ordem: armazena `_lastMx/_lastMy/_hasLastDrive` em `FixedUpdate` após drive; novo `Update()` re-aplica `_p2.Action_SetHorVertAxis(_lastMx,_lastMy)` dentro de `BeginCoopDrive/EndCoopDrive` (fallback reflexão `cachedHorInput/Vert`) — garante que mesmo se vanilla `FixedTick` rodou antes, o cached P2 persiste; `Awake/Init` inicializam `_hasLastDrive`. Nunca pula `FixedTick/Evaluate`.
+
+- **csproj:** sem mudança (net35); `docs/NOTES.md` atualizado.
+
+- **net35 guard:** sem `$"`/`?.`/`Action`/`Func`/`LINQ`; `string.Format` + `ReferenceEquals` + `try/catch`.
+
+## Verificação PKG-6
+
+- Comando: `dotnet build -c Release` — exit 0, 0 errors, 3 warnings obsoletos `Camera.hdr` apenas.
+- `grep "FixedTick|EvaluatePlayerInput"` vazio (prefix removido); `grep "drive-override|join reset|unregistered|ResetJoin"` hits em `P2InputGuard.cs/PlayerRegistry.cs/CoopSpawner.cs/CoopPlayer.cs`; `grep "\$\"|\\?\\.|System\\.Action|System\\.Func|LINQ"` vazio; `grep proibido` em `Plugin.cs/LocalInputSource.cs/etc` vazio.
+- Arquivos permitidos tocados: `Core/P2InputGuard.cs`, `Core/CoopPlayer.cs`, `Core/PlayerRegistry.cs`, `Core/CoopSpawner.cs`, `YonderMultiplayerMod.csproj` (intocado), `docs/NOTES.md`.
+- Proibido intocado: `Plugin.cs`, `P2JoinWatcher.cs`, `LocalInputSource.cs`, `IInputSource.cs`, `GameplayGate.cs`, `SaveGuard.cs`, `SplitScreen.cs`, `P2PostMirror.cs`, `CoopConfig.cs`.

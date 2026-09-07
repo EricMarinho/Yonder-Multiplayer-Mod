@@ -1,4 +1,5 @@
 using System;
+using UnityEngine;
 
 namespace YonderMultiplayerMod.Core
 {
@@ -66,8 +67,18 @@ namespace YonderMultiplayerMod.Core
         /// <returns>true se foi a primeira solicitação; false se já havia sido solicitado.</returns>
         public static bool RequestP2Join()
         {
+            try
+            {
+                if (IsP2Active) return false;
+            }
+            catch { }
             lock (_lock)
             {
+                try
+                {
+                    if (IsP2Active) return false;
+                }
+                catch { }
                 if (_p2JoinRequested) return false;
                 _p2JoinRequested = true;
             }
@@ -140,7 +151,19 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                lock (_lock) { _p2 = null; }
+                lock (_lock) { _p2 = null; _p2JoinRequested = false; }
+                try { Debug.Log("[YonderMultiplayerMod] join reset"); } catch { }
+                try { P2InputGuard.UnregisterAll(); } catch { }
+            }
+            catch { }
+        }
+
+        public static void ResetJoin()
+        {
+            try
+            {
+                lock (_lock) { _p2JoinRequested = false; }
+                try { Debug.Log("[YonderMultiplayerMod] join reset"); } catch { }
             }
             catch { }
         }

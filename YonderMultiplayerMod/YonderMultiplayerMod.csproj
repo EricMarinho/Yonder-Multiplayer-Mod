@@ -59,6 +59,7 @@
   <ItemGroup>
     <Compile Include="Core\CoopConfig.cs" />
     <Compile Include="Core\CoopPlayer.cs" />
+    <Compile Include="Core\P2InputGuard.cs" />
     <Compile Include="Core\CoopSpawner.cs" />
     <Compile Include="Core\GameplayGate.cs" />
     <Compile Include="Core\P2PostMirror.cs" />

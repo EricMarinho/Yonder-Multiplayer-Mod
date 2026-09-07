@@ -32,5 +32,20 @@ namespace YonderMultiplayerMod.Core
 
         /// <summary>Se true, permite copiar HBAO/PP_PostLighting/GIProxy CommandBuffers p1->p2. Default false — nunca copiar HBAO (custo ~igual, evita invalid pass com HBAO off).</summary>
         public static bool P2PostMirrorHBAO = false;
+
+        /// <summary>Sensibilidade da orbita da camera P2 (graus por segundo por unidade de eixo).
+        /// Vanilla cadeia: 1.5*8*86*33*0.8 ~= 27244 de ganho bruto (rotateSumRate 0.8 * rotateMaxRateX 86 * 33fps * 1.5 * 8 do Input),
+        /// com dt 1/33 resulta ~825°/s bruto mas com dampen 6.5 + clamp resulta ~400°/s percebido; P2 usa base 30 * ganho x8 = 240°/s
+        /// com dampen dt*6.5 espelhando vanilla (damp 6.5) para controle fino; 360° em ~1.5s de stick (antes 1440°/s pião com base 180).</summary>
+        public static float P2CamSens = 30f;
+
+        /// <summary>Se true, inverte eixo Y da orbita da camera P2.</summary>
+        public static bool P2CamInvertY = false;
+
+        /// <summary>Pitch minimo da camera P2 (clamp ±80).</summary>
+        public static float P2CamMinPitch = -80f;
+
+        /// <summary>Pitch maximo da camera P2 (clamp ±80).</summary>
+        public static float P2CamMaxPitch = 80f;
     }
 }

@@ -16,6 +16,9 @@ namespace YonderMultiplayerMod.Core
         private float _nextLogTime;
         private Vector3 _lastPos;
         private bool _hasLastPos;
+        private float _lastMx;
+        private float _lastMy;
+        private bool _hasLastDrive;
 
         public void Init(IInputSource source)
         {
@@ -29,6 +32,11 @@ namespace YonderMultiplayerMod.Core
             try { _nextLogTime = Time.realtimeSinceStartup + 1f; } catch { _nextLogTime = 1f; }
             _hasLastPos = false;
             _lastPos = Vector3.zero;
+            _hasLastDrive = false;
+            _lastMx = 0f;
+            _lastMy = 0f;
+            try { P2InputGuard.EnsurePatched(); } catch { }
+            try { if (!ReferenceEquals(_p2, null)) P2InputGuard.RegisterP2(_p2); } catch { }
         }
 
         private void Awake()
@@ -39,6 +47,9 @@ namespace YonderMultiplayerMod.Core
             }
             catch { }
             try { if (_nextLogTime == 0f) _nextLogTime = Time.realtimeSinceStartup + 1f; } catch { _nextLogTime = 1f; }
+            try { P2InputGuard.EnsurePatched(); } catch { }
+            try { if (!ReferenceEquals(_p2, null)) P2InputGuard.RegisterP2(_p2); } catch { }
+            try { if (!_hasLastDrive) { _hasLastDrive = false; _lastMx = 0f; _lastMy = 0f; } } catch { }
         }
 
         private void FixedUpdate()
@@ -104,10 +115,12 @@ namespace YonderMultiplayerMod.Core
                 bool applied = false;
                 try
                 {
+                    try { P2InputGuard.BeginCoopDrive(); } catch { }
                     _p2.Action_SetHorVertAxis(mx, my);
                     applied = true;
                 }
                 catch { applied = false; }
+                finally { try { P2InputGuard.EndCoopDrive(); } catch { } }
 
                 if (!applied)
                 {
@@ -116,11 +129,15 @@ namespace YonderMultiplayerMod.Core
                         Type t = _p2.GetType();
                         System.Reflection.FieldInfo fHor = t.GetField("cachedHorInput", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
                         System.Reflection.FieldInfo fVert = t.GetField("cachedVertInput", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        try { P2InputGuard.BeginCoopDrive(); } catch { }
                         if (!ReferenceEquals(fHor, null)) fHor.SetValue(_p2, mx);
                         if (!ReferenceEquals(fVert, null)) fVert.SetValue(_p2, my);
                     }
                     catch { }
+                    finally { try { P2InputGuard.EndCoopDrive(); } catch { } }
                 }
+
+                try { _lastMx = mx; _lastMy = my; _hasLastDrive = true; } catch { }
 
                 bool jump = false;
                 try { jump = _source.JumpDown(); } catch { jump = false; }
@@ -170,6 +187,37 @@ namespace YonderMultiplayerMod.Core
             {
                 try { TryStop(); } catch { }
             }
+        }
+
+        private void Update()
+        {
+            try
+            {
+                if (ReferenceEquals(_p2, null)) return;
+                if (ReferenceEquals(_source, null)) return;
+                if (ShouldPauseDrive()) return;
+                if (!_hasLastDrive) return;
+                // Late re-assert pós-vanilla: garante que Action_SetHorVertAxis do P2 não foi sobrescrito por P1 input
+                try
+                {
+                    try { P2InputGuard.BeginCoopDrive(); } catch { }
+                    try { _p2.Action_SetHorVertAxis(_lastMx, _lastMy); } catch { }
+                }
+                catch
+                {
+                    try
+                    {
+                        Type t = _p2.GetType();
+                        System.Reflection.FieldInfo fHor = t.GetField("cachedHorInput", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        System.Reflection.FieldInfo fVert = t.GetField("cachedVertInput", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        if (!ReferenceEquals(fHor, null)) fHor.SetValue(_p2, _lastMx);
+                        if (!ReferenceEquals(fVert, null)) fVert.SetValue(_p2, _lastMy);
+                    }
+                    catch { }
+                }
+                finally { try { P2InputGuard.EndCoopDrive(); } catch { } }
+            }
+            catch { }
         }
 
         private bool ShouldPauseDrive()
@@ -343,7 +391,284 @@ namespace YonderMultiplayerMod.Core
                     _hasLastPos = true;
                 }
                 catch { }
-                try { Debug.Log(string.Format("[YonderMultiplayerMod] CoopPlayer drive mx={0:F2} my={1:F2} cachedHor={2:F2} cachedVert={3:F2} vel={4} dPos={5:F2} pos={6}", mx, my, cachedHor, cachedVert, vel, dPos, pos)); } catch { }
+                string locoEnabled = "na";
+                string locoActive = "na";
+                string ccEnabled = "na";
+                string bGroundedStr = "na";
+                string stateStr = "na";
+                string speedStr = "na";
+                string horAngleStr = "na";
+                string targetDirStr = "na";
+                string currentVelStr = "na";
+                string lockGameControlsStr = "na";
+                string isGamePausedStr = "na";
+                string timeScaleStr = "na";
+                string stasisStr = "na";
+                string bDoWaterChecksStr = "na";
+                object locoObjTmp = null;
+                try { locoObjTmp = _p2.loco; } catch { locoObjTmp = null; }
+                try
+                {
+                    if (ReferenceEquals(locoObjTmp, null)) { locoEnabled = "null"; locoActive = "null"; }
+                    else
+                    {
+                        try
+                        {
+                            System.Reflection.PropertyInfo pi = locoObjTmp.GetType().GetProperty("enabled", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                            if (!ReferenceEquals(pi, null)) { object v = pi.GetValue(locoObjTmp, null); if (!ReferenceEquals(v, null)) locoEnabled = v.ToString(); else locoEnabled = "null"; }
+                            else { try { Behaviour beh = locoObjTmp as Behaviour; if (!ReferenceEquals(beh, null)) locoEnabled = beh.enabled.ToString(); else locoEnabled = "na"; } catch { locoEnabled = "err"; } }
+                        }
+                        catch { locoEnabled = "err"; }
+                        try
+                        {
+                            System.Reflection.PropertyInfo pi2 = locoObjTmp.GetType().GetProperty("isActiveAndEnabled", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                            if (!ReferenceEquals(pi2, null)) { object v2 = pi2.GetValue(locoObjTmp, null); if (!ReferenceEquals(v2, null)) locoActive = v2.ToString(); else locoActive = "null"; }
+                            else { try { Behaviour beh2 = locoObjTmp as Behaviour; if (!ReferenceEquals(beh2, null)) locoActive = beh2.isActiveAndEnabled.ToString(); else locoActive = "na"; } catch { locoActive = "err"; } }
+                        }
+                        catch { locoActive = "err"; }
+                    }
+                }
+                catch { locoEnabled = "err"; locoActive = "err"; }
+                try
+                {
+                    CharacterController cc = null;
+                    try
+                    {
+                        if (!ReferenceEquals(locoObjTmp, null))
+                        {
+                            System.Reflection.FieldInfo ccF = locoObjTmp.GetType().GetField("cc", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                            if (!ReferenceEquals(ccF, null)) { object ccObj = ccF.GetValue(locoObjTmp); cc = ccObj as CharacterController; }
+                        }
+                    }
+                    catch { }
+                    if (ReferenceEquals(cc, null)) { try { cc = _p2.GetComponent<CharacterController>(); } catch { } }
+                    if (ReferenceEquals(cc, null))
+                    {
+                        try
+                        {
+                            Component comp = locoObjTmp as Component;
+                            if (!ReferenceEquals(comp, null)) cc = comp.GetComponent<CharacterController>();
+                        }
+                        catch { }
+                    }
+                    if (ReferenceEquals(cc, null)) { try { cc = _p2.gameObject.GetComponent<CharacterController>(); } catch { } }
+                    if (ReferenceEquals(cc, null)) ccEnabled = "null";
+                    else { try { ccEnabled = cc.enabled.ToString(); } catch { ccEnabled = "err"; } }
+                }
+                catch { ccEnabled = "err"; }
+                try
+                {
+                    if (!ReferenceEquals(locoObjTmp, null))
+                    {
+                        System.Reflection.FieldInfo f = locoObjTmp.GetType().GetField("bGrounded", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        if (!ReferenceEquals(f, null)) { object v = f.GetValue(locoObjTmp); if (!ReferenceEquals(v, null)) bGroundedStr = v.ToString(); else bGroundedStr = "null"; }
+                        else bGroundedStr = "na";
+                    }
+                    else bGroundedStr = "null";
+                }
+                catch { bGroundedStr = "err"; }
+                try
+                {
+                    string s = "na";
+                    bool gotState = false;
+                    if (!ReferenceEquals(locoObjTmp, null))
+                    {
+                        System.Reflection.MethodInfo gm = locoObjTmp.GetType().GetMethod("GetState", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        if (!ReferenceEquals(gm, null)) { try { object o = gm.Invoke(locoObjTmp, null); if (!ReferenceEquals(o, null)) { s = o.ToString(); gotState = true; } } catch { } }
+                    }
+                    if (!gotState)
+                    {
+                        try
+                        {
+                            System.Reflection.MethodInfo m1 = _p2.GetType().GetMethod("GetPEMovement", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                            if (!ReferenceEquals(m1, null)) { object o1 = m1.Invoke(_p2, null); if (!ReferenceEquals(o1, null)) { s = o1.ToString(); gotState = true; } }
+                        }
+                        catch { }
+                    }
+                    if (!gotState)
+                    {
+                        try
+                        {
+                            System.Reflection.FieldInfo f1 = _p2.GetType().GetField("pe_Movement", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                            if (!ReferenceEquals(f1, null)) { object o2 = f1.GetValue(_p2); if (!ReferenceEquals(o2, null)) { s = o2.ToString(); gotState = true; } }
+                        }
+                        catch { }
+                    }
+                    if (!gotState && !ReferenceEquals(locoObjTmp, null)) { try { s = locoObjTmp.ToString(); gotState = true; } catch { } }
+                    if (!gotState)
+                    {
+                        try
+                        {
+                            Type gcType = Type.GetType("GameController, Assembly-CSharp");
+                            if (!ReferenceEquals(gcType, null))
+                            {
+                                System.Reflection.PropertyInfo instProp = gcType.GetProperty("instance", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                                if (!ReferenceEquals(instProp, null))
+                                {
+                                    object inst = instProp.GetValue(null, null);
+                                    if (!ReferenceEquals(inst, null))
+                                    {
+                                        System.Reflection.MethodInfo getState = gcType.GetMethod("GetGameState", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                                        if (!ReferenceEquals(getState, null)) { object st = getState.Invoke(inst, null); if (!ReferenceEquals(st, null)) { s = st.ToString(); gotState = true; } }
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                    stateStr = s;
+                }
+                catch { stateStr = "err"; }
+                try
+                {
+                    if (!ReferenceEquals(locoObjTmp, null))
+                    {
+                        System.Reflection.FieldInfo fSp = locoObjTmp.GetType().GetField("speed", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        if (!ReferenceEquals(fSp, null)) { object v = fSp.GetValue(locoObjTmp); if (!ReferenceEquals(v, null)) speedStr = v.ToString(); else speedStr = "null"; }
+                        else
+                        {
+                            System.Reflection.PropertyInfo pSp = locoObjTmp.GetType().GetProperty("speed", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                            if (!ReferenceEquals(pSp, null)) { object v = pSp.GetValue(locoObjTmp, null); if (!ReferenceEquals(v, null)) speedStr = v.ToString(); }
+                            else speedStr = "na";
+                        }
+                    }
+                    else speedStr = "null";
+                }
+                catch { speedStr = "err"; }
+                try
+                {
+                    string ha = "na";
+                    bool found = false;
+                    if (!ReferenceEquals(locoObjTmp, null))
+                    {
+                        System.Reflection.FieldInfo fHa = locoObjTmp.GetType().GetField("horAngle", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        if (!ReferenceEquals(fHa, null)) { object v = fHa.GetValue(locoObjTmp); if (!ReferenceEquals(v, null)) { ha = v.ToString(); found = true; } }
+                        if (!found)
+                        {
+                            System.Reflection.FieldInfo fDir = locoObjTmp.GetType().GetField("direction", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                            if (!ReferenceEquals(fDir, null)) { object v = fDir.GetValue(locoObjTmp); if (!ReferenceEquals(v, null)) { ha = v.ToString(); found = true; } }
+                        }
+                    }
+                    if (!found)
+                    {
+                        try
+                        {
+                            System.Reflection.FieldInfo fHa2 = _p2.GetType().GetField("horAngle", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                            if (!ReferenceEquals(fHa2, null)) { object v = fHa2.GetValue(_p2); if (!ReferenceEquals(v, null)) { ha = v.ToString(); found = true; } }
+                        }
+                        catch { }
+                    }
+                    horAngleStr = ha;
+                }
+                catch { horAngleStr = "err"; }
+                try
+                {
+                    if (!ReferenceEquals(locoObjTmp, null))
+                    {
+                        System.Reflection.FieldInfo fTd = locoObjTmp.GetType().GetField("targetDir", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        if (!ReferenceEquals(fTd, null)) { object v = fTd.GetValue(locoObjTmp); if (!ReferenceEquals(v, null)) targetDirStr = v.ToString(); else targetDirStr = "null"; }
+                        else
+                        {
+                            System.Reflection.FieldInfo fAlt = locoObjTmp.GetType().GetField("targetDirection", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                            if (!ReferenceEquals(fAlt, null)) { object v = fAlt.GetValue(locoObjTmp); if (!ReferenceEquals(v, null)) targetDirStr = v.ToString(); else targetDirStr = "null"; }
+                            else targetDirStr = "na";
+                        }
+                    }
+                    else targetDirStr = "null";
+                }
+                catch { targetDirStr = "err"; }
+                try { currentVelStr = vel.ToString(); } catch { currentVelStr = "err"; }
+                try
+                {
+                    Type icType = Type.GetType("InputController, Assembly-CSharp");
+                    if (!ReferenceEquals(icType, null))
+                    {
+                        System.Reflection.FieldInfo instF = icType.GetField("instance", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                        if (!ReferenceEquals(instF, null))
+                        {
+                            object inst = instF.GetValue(null);
+                            if (!ReferenceEquals(inst, null))
+                            {
+                                System.Reflection.MethodInfo areLocked = icType.GetMethod("AreControlsLocked", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                                if (!ReferenceEquals(areLocked, null)) { object r = areLocked.Invoke(inst, null); if (r is bool) lockGameControlsStr = ((bool)r).ToString(); else if (!ReferenceEquals(r, null)) lockGameControlsStr = r.ToString(); }
+                                else
+                                {
+                                    System.Reflection.MethodInfo lockM = icType.GetMethod("LockGameControls", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                                    if (!ReferenceEquals(lockM, null)) lockGameControlsStr = "methodExists";
+                                    else
+                                    {
+                                        System.Reflection.FieldInfo flg = icType.GetField("inputLockedFlags", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                                        if (!ReferenceEquals(flg, null)) { object v = flg.GetValue(inst); if (!ReferenceEquals(v, null)) lockGameControlsStr = v.ToString(); else lockGameControlsStr = "null"; }
+                                        else lockGameControlsStr = "na";
+                                    }
+                                }
+                            }
+                            else lockGameControlsStr = "nullInst";
+                        }
+                        else lockGameControlsStr = "na";
+                    }
+                    else lockGameControlsStr = "na";
+                }
+                catch { lockGameControlsStr = "err"; }
+                try
+                {
+                    Type tcType = Type.GetType("TimeController, Assembly-CSharp");
+                    if (!ReferenceEquals(tcType, null))
+                    {
+                        System.Reflection.PropertyInfo pi = tcType.GetProperty("instance", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                        if (!ReferenceEquals(pi, null))
+                        {
+                            object inst = pi.GetValue(null, null);
+                            if (!ReferenceEquals(inst, null))
+                            {
+                                System.Reflection.MethodInfo m = tcType.GetMethod("IsGamePaused", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                                if (!ReferenceEquals(m, null)) { object r = m.Invoke(inst, null); if (r is bool) isGamePausedStr = ((bool)r).ToString(); else if (!ReferenceEquals(r, null)) isGamePausedStr = r.ToString(); }
+                                else isGamePausedStr = "na";
+                            }
+                            else isGamePausedStr = "nullInst";
+                        }
+                        else isGamePausedStr = "na";
+                    }
+                    else isGamePausedStr = "na";
+                }
+                catch { isGamePausedStr = "err"; }
+                try { timeScaleStr = Time.timeScale.ToString(); } catch { timeScaleStr = "err"; }
+                try
+                {
+                    System.Reflection.MethodInfo m = _p2.GetType().GetMethod("GetStasis", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                    if (!ReferenceEquals(m, null)) { object r = m.Invoke(_p2, null); if (r is bool) stasisStr = ((bool)r).ToString(); else if (!ReferenceEquals(r, null)) stasisStr = r.ToString(); }
+                    else
+                    {
+                        System.Reflection.FieldInfo f = _p2.GetType().GetField("bStasis", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        if (!ReferenceEquals(f, null)) { object v = f.GetValue(_p2); if (!ReferenceEquals(v, null)) stasisStr = v.ToString(); else stasisStr = "null"; }
+                        else
+                        {
+                            Type bt = _p2.GetType().BaseType;
+                            bool foundS = false;
+                            while (!ReferenceEquals(bt, null) && !foundS)
+                            {
+                                System.Reflection.FieldInfo fb = bt.GetField("bStasis", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                                if (!ReferenceEquals(fb, null)) { object v = fb.GetValue(_p2); if (!ReferenceEquals(v, null)) { stasisStr = v.ToString(); foundS = true; } }
+                                else { fb = bt.GetField("bAutoStasis", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance); if (!ReferenceEquals(fb, null)) { object v = fb.GetValue(_p2); if (!ReferenceEquals(v, null)) { stasisStr = v.ToString(); foundS = true; } } }
+                                bt = bt.BaseType;
+                            }
+                            if (!foundS) stasisStr = "na";
+                        }
+                    }
+                }
+                catch { stasisStr = "err"; }
+                try
+                {
+                    if (!ReferenceEquals(locoObjTmp, null))
+                    {
+                        System.Reflection.FieldInfo f = locoObjTmp.GetType().GetField("bDoWaterChecks", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        if (!ReferenceEquals(f, null)) { object v = f.GetValue(locoObjTmp); if (!ReferenceEquals(v, null)) bDoWaterChecksStr = v.ToString(); else bDoWaterChecksStr = "null"; }
+                        else bDoWaterChecksStr = "na";
+                    }
+                    else bDoWaterChecksStr = "null";
+                }
+                catch { bDoWaterChecksStr = "err"; }
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] CoopPlayer drive mx={0:F2} my={1:F2} cachedHor={2:F2} cachedVert={3:F2} vel={4} currentVel={5} dPos={6:F2} pos={7} loco.enabled={8} loco.isActiveAndEnabled={9} CharacterController.enabled={10} bGrounded={11} state={12} speed={13} horAngle={14} targetDir={15} LockGameControls={16} IsGamePaused={17} timeScale={18} stasis={19} bDoWaterChecks={20}", mx, my, cachedHor, cachedVert, vel, currentVelStr, dPos, pos, locoEnabled, locoActive, ccEnabled, bGroundedStr, stateStr, speedStr, horAngleStr, targetDirStr, lockGameControlsStr, isGamePausedStr, timeScaleStr, stasisStr, bDoWaterChecksStr)); } catch { }
             }
             catch { }
         }

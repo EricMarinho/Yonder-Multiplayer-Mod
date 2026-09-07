@@ -6,10 +6,70 @@ namespace YonderMultiplayerMod.Core
 {
     public static class SaveGuard
     {
+        private static float _nextLogInitActor = 0f;
+        private static float _nextLogActorStart = 0f;
+        private static float _nextLogReset = 0f;
+
+        internal static void LogSkipInitActor()
+        {
+            try
+            {
+                float now = 0f;
+                bool got = false;
+                try { now = Time.realtimeSinceStartup; got = true; } catch { try { now = Time.time; got = true; } catch { got = false; now = 0f; } }
+                if (got && now < _nextLogInitActor) return;
+                try { _nextLogInitActor = now + 1f; } catch { }
+                try { Debug.Log("[YonderMultiplayerMod] SaveGuard skip InitActor/ActorStart P2 persist"); } catch { }
+            }
+            catch { }
+        }
+
+        internal static void LogSkipActorStart()
+        {
+            try
+            {
+                float now = 0f;
+                bool got = false;
+                try { now = Time.realtimeSinceStartup; got = true; } catch { try { now = Time.time; got = true; } catch { got = false; now = 0f; } }
+                if (got && now < _nextLogActorStart) return;
+                try { _nextLogActorStart = now + 1f; } catch { }
+                try { Debug.Log("[YonderMultiplayerMod] SaveGuard skip InitActor/ActorStart P2 persist"); } catch { }
+            }
+            catch { }
+        }
+
+        internal static void LogSkipReset()
+        {
+            try
+            {
+                float now = 0f;
+                bool got = false;
+                try { now = Time.realtimeSinceStartup; got = true; } catch { try { now = Time.time; got = true; } catch { got = false; now = 0f; } }
+                if (got && now < _nextLogReset) return;
+                try { _nextLogReset = now + 1f; } catch { }
+                try { Debug.Log("[YonderMultiplayerMod] SaveGuard skip Reset P2 persist"); } catch { }
+            }
+            catch { }
+        }
+
         public static void Init(BepInEx.Logging.ManualLogSource log)
         {
             try
             {
+                // verificar assinatura Reset antes de patch — se não achar, log patch skipped Reset e não cria (Harmony cobre via atributo, mas log defensivo)
+                try
+                {
+                    Type pcType = typeof(PlayerController);
+                    System.Reflection.MethodInfo mi = null;
+                    try { mi = pcType.GetMethod("Reset", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance); } catch { mi = null; }
+                    if (ReferenceEquals(mi, null))
+                    {
+                        try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] patch skipped Reset"); } catch { }
+                        try { Debug.Log("[YonderMultiplayerMod] patch skipped Reset"); } catch { }
+                    }
+                }
+                catch { }
+
                 Harmony harmony = new Harmony("com.seuusuario.yondermultiplayer.saveguard");
                 try { harmony.PatchAll(); } catch { try { harmony.PatchAll(typeof(SaveGuard).Assembly); } catch { } }
                 try
@@ -51,6 +111,35 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (ReferenceEquals(__instance, null)) return true;
+                // persist guard ANTES do check pending: P2 via PlayerRegistry + P2InputGuard, cada em try/catch
+                try
+                {
+                    PlayerController p2 = null;
+                    try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                    if (!ReferenceEquals(p2, null) && ReferenceEquals(__instance, p2))
+                    {
+                        try { SaveGuard.LogSkipInitActor(); } catch { }
+                        return false;
+                    }
+                }
+                catch { }
+                try
+                {
+                    PlayerController pc = null;
+                    try { pc = __instance as PlayerController; } catch { pc = null; }
+                    if (!ReferenceEquals(pc, null))
+                    {
+                        bool isP2 = false;
+                        try { isP2 = P2InputGuard.IsP2Instance(pc); } catch { isP2 = false; }
+                        if (isP2)
+                        {
+                            try { SaveGuard.LogSkipInitActor(); } catch { }
+                            return false;
+                        }
+                    }
+                }
+                catch { }
+
                 int id = 0;
                 try { id = __instance.GetInstanceID(); } catch { id = 0; }
                 if (id != 0)
@@ -90,6 +179,35 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (ReferenceEquals(__instance, null)) return true;
+                // persist guard ANTES do check pending: P2 via PlayerRegistry + P2InputGuard, cada em try/catch
+                try
+                {
+                    PlayerController p2 = null;
+                    try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                    if (!ReferenceEquals(p2, null) && ReferenceEquals(__instance, p2))
+                    {
+                        try { SaveGuard.LogSkipActorStart(); } catch { }
+                        return false;
+                    }
+                }
+                catch { }
+                try
+                {
+                    PlayerController pc = null;
+                    try { pc = __instance as PlayerController; } catch { pc = null; }
+                    if (!ReferenceEquals(pc, null))
+                    {
+                        bool isP2 = false;
+                        try { isP2 = P2InputGuard.IsP2Instance(pc); } catch { isP2 = false; }
+                        if (isP2)
+                        {
+                            try { SaveGuard.LogSkipActorStart(); } catch { }
+                            return false;
+                        }
+                    }
+                }
+                catch { }
+
                 int id = 0;
                 try { id = __instance.GetInstanceID(); } catch { id = 0; }
                 if (id != 0)
@@ -132,6 +250,42 @@ namespace YonderMultiplayerMod.Core
                 PlayerController p2 = null;
                 try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
                 if (!ReferenceEquals(p2, null) && ReferenceEquals(__instance, p2)) return false;
+            }
+            catch { }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerController), "Reset")]
+    internal static class Patch_Reset
+    {
+        static bool Prefix(PlayerController __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                try
+                {
+                    PlayerController p2 = null;
+                    try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                    if (!ReferenceEquals(p2, null) && ReferenceEquals(__instance, p2))
+                    {
+                        try { SaveGuard.LogSkipReset(); } catch { }
+                        return false;
+                    }
+                }
+                catch { }
+                try
+                {
+                    bool isP2 = false;
+                    try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
+                    if (isP2)
+                    {
+                        try { SaveGuard.LogSkipReset(); } catch { }
+                        return false;
+                    }
+                }
+                catch { }
             }
             catch { }
             return true;

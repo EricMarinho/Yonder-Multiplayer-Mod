@@ -10,6 +10,8 @@ namespace YonderMultiplayerMod.Core
     {
         public static int isCloning = 0;
         public static HashSet<int> pendingCloneIDs = new HashSet<int>();
+        private static readonly object _spawnLock = new object();
+        private static bool _spawning = false;
 
         public static void TrySpawnP2(ManualLogSource log, IInputSource p2source)
         {
@@ -25,11 +27,44 @@ namespace YonderMultiplayerMod.Core
                 }
 
                 if (!PlayerRegistry.IsP1Available) return;
-                if (PlayerRegistry.IsP2Active) return;
+                if (PlayerRegistry.IsP2Active)
+                {
+                    try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] spawn rejected (already active)"); } catch { }
+                    return;
+                }
+                bool alreadySpawning = false;
+                try
+                {
+                    lock (_spawnLock)
+                    {
+                        if (_spawning)
+                        {
+                            alreadySpawning = true;
+                        }
+                        else
+                        {
+                            _spawning = true;
+                        }
+                    }
+                }
+                catch { alreadySpawning = false; }
+                if (alreadySpawning)
+                {
+                    try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] spawn rejected (already spawning)"); } catch { }
+                    return;
+                }
                 PlayerController p1 = null;
                 try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
-                if (ReferenceEquals(p1, null)) return;
-                if (ReferenceEquals(p1.gameObject, null)) return;
+                if (ReferenceEquals(p1, null))
+                {
+                    try { lock (_spawnLock) { _spawning = false; } } catch { }
+                    return;
+                }
+                if (ReferenceEquals(p1.gameObject, null))
+                {
+                    try { lock (_spawnLock) { _spawning = false; } } catch { }
+                    return;
+                }
 
                 GameObject cloneGO = null;
                 int cloneInstanceID = 0;
@@ -56,6 +91,7 @@ namespace YonderMultiplayerMod.Core
                         if (cloneInstanceID != 0) pendingCloneIDs.Remove(cloneInstanceID);
                     }
                     catch { }
+                    try { lock (_spawnLock) { _spawning = false; } } catch { }
                     return;
                 }
                 finally
@@ -75,8 +111,23 @@ namespace YonderMultiplayerMod.Core
                         if (cloneInstanceID != 0) pendingCloneIDs.Remove(cloneInstanceID);
                     }
                     catch { }
+                    try { lock (_spawnLock) { _spawning = false; } } catch { }
                     return;
                 }
+
+                // recheck IsP2Active apos Instantiate (latch reentrante - evita duplo spawn via F9+Joy2 concorrente)
+                try
+                {
+                    if (PlayerRegistry.IsP2Active)
+                    {
+                        try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] spawn rejected (already active/spawning)"); } catch { }
+                        try { UnityEngine.Object.Destroy(cloneGO); } catch { }
+                        try { if (cloneInstanceID != 0) pendingCloneIDs.Remove(cloneInstanceID); } catch { }
+                        try { lock (_spawnLock) { _spawning = false; } } catch { }
+                        return;
+                    }
+                }
+                catch { }
 
                 try { cloneGO.SetActive(false); } catch { }
 
@@ -91,6 +142,7 @@ namespace YonderMultiplayerMod.Core
                     }
                     catch { }
                     try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] TrySpawnP2 clone sem PlayerController - destruido"); } catch { }
+                    try { lock (_spawnLock) { _spawning = false; } } catch { }
                     return;
                 }
 
@@ -121,10 +173,9 @@ namespace YonderMultiplayerMod.Core
                         if (p2id2 != 0) pendingCloneIDs.Remove(p2id2);
                     }
                     catch { }
+                    try { lock (_spawnLock) { _spawning = false; } } catch { }
                     return;
                 }
-
-                try { PlayerRegistry.SetP2(p2); } catch { }
 
                 try
                 {
@@ -136,11 +187,89 @@ namespace YonderMultiplayerMod.Core
                     try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] CoopPlayer attach falhou: {0}: {1}", ex2.GetType().Name, ex2.Message)); } catch { }
                 }
 
+                // contrato: SetP2 + RegisterP2 IMEDIATAMENTE antes de SetActive(true) para guard persist cobrir Actor.Start no próximo frame; pending clear tardio permanece
+                try { PlayerRegistry.SetP2(p2); } catch { }
+                try { P2InputGuard.RegisterP2(p2); } catch { }
+
                 try { cloneGO.SetActive(true); } catch { }
 
-                try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] P2 spawned"); } catch { }
+                // pós-SetActive(true): varrer PlayerController[] via FindObjectsOfType, se >1 com nome Player(P2) destruir extras mantendo PlayerRegistry.P2, companion null, log "extra P2 destroyed"
+                try
+                {
+                    PlayerController[] allPcs = null;
+                    try { allPcs = UnityEngine.Object.FindObjectsOfType(typeof(PlayerController)) as PlayerController[]; } catch { allPcs = null; }
+                    if (!ReferenceEquals(allPcs, null) && allPcs.Length > 1)
+                    {
+                        PlayerController keeper = null;
+                        try { keeper = PlayerRegistry.P2; } catch { keeper = null; }
+                        int p2NameCount = 0;
+                        for (int i = 0; i < allPcs.Length; i++)
+                        {
+                            try
+                            {
+                                PlayerController pc = allPcs[i];
+                                if (ReferenceEquals(pc, null)) continue;
+                                GameObject go = null;
+                                try { go = pc.gameObject; } catch { go = null; }
+                                if (ReferenceEquals(go, null)) continue;
+                                string n = "";
+                                try { n = go.name; } catch { n = ""; }
+                                if (n == "Player(P2)") p2NameCount++;
+                            }
+                            catch { }
+                        }
+                        if (p2NameCount > 1)
+                        {
+                            for (int i = 0; i < allPcs.Length; i++)
+                            {
+                                try
+                                {
+                                    PlayerController pc = allPcs[i];
+                                    if (ReferenceEquals(pc, null)) continue;
+                                    if (!ReferenceEquals(keeper, null) && ReferenceEquals(pc, keeper)) continue;
+                                    GameObject go = null;
+                                    try { go = pc.gameObject; } catch { go = null; }
+                                    if (ReferenceEquals(go, null)) continue;
+                                    string n = "";
+                                    try { n = go.name; } catch { n = ""; }
+                                    if (n != "Player(P2)") continue;
+                                    try { pc.DestroySpriteCompanion(); } catch { }
+                                    try
+                                    {
+                                        if (!ReferenceEquals(pc.Companions, null)) pc.Companions.Reset();
+                                    }
+                                    catch { }
+                                    try { UnityEngine.Object.Destroy(go); } catch { }
+                                    try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] extra P2 destroyed"); } catch { }
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                }
+                catch { }
 
-                // limpar pending após ativação + log
+                // logs "P2 spawned count/id/hash/pending"
+                try
+                {
+                    int count = 0;
+                    try
+                    {
+                        PlayerController[] pcs = UnityEngine.Object.FindObjectsOfType(typeof(PlayerController)) as PlayerController[];
+                        if (!ReferenceEquals(pcs, null)) count = pcs.Length;
+                    }
+                    catch { count = 0; }
+                    int id = 0;
+                    try { id = p2.GetInstanceID(); } catch { id = 0; }
+                    int hash = 0;
+                    try { hash = p2.GetHashCode(); } catch { hash = 0; }
+                    int pending = 0;
+                    try { pending = pendingCloneIDs.Count; } catch { pending = 0; }
+                    try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] P2 spawned count={0} id={1} hash={2} pending={3}", count, id, hash, pending)); } catch { }
+                }
+                catch { }
+
+                // limpar pending após ativação + log (tardio) - pending cleared post-Start-guard persist
                 try
                 {
                     if (cloneInstanceID != 0 && pendingCloneIDs.Contains(cloneInstanceID)) pendingCloneIDs.Remove(cloneInstanceID);
@@ -160,8 +289,12 @@ namespace YonderMultiplayerMod.Core
                     if (goId != 0 && pendingCloneIDs.Contains(goId)) pendingCloneIDs.Remove(goId);
                 }
                 catch { }
+                try { pendingCloneIDs.Clear(); } catch { }
+                try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] pending cleared post-Start-guard persist"); } catch { }
+                try { Debug.Log("[YonderMultiplayerMod] pending cleared post-Start-guard persist"); } catch { }
+                try { lock (_spawnLock) { _spawning = false; } } catch { }
 
-                // WP3.1 — ativa split vertical (P1 topo / P2 baixo)
+                // WP3.1 — ativa split vertical (P1 topo / P2 baixo) — único ponto de EnableSplit (removido duplicado em Plugin.cs)
                 try { SplitScreen.EnableSplit(); } catch { }
             }
             catch (Exception ex)
@@ -173,6 +306,7 @@ namespace YonderMultiplayerMod.Core
                     if (isCloning < 0) isCloning = 0;
                 }
                 catch { }
+                try { lock (_spawnLock) { _spawning = false; } } catch { }
             }
         }
 
@@ -480,6 +614,7 @@ namespace YonderMultiplayerMod.Core
                 try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
                 if (!ReferenceEquals(p2, null))
                 {
+                    try { P2InputGuard.UnregisterP2(p2); } catch { }
                     try
                     {
                         GameObject go = p2.gameObject;
@@ -489,9 +624,11 @@ namespace YonderMultiplayerMod.Core
                 }
             }
             catch { }
+            try { P2InputGuard.UnregisterAll(); } catch { }
             try { PlayerRegistry.ClearP2(); } catch { }
             try { pendingCloneIDs.Clear(); } catch { }
             try { isCloning = 0; } catch { }
+            try { lock (_spawnLock) { _spawning = false; } } catch { }
         }
     }
 }

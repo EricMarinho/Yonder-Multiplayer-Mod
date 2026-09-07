@@ -31,6 +31,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (ReferenceEquals(_p2Source, null)) return;
+                try { if (PlayerRegistry.IsP2Active) return; } catch { }
                 if (PlayerRegistry.P2JoinRequested) return;
 
                 bool p1Available;

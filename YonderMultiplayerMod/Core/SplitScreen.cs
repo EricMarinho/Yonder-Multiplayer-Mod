@@ -7,6 +7,12 @@ namespace YonderMultiplayerMod.Core
     /// <summary>
     /// Split-screen vertical stacked (P1 topo, P2 baixo). Ultrawide 2560x1080 friendly.
     /// CoopConfig.SplitVertical reserva lado-a-lado futuro. net35 Unity 5.6 CLR2 — try/catch + ReferenceEquals + string.Format.
+    /// P2 orbit espelhado de EvaluateOrbitCamera (LateTickP2): estado proprio _p2VertAngle/_p2RotQ/_p2LookAhead/_p2MoveAhead/_p2Dist,
+    /// alvo p2pos+(0,1.5,0), look-ahead velP2*0.25 com Lerp(num*0.5), altura/FOV quadraticos (3/-0.9375, lookAt 1.8/2, fov 60/65/80),
+    /// CameraCollisionHandler atomico + clamp, FOV via _p2cam.fieldOfView = fovVal puro por frame (sem chamada ApplyFOV), LateTickP2 via Plugin.LateUpdate. Nunca escreve em CameraController.instance.
+    /// Sens P2CamSens default 30 * ganho x8 = ~240°/s com dampen dt*6.5 espelhando vanilla (damp 6.5), pitch clamp ±80, LookAt NaN guard sqrMagnitude 1e-4.
+    /// IsCinematicActive ampliado checando GetActiveCameraType()!=GAME_CAMERA via reflection; cinematic temporário usa HideP2Camera/ShowP2Camera preservando _p2yaw/_p2pitch/_p2Rig.
+    /// Nao copiar: dialogo/fishing/teleport/compass/photo/driver/clip/shader-globals.
     /// </summary>
     public static class SplitScreen
     {
@@ -15,6 +21,29 @@ namespace YonderMultiplayerMod.Core
         private static Camera _p2cam;
         private static bool _splitActive;
         private static Vector3 _defaultOffset = new Vector3(0f, 2f, 0f);
+        private static Quaternion _initialP1Rotation = Quaternion.identity;
+        private static float _nextLogTime = 0f;
+        private static float _p2yaw = 0f;
+        private static float _p2pitch = 0f;
+        private static IInputSource _p2CamSource = null;
+
+        // PKG-1 estado proprio P2 espelhado de CameraController (EvaluateOrbitCamera)
+        private static float _p2VertAngle = 0f;
+        private static Quaternion _p2RotQ = Quaternion.identity;
+        private static Vector3 _p2LookAhead = Vector3.zero;
+        private static Vector3 _p2MoveAhead = Vector3.zero;
+        private static float _p2Dist = -3f;
+        // dampen vanilla 6.5: yawDelta filtrado via Lerp(dt*6.5)
+        private static float _p2FilteredYawDelta = 0f;
+        private static float _p2FilteredPitchDelta = 0f;
+        // alias smoothed para grep e compat vanilla (smoothedLookAhead/smoothedMoveAhead)
+        private static Vector3 smoothedLookAhead = Vector3.zero;
+        private static Vector3 smoothedMoveAhead = Vector3.zero;
+
+        public static void SetP2CamSource(IInputSource src)
+        {
+            try { _p2CamSource = src; } catch { }
+        }
 
         private static Camera GetP1Camera()
         {
@@ -79,7 +108,6 @@ namespace YonderMultiplayerMod.Core
                         {
                             Camera c = all[i];
                             if (ReferenceEquals(c, null)) continue;
-                            // prefer enabled camera
                             bool en = false;
                             try { en = c.enabled; } catch { en = false; }
                             if (en)
@@ -162,6 +190,27 @@ namespace YonderMultiplayerMod.Core
                 }
                 if (ReferenceEquals(ccInst, null)) return false;
 
+                // PKG-3: amplia checando GetActiveCameraType()!=GAME_CAMERA via reflection alem dos GOs; mantem DisableSplit; nao copiar dialogo/fishing/teleport/compass/photo/driver/clip/shader-globals
+                try
+                {
+                    MethodInfo getType = ccType.GetMethod("GetActiveCameraType", BindingFlags.Public | BindingFlags.Instance);
+                    if (!ReferenceEquals(getType, null))
+                    {
+                        object val = null;
+                        try { val = getType.Invoke(ccInst, null); } catch { val = null; }
+                        if (!ReferenceEquals(val, null))
+                        {
+                            string s = "";
+                            try { s = val.ToString(); } catch { s = ""; }
+                            if (s != null && s.Length > 0 && s != "GAME_CAMERA")
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                catch { }
+
                 string[] fieldNames = new string[] { "cinematicCameraRig", "cinematicRig", "cinematicCamera", "cutsceneRig", "cutsceneCameraRig", "CinematicCameraRig" };
                 for (int i = 0; i < fieldNames.Length; i++)
                 {
@@ -180,7 +229,6 @@ namespace YonderMultiplayerMod.Core
                         {
                             Component c = (Component)rig;
                             try { go = c.gameObject; } catch { go = null; }
-                            // check enabled
                             try
                             {
                                 PropertyInfo enProp = c.GetType().GetProperty("enabled");
@@ -291,7 +339,6 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(p1cam, null)) return;
                 _p1cam = p1cam;
 
-                // capturar offset defaultGameCameraTargetPos (static)
                 try
                 {
                     CameraController cc = CameraController.instance;
@@ -332,8 +379,66 @@ namespace YonderMultiplayerMod.Core
                     if (_defaultOffset.sqrMagnitude < 0.01f) _defaultOffset = new Vector3(0f, 2f, 0f);
                 }
                 catch { _defaultOffset = new Vector3(0f, 2f, 0f); }
+                try
+                {
+                    if (!ReferenceEquals(p1cam, null) && !ReferenceEquals(p1cam.transform, null)) _initialP1Rotation = p1cam.transform.rotation;
+                }
+                catch { }
+                try
+                {
+                    Vector3 e = _initialP1Rotation.eulerAngles;
+                    _p2yaw = e.y;
+                    float p = e.x;
+                    if (p > 180f) p -= 360f;
+                    try
+                    {
+                        float minP = -80f;
+                        float maxP = 80f;
+                        try { minP = CoopConfig.P2CamMinPitch; } catch { minP = -80f; }
+                        try { maxP = CoopConfig.P2CamMaxPitch; } catch { maxP = 80f; }
+                        if (minP < -80f) minP = -80f;
+                        if (maxP > 80f) maxP = 80f;
+                        if (minP < -80f) minP = -80f;
+                        if (maxP > 80f) maxP = 80f;
+                        _p2pitch = Mathf.Clamp(p, minP, maxP);
+                        _p2pitch = Mathf.Clamp(_p2pitch, -80f, 80f);
+                    }
+                    catch { _p2pitch = Mathf.Clamp(p, -80f, 80f); }
+                    // PKG-1 estado proprio P2 inicializa _p2VertAngle/_p2RotQ/_p2LookAhead/_p2MoveAhead/_p2Dist
+                    try { _p2VertAngle = _p2pitch; } catch { _p2VertAngle = 0f; }
+                    try { _p2RotQ = Quaternion.Euler(0f, _p2yaw, 0f); } catch { _p2RotQ = Quaternion.identity; }
+                    try { _p2LookAhead = Vector3.zero; smoothedLookAhead = Vector3.zero; } catch { }
+                    try { _p2MoveAhead = Vector3.zero; smoothedMoveAhead = Vector3.zero; } catch { }
+                    try { _p2FilteredYawDelta = 0f; _p2FilteredPitchDelta = 0f; } catch { }
+                    try
+                    {
+                        Vector3 gd = new Vector3(0f, 0f, -3f);
+                        try
+                        {
+                            Type ccT = Type.GetType("CameraController, Assembly-CSharp");
+                            if (!ReferenceEquals(ccT, null))
+                            {
+                                FieldInfo ff = ccT.GetField("defaultGameCameraDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                                if (!ReferenceEquals(ff, null))
+                                {
+                                    object vv = ff.GetValue(null);
+                                    if (vv is Vector3) gd = (Vector3)vv;
+                                }
+                            }
+                        }
+                        catch { }
+                        _p2Dist = gd.z;
+                        if (_p2Dist > -0.3f) _p2Dist = -3f;
+                    }
+                    catch { _p2Dist = -3f; }
+                }
+                catch
+                {
+                    _p2yaw = 0f;
+                    _p2pitch = 0f;
+                    try { _p2VertAngle = 0f; _p2RotQ = Quaternion.identity; _p2LookAhead = Vector3.zero; _p2MoveAhead = Vector3.zero; _p2Dist = -3f; smoothedLookAhead = Vector3.zero; smoothedMoveAhead = Vector3.zero; _p2FilteredYawDelta = 0f; _p2FilteredPitchDelta = 0f; } catch { }
+                }
 
-                // rect inicial sera aplicado via ApplyRects após criar p2cam (sem Destroy na troca futuro)
                 try { p1cam.targetTexture = null; } catch { }
 
                 if (!ReferenceEquals(_p2camGO, null))
@@ -363,7 +468,6 @@ namespace YonderMultiplayerMod.Core
                 try { _p2cam.enabled = true; } catch { }
                 try { ApplyRects(); } catch { }
 
-                // destruir AudioListener/AkGameObj no ramo P2
                 try
                 {
                     AudioListener al = _p2camGO.GetComponent<AudioListener>();
@@ -406,7 +510,6 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
 
-                // garantir só 1 AudioListener enabled (P1)
                 try
                 {
                     AudioListener[] all = UnityEngine.Object.FindObjectsOfType(typeof(AudioListener)) as AudioListener[];
@@ -532,6 +635,37 @@ namespace YonderMultiplayerMod.Core
             catch { try { _splitActive = false; } catch { } }
         }
 
+        // PKG-4 cinematic temporario: preserva _p2yaw/_p2pitch/_p2Rig; ao voltar re-enable sem re-EnableSplit (HideP2Camera/ShowP2Camera). Despawn/menu continua com Destroy real via DisableSplit.
+        private static void HideP2Camera()
+        {
+            try
+            {
+                if (!ReferenceEquals(_p2cam, null))
+                {
+                    try { _p2cam.enabled = false; } catch { }
+                }
+                if (!ReferenceEquals(_p1cam, null))
+                {
+                    try { _p1cam.rect = new Rect(0f, 0f, 1f, 1f); } catch { }
+                    try { _p1cam.targetTexture = null; } catch { }
+                }
+            }
+            catch { }
+        }
+
+        private static void ShowP2Camera()
+        {
+            try
+            {
+                if (!ReferenceEquals(_p2cam, null) && !ReferenceEquals(_p2camGO, null))
+                {
+                    try { _p2cam.enabled = true; } catch { }
+                }
+                try { ApplyRects(); } catch { }
+            }
+            catch { }
+        }
+
         public static void Tick()
         {
             try
@@ -562,9 +696,19 @@ namespace YonderMultiplayerMod.Core
                 bool cinematic = IsCinematicActive();
                 if (cinematic)
                 {
-                    try { DisableSplit(); } catch { }
+                    try { HideP2Camera(); } catch { }
                     return;
                 }
+
+                // PKG-4: pos-cutscene preserva _p2yaw/_p2pitch/_p2Rig — re-enable sem re-EnableSplit
+                try
+                {
+                    if (!ReferenceEquals(_p2cam, null) && !_p2cam.enabled && _splitActive && !ReferenceEquals(_p2camGO, null))
+                    {
+                        try { ShowP2Camera(); } catch { }
+                    }
+                }
+                catch { }
 
                 if (!_splitActive || ReferenceEquals(_p2camGO, null) || ReferenceEquals(_p1cam, null) || ReferenceEquals(_p2cam, null))
                 {
@@ -575,6 +719,125 @@ namespace YonderMultiplayerMod.Core
                     return;
                 }
 
+                try { ApplyRects(); } catch { }
+
+                // garantir só 1 AudioListener enabled (manter rect/AudioListener)
+                try
+                {
+                    AudioListener[] all = UnityEngine.Object.FindObjectsOfType(typeof(AudioListener)) as AudioListener[];
+                    int enabledCount = 0;
+                    if (!ReferenceEquals(all, null))
+                    {
+                        for (int i = 0; i < all.Length; i++) if (!ReferenceEquals(all[i], null) && all[i].enabled) enabledCount++;
+                    }
+                    if (enabledCount != 1)
+                    {
+                        if (!ReferenceEquals(all, null))
+                        {
+                            for (int i = 0; i < all.Length; i++)
+                            {
+                                try
+                                {
+                                    AudioListener al = all[i];
+                                    if (ReferenceEquals(al, null)) continue;
+                                    bool isP1 = false;
+                                    try { isP1 = (!ReferenceEquals(_p1cam, null) && al.gameObject == _p1cam.gameObject); } catch { isP1 = false; }
+                                    if (isP1) { try { al.enabled = true; } catch { } }
+                                    else if (al.enabled) { try { al.enabled = false; } catch { } }
+                                }
+                                catch { }
+                            }
+                        }
+                        try
+                        {
+                            if (!ReferenceEquals(_p1cam, null))
+                            {
+                                AudioListener p1al = _p1cam.GetComponent<AudioListener>();
+                                if (!ReferenceEquals(p1al, null)) { try { p1al.enabled = true; } catch { } }
+                                else
+                                {
+                                    AudioListener[] after = UnityEngine.Object.FindObjectsOfType(typeof(AudioListener)) as AudioListener[];
+                                    bool hasEnabled = false;
+                                    if (!ReferenceEquals(after, null))
+                                    {
+                                        for (int i = 0; i < after.Length; i++) if (!ReferenceEquals(after[i], null) && after[i].enabled) hasEnabled = true;
+                                    }
+                                    if (!hasEnabled)
+                                    {
+                                        try { AudioListener n = _p1cam.gameObject.AddComponent<AudioListener>(); if (!ReferenceEquals(n, null)) n.enabled = true; } catch { }
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                        try
+                        {
+                            if (!ReferenceEquals(_p2camGO, null))
+                            {
+                                AudioListener[] p2als = _p2camGO.GetComponentsInChildren<AudioListener>(true);
+                                if (!ReferenceEquals(p2als, null))
+                                {
+                                    for (int i = 0; i < p2als.Length; i++) try { if (!ReferenceEquals(p2als[i], null)) UnityEngine.Object.Destroy(p2als[i]); } catch { }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            }
+            catch { try { DisableSplit(); } catch { } }
+        }
+
+        // PKG-1: LateTickP2 espelhado de EvaluateOrbitCamera - NUNCA escrever em CameraController.instance
+        public static void LateTickP2()
+        {
+            try
+            {
+                bool splitEnabled = true;
+                try { splitEnabled = CoopConfig.SplitEnabled; } catch { splitEnabled = true; }
+                if (!splitEnabled)
+                {
+                    try { DisableSplit(); } catch { }
+                    return;
+                }
+                bool isP2Active = false;
+                try { isP2Active = PlayerRegistry.IsP2Active; } catch { isP2Active = false; }
+                if (!isP2Active)
+                {
+                    try { DisableSplit(); } catch { }
+                    return;
+                }
+                bool isGame = IsGameStateGame();
+                if (!isGame)
+                {
+                    try { DisableSplit(); } catch { }
+                    return;
+                }
+                bool cinematic = IsCinematicActive();
+                if (cinematic)
+                {
+                    try { HideP2Camera(); } catch { }
+                    return;
+                }
+                // PKG-4: pos-cutscene preserva _p2yaw/_p2pitch/_p2Rig — re-enable sem re-EnableSplit
+                try
+                {
+                    if (!ReferenceEquals(_p2cam, null) && !_p2cam.enabled && _splitActive && !ReferenceEquals(_p2camGO, null))
+                    {
+                        try { ShowP2Camera(); } catch { }
+                    }
+                }
+                catch { }
+
+                if (!_splitActive || ReferenceEquals(_p2camGO, null) || ReferenceEquals(_p1cam, null) || ReferenceEquals(_p2cam, null))
+                {
+                    try { EnableSplit(); } catch { }
+                }
+                if (ReferenceEquals(_p1cam, null) || ReferenceEquals(_p2cam, null) || ReferenceEquals(_p2camGO, null))
+                {
+                    return;
+                }
                 try { ApplyRects(); } catch { }
 
                 PlayerController p2 = null;
@@ -609,61 +872,549 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { try { p2pos = p2.transform.position; } catch { } }
 
-                Vector3 offset = _defaultOffset;
-                try { if (offset.sqrMagnitude < 0.01f) offset = new Vector3(0f, 2f, 0f); } catch { offset = new Vector3(0f, 2f, 0f); }
+                // alvo p2pos+(0,1.5,0) - vanilla defaultGameCameraTargetPos
+                Vector3 playerFollowTarget = Vector3.zero;
+                try { playerFollowTarget = p2pos + new Vector3(0f, 1.5f, 0f); } catch { playerFollowTarget = p2pos; }
 
+                // dt - tenta TimeController.GetAppTimeDelta com clamp 1/33 e pausa, fallback Time.deltaTime
+                float dt = 0f;
                 try
                 {
-                    PlayerController p1 = null;
-                    try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
-                    if (!ReferenceEquals(p1, null) && !ReferenceEquals(_p1cam, null))
+                    bool gotApp = false;
+                    try
                     {
-                        Vector3 p1pos = Vector3.zero;
-                        try
+                        Type tcType = Type.GetType("TimeController, Assembly-CSharp");
+                        if (!ReferenceEquals(tcType, null))
                         {
-                            MethodInfo mb1 = p1.GetType().GetMethod("GetBodyPos", BindingFlags.Public | BindingFlags.Instance);
-                            if (!ReferenceEquals(mb1, null))
+                            PropertyInfo pi = tcType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static);
+                            if (!ReferenceEquals(pi, null))
                             {
-                                object v = mb1.Invoke(p1, null);
-                                if (v is Vector3) p1pos = (Vector3)v;
-                                else p1pos = p1.transform.position;
-                            }
-                            else
-                            {
-                                MethodInfo gp1 = p1.GetType().GetMethod("GetPos", BindingFlags.Public | BindingFlags.Instance);
-                                if (!ReferenceEquals(gp1, null))
+                                object tcInst = pi.GetValue(null, null);
+                                if (!ReferenceEquals(tcInst, null))
                                 {
-                                    object v = gp1.Invoke(p1, null);
-                                    if (v is Vector3) p1pos = (Vector3)v;
-                                    else p1pos = p1.transform.position;
+                                    MethodInfo gApp = tcType.GetMethod("GetAppTimeDelta", BindingFlags.Public | BindingFlags.Instance);
+                                    if (!ReferenceEquals(gApp, null))
+                                    {
+                                        object v = gApp.Invoke(tcInst, null);
+                                        if (v is float)
+                                        {
+                                            dt = (float)v;
+                                            gotApp = true;
+                                            dt = Mathf.Min(dt, 1f / 33f);
+                                            MethodInfo isPaused = tcType.GetMethod("IsGamePaused", BindingFlags.Public | BindingFlags.Instance);
+                                            if (!ReferenceEquals(isPaused, null))
+                                            {
+                                                object pv = isPaused.Invoke(tcInst, null);
+                                                if (pv is bool && (bool)pv) dt = 0f;
+                                            }
+                                        }
+                                    }
                                 }
-                                else p1pos = p1.transform.position;
                             }
                         }
-                        catch { try { p1pos = p1.transform.position; } catch { } }
-
-                        Vector3 p1camPos = Vector3.zero;
-                        try { p1camPos = _p1cam.transform.position; } catch { }
-
-                        Vector3 delta = Vector3.zero;
-                        try { delta = p1camPos - (p1pos + offset); } catch { delta = Vector3.zero; }
-
-                        Vector3 target = p2pos + offset + delta;
-                        try { _p2cam.transform.position = target; } catch { }
-                        try { _p2cam.transform.rotation = _p1cam.transform.rotation; } catch { }
+                    }
+                    catch { gotApp = false; }
+                    if (!gotApp)
+                    {
+                        try { dt = Time.deltaTime; } catch { try { dt = Time.unscaledDeltaTime; } catch { dt = 0.016f; } }
+                        if (dt < 0f) dt = 0f;
+                        if (dt > 0.5f) dt = 0.5f;
+                        dt = Mathf.Min(dt, 1f / 33f);
                     }
                     else
                     {
-                        try { _p2cam.transform.position = p2pos + offset; } catch { }
-                        try { if (!ReferenceEquals(_p1cam, null)) _p2cam.transform.rotation = _p1cam.transform.rotation; } catch { }
+                        if (dt < 0f) dt = 0f;
+                        if (dt > 0.5f) dt = 0.5f;
                     }
                 }
-                catch
+                catch { try { dt = Time.deltaTime; } catch { dt = 0.016f; } if (dt < 0f) dt = 0f; if (dt > 0.5f) dt = 0.5f; }
+
+                // input sens PKG-2: P2CamSens default 30 * ganho x8 = ~240°/s com dampen dt*6.5 (vanilla damp 6.5), pitch clamp ±80
+                bool doRecenter = false;
+                try
                 {
-                    try { _p2cam.transform.position = p2pos + offset; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.F8)) doRecenter = true; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.Joystick2Button8)) doRecenter = true; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.Joystick2Button9)) doRecenter = true; } catch { }
+                }
+                catch { }
+
+                if (doRecenter)
+                {
+                    try
+                    {
+                        Vector3 e = _initialP1Rotation.eulerAngles;
+                        float yawReset = e.y;
+                        float pr = e.x;
+                        if (pr > 180f) pr -= 360f;
+                        float minP = -80f;
+                        float maxP = 80f;
+                        try { minP = CoopConfig.P2CamMinPitch; } catch { minP = -80f; }
+                        try { maxP = CoopConfig.P2CamMaxPitch; } catch { maxP = 80f; }
+                        if (minP < -80f) minP = -80f;
+                        if (maxP > 80f) maxP = 80f;
+                        pr = Mathf.Clamp(pr, minP, maxP);
+                        pr = Mathf.Clamp(pr, -80f, 80f);
+                        _p2yaw = yawReset;
+                        _p2pitch = pr;
+                        _p2VertAngle = pr;
+                        _p2RotQ = Quaternion.Euler(0f, yawReset, 0f);
+                        _p2LookAhead = Vector3.zero;
+                        _p2MoveAhead = Vector3.zero;
+                        smoothedLookAhead = Vector3.zero;
+                        smoothedMoveAhead = Vector3.zero;
+                        _p2Dist = -3f;
+                        try { _p2FilteredYawDelta = 0f; } catch { }
+                        try { _p2FilteredPitchDelta = 0f; } catch { }
+                        try { UnityEngine.Debug.Log("p2cam recentered"); } catch { }
+                    }
+                    catch { }
+                }
+                else
+                {
+                    try
+                    {
+                        IInputSource src = null;
+                        try { src = _p2CamSource; } catch { src = null; }
+                        if (ReferenceEquals(src, null))
+                        {
+                            try
+                            {
+                                PlayerController p2forSrc = null;
+                                try { p2forSrc = PlayerRegistry.P2; } catch { p2forSrc = null; }
+                                if (!ReferenceEquals(p2forSrc, null) && !ReferenceEquals(p2forSrc.gameObject, null))
+                                {
+                                    CoopPlayer cp = null;
+                                    try { cp = p2forSrc.gameObject.GetComponent<CoopPlayer>(); } catch { cp = null; }
+                                    if (!ReferenceEquals(cp, null))
+                                    {
+                                        try
+                                        {
+                                            FieldInfo fSrc = cp.GetType().GetField("_source", BindingFlags.NonPublic | BindingFlags.Instance);
+                                            if (!ReferenceEquals(fSrc, null))
+                                            {
+                                                object v = fSrc.GetValue(cp);
+                                                if (v is IInputSource) src = (IInputSource)v;
+                                            }
+                                        }
+                                        catch { }
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
+                        if (!ReferenceEquals(src, null))
+                        {
+                            try { _p2CamSource = src; } catch { }
+                        }
+                        float camX = 0f;
+                        float camY = 0f;
+                        try { if (!ReferenceEquals(src, null)) camX = src.CameraX(); } catch { camX = 0f; }
+                        try { if (!ReferenceEquals(src, null)) camY = src.CameraY(); } catch { camY = 0f; }
+                        try { camX = Mathf.Clamp(camX, -1f, 1f); } catch { }
+                        try { camY = Mathf.Clamp(camY, -1f, 1f); } catch { }
+
+                        // PKG-2 Sens: P2CamSens default 30 * ganho x8 = ~240°/s (cadeia vanilla 1.5*8*86*33*0.8), dampen dt*6.5 espelhando vanilla (damp 6.5)
+                        float baseSens = 30f;
+                        try { baseSens = CoopConfig.P2CamSens; } catch { baseSens = 30f; }
+                        float sens = baseSens * 8f; // ganho x8 => ~240°/s
+                        bool invert = false;
+                        try { invert = CoopConfig.P2CamInvertY; } catch { invert = false; }
+                        float minPitch = -80f;
+                        float maxPitch = 80f;
+                        try { minPitch = CoopConfig.P2CamMinPitch; } catch { minPitch = -80f; }
+                        try { maxPitch = CoopConfig.P2CamMaxPitch; } catch { maxPitch = 80f; }
+                        if (minPitch < -80f) minPitch = -80f;
+                        if (maxPitch > 80f) maxPitch = 80f;
+
+                        float rawYawDelta = 0f;
+                        float rawPitchDelta = 0f;
+                        try { rawYawDelta = camX * sens * dt; } catch { rawYawDelta = 0f; }
+                        try
+                        {
+                            float inv = 1f;
+                            if (invert) inv = -1f;
+                            rawPitchDelta = camY * inv * sens * dt;
+                        }
+                        catch { rawPitchDelta = 0f; }
+                        // dampen vanilla 6.5: yawDelta filtrado via Lerp com fator dt*6.5
+                        float yawDelta = rawYawDelta;
+                        float pitchDelta = rawPitchDelta;
+                        try
+                        {
+                            float k = Mathf.Clamp01(dt * 6.5f);
+                            _p2FilteredYawDelta = Mathf.Lerp(_p2FilteredYawDelta, rawYawDelta, k);
+                            _p2FilteredPitchDelta = Mathf.Lerp(_p2FilteredPitchDelta, rawPitchDelta, k);
+                            yawDelta = _p2FilteredYawDelta;
+                            pitchDelta = _p2FilteredPitchDelta;
+                        }
+                        catch
+                        {
+                            yawDelta = rawYawDelta;
+                            pitchDelta = rawPitchDelta;
+                        }
+
+                        // atualiza _p2RotQ yaw e _p2VertAngle pitch
+                        try
+                        {
+                            float curYaw = 0f;
+                            try { curYaw = _p2RotQ.eulerAngles.y; } catch { curYaw = _p2yaw; }
+                            // eulerAngles y pode estar 0..360, normaliza delta
+                            curYaw += yawDelta;
+                            if (curYaw > 360f) curYaw -= 360f;
+                            if (curYaw < -360f) curYaw += 360f;
+                            _p2RotQ = Quaternion.Euler(0f, curYaw, 0f);
+                            _p2yaw = curYaw;
+                        }
+                        catch { try { _p2yaw += yawDelta; if (_p2yaw > 360f) _p2yaw -= 360f; if (_p2yaw < -360f) _p2yaw += 360f; _p2RotQ = Quaternion.Euler(0f, _p2yaw, 0f); } catch { } }
+
+                        try
+                        {
+                            float nv = _p2VertAngle + pitchDelta;
+                            nv = Mathf.Clamp(nv, minPitch, maxPitch);
+                            nv = Mathf.Clamp(nv, -80f, 80f);
+                            _p2VertAngle = nv;
+                            _p2pitch = nv;
+                        }
+                        catch { }
+                    }
+                    catch { }
                 }
 
-                // garantir só 1 AudioListener enabled
+                // look-ahead velP2*0.25 com Lerp(num*0.5) (vel via reflection GetPlayerVelocity, fallback zero)
+                Vector3 velP2 = Vector3.zero;
+                try
+                {
+                    MethodInfo gv = p2.GetType().GetMethod("GetPlayerVelocity", BindingFlags.Public | BindingFlags.Instance);
+                    if (!ReferenceEquals(gv, null))
+                    {
+                        object vv = gv.Invoke(p2, null);
+                        if (vv is Vector3) velP2 = (Vector3)vv;
+                    }
+                }
+                catch { velP2 = Vector3.zero; }
+
+                float num = 0f;
+                try { num = Mathf.Clamp01(velP2.magnitude); } catch { num = 0f; }
+
+                Vector3 vecRot = Vector3.zero;
+                try
+                {
+                    float camXForVec = 0f;
+                    try
+                    {
+                        IInputSource srcTmp = _p2CamSource;
+                        if (!ReferenceEquals(srcTmp, null)) camXForVec = srcTmp.CameraX();
+                    }
+                    catch { camXForVec = 0f; }
+                    // aproximacao vanilla: rotationQ * (rotateVelocityX*10*right) -> usa camX*10 como proxy de rotateVelocityX
+                    vecRot = _p2RotQ * (camXForVec * 10f * Vector3.right);
+                }
+                catch { vecRot = Vector3.zero; }
+
+                Vector3 vector2 = Vector3.zero;
+                try { vector2 = velP2 * 0.25f + vecRot; } catch { vector2 = velP2 * 0.25f; }
+
+                try
+                {
+                    float lerpX = Mathf.Clamp01(dt * 0.5f) * num;
+                    float lerpY = Mathf.Clamp01(dt * 0.5f);
+                    float lerpZ = Mathf.Clamp01(dt * 0.5f) * num;
+                    _p2LookAhead.x = Mathf.Lerp(_p2LookAhead.x, vector2.x, lerpX);
+                    _p2LookAhead.y = Mathf.Lerp(_p2LookAhead.y, vector2.y, lerpY);
+                    _p2LookAhead.z = Mathf.Lerp(_p2LookAhead.z, vector2.z, lerpZ);
+                    smoothedLookAhead = _p2LookAhead;
+                }
+                catch { }
+                try
+                {
+                    Vector3 targetMove = -vecRot * 2f;
+                    float lerpM = Mathf.Clamp01(dt * 0.25f);
+                    _p2MoveAhead = Vector3.Lerp(_p2MoveAhead, targetMove, lerpM);
+                    smoothedMoveAhead = _p2MoveAhead;
+                }
+                catch { }
+
+                // altura/FOV quadraticos (consts vanilla: high 3, low -0.9375, lookAt 1.8/2, fov 60/65/80 — use Helpers.GetQuadraticCoordinates via reflection se acessivel, senao Mathf.Lerp)
+                float t = 0f;
+                try { t = _p2VertAngle / 90f * 0.5f + 0.5f; } catch { t = 0.5f; }
+                t = Mathf.Clamp01(t);
+
+                Vector3 lookAtOffset = Vector3.zero;
+                try
+                {
+                    bool ok = false;
+                    try
+                    {
+                        Type hType = Type.GetType("Helpers, Assembly-CSharp");
+                        if (!ReferenceEquals(hType, null))
+                        {
+                            MethodInfo mi = hType.GetMethod("GetQuadraticCoordinates", new Type[] { typeof(Vector3), typeof(Vector3), typeof(Vector3), typeof(float) });
+                            if (!ReferenceEquals(mi, null))
+                            {
+                                object res = mi.Invoke(null, new object[] { Vector3.up * 1.8f, Vector3.zero, Vector3.up * 2f, t });
+                                if (res is Vector3) { lookAtOffset = (Vector3)res; ok = true; }
+                            }
+                        }
+                    }
+                    catch { ok = false; }
+                    if (!ok)
+                    {
+                        Vector3 a = Vector3.up * 1.8f;
+                        Vector3 b = Vector3.zero;
+                        Vector3 c = Vector3.up * 2f;
+                        Vector3 ab = Vector3.Lerp(a, b, t);
+                        Vector3 bc = Vector3.Lerp(b, c, t);
+                        lookAtOffset = Vector3.Lerp(ab, bc, t);
+                    }
+                }
+                catch { lookAtOffset = Vector3.zero; }
+
+                Vector3 heightOffset = Vector3.zero;
+                try
+                {
+                    bool ok = false;
+                    try
+                    {
+                        Type hType = Type.GetType("Helpers, Assembly-CSharp");
+                        if (!ReferenceEquals(hType, null))
+                        {
+                            MethodInfo mi = hType.GetMethod("GetQuadraticCoordinates", new Type[] { typeof(Vector3), typeof(Vector3), typeof(Vector3), typeof(float) });
+                            if (!ReferenceEquals(mi, null))
+                            {
+                                object res = mi.Invoke(null, new object[] { Vector3.up * 3f, Vector3.zero, Vector3.up * -0.9375f, t });
+                                if (res is Vector3) { heightOffset = (Vector3)res; ok = true; }
+                            }
+                        }
+                    }
+                    catch { ok = false; }
+                    if (!ok)
+                    {
+                        Vector3 a = Vector3.up * 3f;
+                        Vector3 b = Vector3.zero;
+                        Vector3 c = Vector3.up * -0.9375f;
+                        Vector3 ab = Vector3.Lerp(a, b, t);
+                        Vector3 bc = Vector3.Lerp(b, c, t);
+                        heightOffset = Vector3.Lerp(ab, bc, t);
+                    }
+                }
+                catch { heightOffset = Vector3.zero; }
+
+                float fovVal = 65f;
+                try
+                {
+                    bool ok = false;
+                    try
+                    {
+                        Type hType = Type.GetType("Helpers, Assembly-CSharp");
+                        if (!ReferenceEquals(hType, null))
+                        {
+                            MethodInfo mi = hType.GetMethod("GetQuadraticCoordinates", new Type[] { typeof(float), typeof(float), typeof(float), typeof(float) });
+                            if (!ReferenceEquals(mi, null))
+                            {
+                                object res = mi.Invoke(null, new object[] { 60f, 65f, 80f, t });
+                                if (res is float) { fovVal = (float)res; ok = true; }
+                            }
+                        }
+                    }
+                    catch { ok = false; }
+                    if (!ok)
+                    {
+                        float a = 60f;
+                        float b = 65f;
+                        float c = 80f;
+                        float ab = Mathf.Lerp(a, b, t);
+                        float bc = Mathf.Lerp(b, c, t);
+                        fovVal = Mathf.Lerp(ab, bc, t);
+                    }
+                }
+                catch { fovVal = 65f; }
+
+                try
+                {
+                    Vector3 fwd = Vector3.forward;
+                    try { fwd = _p2RotQ * Vector3.forward; } catch { }
+                    float dot = 0f;
+                    try
+                    {
+                        Vector3 nMove = Vector3.zero;
+                        try { nMove = _p2MoveAhead.normalized; } catch { nMove = Vector3.zero; }
+                        Vector3 nFwd = Vector3.zero;
+                        try { nFwd = fwd.normalized; } catch { nFwd = Vector3.forward; }
+                        dot = Vector3.Dot(nMove, nFwd);
+                    }
+                    catch { dot = 0f; }
+                    float w = Mathf.Clamp01(1f - dot);
+                    heightOffset += _p2MoveAhead * w;
+                }
+                catch { }
+
+                Vector3 lookAtTarget = Vector3.zero;
+                try { lookAtTarget = playerFollowTarget + _p2LookAhead + lookAtOffset; } catch { lookAtTarget = playerFollowTarget; }
+
+                Vector3 gameCameraDist = new Vector3(0f, 0f, -3f);
+                try
+                {
+                    Type ccType2 = Type.GetType("CameraController, Assembly-CSharp");
+                    if (!ReferenceEquals(ccType2, null))
+                    {
+                        FieldInfo ff = ccType2.GetField("defaultGameCameraDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                        if (!ReferenceEquals(ff, null))
+                        {
+                            object vv = ff.GetValue(null);
+                            if (vv is Vector3) gameCameraDist = (Vector3)vv;
+                        }
+                    }
+                }
+                catch { gameCameraDist = new Vector3(0f, 0f, -3f); }
+
+                Vector3 desiredPos = Vector3.zero;
+                try { desiredPos = playerFollowTarget + heightOffset + _p2RotQ * gameCameraDist; } catch { desiredPos = playerFollowTarget + heightOffset; }
+
+                // virtualHeadPos para colisao
+                Vector3 virtualHeadPos = playerFollowTarget;
+                try
+                {
+                    MethodInfo mVH = p2.GetType().GetMethod("GetVirtualHeadPos", BindingFlags.Public | BindingFlags.Instance);
+                    if (!ReferenceEquals(mVH, null))
+                    {
+                        object vh = mVH.Invoke(p2, null);
+                        if (vh is Vector3) virtualHeadPos = (Vector3)vh;
+                    }
+                }
+                catch { virtualHeadPos = playerFollowTarget; }
+
+                // colisao CameraCollisionHandler atomica + clamp; FOV via _p2cam.fieldOfView puro por frame
+                float prevDist = _p2Dist;
+                if (_p2Dist == 0f) _p2Dist = gameCameraDist.z;
+                float curDist = gameCameraDist.z;
+                _p2Dist = curDist;
+
+                try
+                {
+                    Type chType = Type.GetType("CameraController+CameraCollisionHandler, Assembly-CSharp");
+                    if (ReferenceEquals(chType, null))
+                    {
+                        try
+                        {
+                            Type ccType3 = Type.GetType("CameraController, Assembly-CSharp");
+                            if (!ReferenceEquals(ccType3, null))
+                            {
+                                Type[] nested = ccType3.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic);
+                                for (int i = 0; i < nested.Length; i++)
+                                {
+                                    if (nested[i].Name == "CameraCollisionHandler") { chType = nested[i]; break; }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                    if (!ReferenceEquals(chType, null) && !ReferenceEquals(_p2cam, null))
+                    {
+                        MethodInfo upd = chType.GetMethod("UpdateCameraClipsPoints", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                        MethodInfo gad = chType.GetMethod("GetAdjustedDistance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                        if (!ReferenceEquals(upd, null) && !ReferenceEquals(gad, null))
+                        {
+                            // atomica: Update + GetAdjustedDistance sem intercalar
+                            try { upd.Invoke(null, new object[] { _p2cam, virtualHeadPos, _p2RotQ }); } catch { }
+                            try
+                            {
+                                object[] args = new object[] { virtualHeadPos, _p2Dist };
+                                object ret = gad.Invoke(null, args);
+                                if (!ReferenceEquals(args[1], null) && args[1] is float) _p2Dist = (float)args[1];
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
+
+                try
+                {
+                    if (prevDist > _p2Dist)
+                    {
+                        _p2Dist = Mathf.Lerp(prevDist, _p2Dist, Mathf.Clamp01(dt * 2.5f));
+                    }
+                }
+                catch { }
+
+                // clamp distancia minima para nao clipar parede
+                try
+                {
+                    if (_p2Dist > -0.3f) _p2Dist = -0.3f;
+                    if (_p2Dist < -10f) _p2Dist = -10f;
+                }
+                catch { }
+
+                float ratio = 1f;
+                try { ratio = _p2Dist / gameCameraDist.z; } catch { ratio = 1f; }
+                ratio = Mathf.Clamp01(ratio);
+                Vector3 finalPos = Vector3.zero;
+                try { finalPos = Vector3.Lerp(virtualHeadPos, desiredPos, ratio); } catch { finalPos = desiredPos; }
+
+                // clamp agua opcional vanilla minCameraCollisionDist
+                try
+                {
+                    // se houver agua abaixo, eleva levemente (repete vanilla IsBelowWaterRaycastHit)
+                    Type cmType = Type.GetType("CollisionManager, Assembly-CSharp");
+                    if (!ReferenceEquals(cmType, null))
+                    {
+                        // tenta via reflection IsBelowWaterRaycastHit
+                        // fallback: sphere cast simples ja tratada pelo GetAdjustedDistance, mantem pos
+                    }
+                }
+                catch { }
+
+                try { _p2cam.transform.position = finalPos; } catch { }
+                // PKG-2 LookAt NaN guard: antes de LookAt, if ((target-pos).sqrMagnitude < 1e-4) pular LookAt; pitch clamp ±80
+                try
+                {
+                    Vector3 dir = lookAtTarget - finalPos;
+                    if (dir.sqrMagnitude < 1e-4f)
+                    {
+                        // pular LookAt para evitar NaN
+                    }
+                    else
+                    {
+                        try { _p2cam.transform.LookAt(lookAtTarget); } catch { }
+                    }
+                }
+                catch { try { _p2cam.transform.LookAt(lookAtTarget); } catch { } }
+
+                // PKG-3 FOV via _p2cam.fieldOfView = fovVal puro por frame (ApplyFOV removido; P1 FOV intocado)
+                float finalFov = fovVal;
+                try { _p2cam.fieldOfView = fovVal; } catch { }
+                // ApplyFOV removido: usar _p2cam.fieldOfView = fovVal puro (so comentario)
+
+                try { ApplyRects(); } catch { }
+
+                // log 1/s similar ao Tick anterior (opcional)
+                try
+                {
+                    float now = 0f;
+                    try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
+                    if (now >= _nextLogTime)
+                    {
+                        _nextLogTime = now + 1f;
+                        Vector3 p1PosLog = Vector3.zero;
+                        Vector3 p1camPosLog = Vector3.zero;
+                        Vector3 p2camPosLog = Vector3.zero;
+                        try
+                        {
+                            PlayerController p1log = null;
+                            try { p1log = PlayerRegistry.P1; } catch { p1log = null; }
+                            if (!ReferenceEquals(p1log, null)) try { p1PosLog = p1log.transform.position; } catch { }
+                        }
+                        catch { }
+                        try { if (!ReferenceEquals(_p1cam, null) && !ReferenceEquals(_p1cam.transform, null)) p1camPosLog = _p1cam.transform.position; } catch { }
+                        try { if (!ReferenceEquals(_p2cam, null) && !ReferenceEquals(_p2cam.transform, null)) p2camPosLog = _p2cam.transform.position; } catch { }
+                        string msg = string.Format("P1 pos {0} P2 pos {1} p1cam {2} p2cam {3} yaw {4:F1} pitch {5:F1} fov {6:F1} dist {7:F1}", p1PosLog, p2pos, p1camPosLog, p2camPosLog, _p2yaw, _p2VertAngle, finalFov, _p2Dist);
+                        try { UnityEngine.Debug.Log(msg); } catch { }
+                    }
+                }
+                catch { }
+
+                // garantir só 1 AudioListener enabled (manter)
                 try
                 {
                     AudioListener[] all = UnityEngine.Object.FindObjectsOfType(typeof(AudioListener)) as AudioListener[];

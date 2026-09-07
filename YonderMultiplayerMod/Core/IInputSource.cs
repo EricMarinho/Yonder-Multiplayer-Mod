@@ -19,6 +19,12 @@ namespace YonderMultiplayerMod.Core
         /// <summary>Eixo vertical (-1..1).</summary>
         float MoveY();
 
+        /// <summary>Eixo camera X (-1..1) — right stick Joy2.</summary>
+        float CameraX();
+
+        /// <summary>Eixo camera Y (-1..1) — right stick Joy2.</summary>
+        float CameraY();
+
         bool JumpDown();
 
         bool InteractDown();
@@ -31,6 +37,8 @@ namespace YonderMultiplayerMod.Core
     {
         public float moveX;
         public float moveY;
+        public float camX;
+        public float camY;
         public bool jumpDown;
         public bool interactDown;
         public bool anyButtonDown;
@@ -39,6 +47,19 @@ namespace YonderMultiplayerMod.Core
         {
             moveX = mx;
             moveY = my;
+            camX = 0f;
+            camY = 0f;
+            jumpDown = jump;
+            interactDown = interact;
+            anyButtonDown = any;
+        }
+
+        public InputSnapshot(float mx, float my, float cx, float cy, bool jump, bool interact, bool any)
+        {
+            moveX = mx;
+            moveY = my;
+            camX = cx;
+            camY = cy;
             jumpDown = jump;
             interactDown = interact;
             anyButtonDown = any;
