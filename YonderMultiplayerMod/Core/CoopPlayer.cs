@@ -507,7 +507,7 @@ namespace YonderMultiplayerMod.Core
                 string s = "";
                 try { s = state.ToString(); } catch { s = ""; }
                 // drive apenas em GAME; qualquer outro (GAME_PAUSED, FRONTEND, LOAD etc) pausa
-                if (s == "GAME") 
+                if (s == "GAME")
                 {
                     // ainda checa TimeController.IsGamePaused como redundancia
                     try
@@ -532,6 +532,8 @@ namespace YonderMultiplayerMod.Core
                         }
                     }
                     catch { }
+                    // congela P2 durante cinematic (dialogo/fishing/teleport/compass): P2 cam escondida via HideP2Camera
+                    try { if (SplitScreen.IsCinematicNow()) return true; } catch { }
                     return false;
                 }
                 return true;

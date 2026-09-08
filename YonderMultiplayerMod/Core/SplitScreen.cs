@@ -45,6 +45,27 @@ namespace YonderMultiplayerMod.Core
             try { _p2CamSource = src; } catch { }
         }
 
+        public static Camera GetP2Camera()
+        {
+            try { return _p2cam; } catch { return null; }
+        }
+
+        public static Transform GetP2CameraTransform()
+        {
+            try
+            {
+                if (!ReferenceEquals(_p2cam, null) && !ReferenceEquals(_p2cam.transform, null)) return _p2cam.transform;
+                if (!ReferenceEquals(_p2camGO, null)) return _p2camGO.transform;
+            }
+            catch { }
+            return null;
+        }
+
+        public static bool IsCinematicNow()
+        {
+            try { return IsCinematicActive(); } catch { return false; }
+        }
+
         private static Camera GetP1Camera()
         {
             Camera cam = null;
@@ -93,9 +114,14 @@ namespace YonderMultiplayerMod.Core
                 }
             }
             catch { cam = null; }
-            if (ReferenceEquals(cam, null))
+            if (ReferenceEquals(cam, null) || ReferenceEquals(cam.gameObject, _p2camGO) || ReferenceEquals(cam, _p2cam))
             {
-                try { cam = Camera.main; } catch { cam = null; }
+                cam = null;
+                try
+                {
+                    if (!ReferenceEquals(Camera.main, null) && !ReferenceEquals(Camera.main.gameObject, _p2camGO) && !ReferenceEquals(Camera.main, _p2cam)) cam = Camera.main;
+                }
+                catch { cam = null; }
             }
             if (ReferenceEquals(cam, null))
             {
@@ -108,6 +134,9 @@ namespace YonderMultiplayerMod.Core
                         {
                             Camera c = all[i];
                             if (ReferenceEquals(c, null)) continue;
+                            try { if (ReferenceEquals(c.gameObject, _p2camGO)) continue; } catch { }
+                            try { if (ReferenceEquals(c, _p2cam)) continue; } catch { }
+                            try { if (!ReferenceEquals(c.gameObject, null) && c.gameObject.name == "CoopP2Camera") continue; } catch { }
                             bool en = false;
                             try { en = c.enabled; } catch { en = false; }
                             if (en)
@@ -118,7 +147,20 @@ namespace YonderMultiplayerMod.Core
                         }
                         if (ReferenceEquals(cam, null))
                         {
-                            cam = all[0];
+                            for (int i = 0; i < all.Length; i++)
+                            {
+                                try
+                                {
+                                    Camera c = all[i];
+                                    if (ReferenceEquals(c, null)) continue;
+                                    if (ReferenceEquals(c.gameObject, _p2camGO)) continue;
+                                    if (ReferenceEquals(c, _p2cam)) continue;
+                                    if (!ReferenceEquals(c.gameObject, null) && c.gameObject.name == "CoopP2Camera") continue;
+                                    cam = c;
+                                    break;
+                                }
+                                catch { }
+                            }
                         }
                     }
                 }
@@ -1271,16 +1313,43 @@ namespace YonderMultiplayerMod.Core
                 Vector3 desiredPos = Vector3.zero;
                 try { desiredPos = playerFollowTarget + heightOffset + _p2RotQ * gameCameraDist; } catch { desiredPos = playerFollowTarget + heightOffset; }
 
-                // virtualHeadPos para colisao
+                // virtualHeadPos para colisao - instancia-local (GetVirtualHeadPos usa PlayerController.instance=P1, nao serve p/ P2)
                 Vector3 virtualHeadPos = playerFollowTarget;
                 try
                 {
-                    MethodInfo mVH = p2.GetType().GetMethod("GetVirtualHeadPos", BindingFlags.Public | BindingFlags.Instance);
-                    if (!ReferenceEquals(mVH, null))
+                    Vector3 bodyPos = p2pos;
+                    try
                     {
-                        object vh = mVH.Invoke(p2, null);
-                        if (vh is Vector3) virtualHeadPos = (Vector3)vh;
+                        MethodInfo mbBody = p2.GetType().GetMethod("GetBodyPos", BindingFlags.Public | BindingFlags.Instance);
+                        if (!ReferenceEquals(mbBody, null))
+                        {
+                            object vb = mbBody.Invoke(p2, null);
+                            if (vb is Vector3) bodyPos = (Vector3)vb;
+                        }
+                        else
+                        {
+                            try { bodyPos = p2.transform.position; } catch { bodyPos = p2pos; }
+                        }
                     }
+                    catch { try { bodyPos = p2.transform.position; } catch { bodyPos = p2pos; } }
+                    float actorH = 1.72f;
+                    try
+                    {
+                        object locoObj = null;
+                        try { locoObj = p2.loco; } catch { locoObj = null; }
+                        if (!ReferenceEquals(locoObj, null))
+                        {
+                            FieldInfo fH = locoObj.GetType().GetField("actorHeight", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(fH, null))
+                            {
+                                object hv = fH.GetValue(locoObj);
+                                if (hv is float) actorH = (float)hv;
+                            }
+                        }
+                    }
+                    catch { actorH = 1.72f; }
+                    if (actorH <= 0f) actorH = 1.72f;
+                    virtualHeadPos = bodyPos + Vector3.up * actorH * 0.9f;
                 }
                 catch { virtualHeadPos = playerFollowTarget; }
 

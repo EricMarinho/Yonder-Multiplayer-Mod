@@ -311,6 +311,32 @@ namespace YonderMultiplayerMod.Core
         }
     }
 
+    [HarmonyPatch(typeof(PlayerController), "EvaluatePlayerInput")]
+    internal static class Patch_PlayerController_EvaluatePlayerInput
+    {
+        static bool Prefix(PlayerController __instance, Transform root, ref Transform camera, ref float speed, ref float horAngle, ref Vector3 targetDir)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool isP2 = false;
+                try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
+                if (!isP2) return true;
+                try
+                {
+                    Transform p2cam = SplitScreen.GetP2CameraTransform();
+                    if (!ReferenceEquals(p2cam, null)) camera = p2cam;
+                }
+                catch { }
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2InputGuard patch skipped EvaluatePlayerInput: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+            return true;
+        }
+    }
+
     [HarmonyPatch(typeof(PlayerController), "UpdateUmbrella")]
     internal static class Patch_PlayerController_UpdateUmbrella
     {

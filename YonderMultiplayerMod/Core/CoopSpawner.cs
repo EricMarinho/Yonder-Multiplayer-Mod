@@ -16,7 +16,6 @@ namespace YonderMultiplayerMod.Core
 
         public static void TrySpawnP2(ManualLogSource log, IInputSource p2source)
         {
-            try { EnsureSafeRespawnPatches(); } catch { }
             try
             {
                 bool bypass = false;
@@ -793,6 +792,134 @@ namespace YonderMultiplayerMod.Core
             }
             catch { }
 
+            // FIX UpdateHeldWeights NRE: clone's AnimationState refs are null after Instantiate (AnimationState is not cloned). Rebind as Yonder PreInit does, using same needed logic from P1.
+            try
+            {
+                // ensure skeleton/anim exist - if null, recreate as Yonder does
+                bool needCreate = false;
+                try
+                {
+                    Animation animChk = null;
+                    try { animChk = p2.anim; } catch { animChk = null; }
+                    if (ReferenceEquals(animChk, null))
+                    {
+                        FieldInfo fAnimChk = p2.GetType().GetField("anim", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fAnimChk, null)) try { animChk = fAnimChk.GetValue(p2) as Animation; } catch { }
+                        if (ReferenceEquals(animChk, null)) needCreate = true;
+                    }
+                    CharacterSkeletonRefs skChk = null;
+                    try { skChk = p2.GetSkeletonRef(); } catch { skChk = null; }
+                    if (ReferenceEquals(skChk, null)) needCreate = true;
+                    GameObject skRootChk = null;
+                    try
+                    {
+                        FieldInfo fSkRoot = p2.GetType().GetField("skeletonRoot", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fSkRoot, null)) skRootChk = fSkRoot.GetValue(p2) as GameObject;
+                    }
+                    catch { }
+                    if (ReferenceEquals(skRootChk, null)) needCreate = true;
+                    if (needCreate)
+                    {
+                        try
+                        {
+                            System.Reflection.MethodInfo miCreate = p2.GetType().GetMethod("CreateAndBindSkeleton", BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(miCreate, null)) try { miCreate.Invoke(p2, null); } catch { }
+                            else
+                            {
+                                // fallback via base type
+                                Type t = p2.GetType();
+                                while (!ReferenceEquals(t, null) && ReferenceEquals(miCreate, null))
+                                {
+                                    miCreate = t.GetMethod("CreateAndBindSkeleton", BindingFlags.NonPublic | BindingFlags.Instance);
+                                    t = t.BaseType;
+                                }
+                                if (!ReferenceEquals(miCreate, null)) try { miCreate.Invoke(p2, null); } catch { }
+                            }
+                            try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] CreateAndBindSkeleton invoked for P2"); } catch { }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+                // rebind anim states as in PlayerController.PreInitActor:412-452
+                try
+                {
+                    Animation anim = null;
+                    CharacterSkeletonRefs skeleton = null;
+                    try { anim = p2.anim; } catch { }
+                    if (ReferenceEquals(anim, null))
+                    {
+                        try { FieldInfo fA = p2.GetType().GetField("anim", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(fA, null)) anim = fA.GetValue(p2) as Animation; } catch { }
+                    }
+                    try { skeleton = p2.GetSkeletonRef(); } catch { }
+                    if (ReferenceEquals(skeleton, null))
+                    {
+                        try { FieldInfo fS = p2.GetType().GetField("skeleton", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(fS, null)) skeleton = fS.GetValue(p2) as CharacterSkeletonRefs; } catch { }
+                    }
+                    if (!ReferenceEquals(anim, null) && !ReferenceEquals(skeleton, null))
+                    {
+                        try { System.Reflection.MethodInfo miSetup = p2.GetType().GetMethod("SetupChoppingAnims", BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(miSetup, null)) try { miSetup.Invoke(p2, null); } catch { } } catch { }
+                        try { if (!ReferenceEquals(anim[StringLibrary.Sword_Swipe01], null)) { var s = anim[StringLibrary.Sword_Swipe01]; s.AddMixingTransform(skeleton.skel_Spine0, true); s.layer = 3; } } catch { }
+                        try { if (!ReferenceEquals(anim[StringLibrary.Anim_GrassSlash_01], null)) { var s = anim[StringLibrary.Anim_GrassSlash_01]; s.layer = 3; s.AddMixingTransform(skeleton.skel_Spine0, true); } } catch { }
+                        try { if (!ReferenceEquals(anim[StringLibrary.Anim_Jump], null)) anim[StringLibrary.Anim_Jump].layer = 4; } catch { }
+                        try { if (!ReferenceEquals(anim[StringLibrary.Anim_Fall], null)) anim[StringLibrary.Anim_Fall].layer = 4; } catch { }
+                        try { var s = anim[StringLibrary.Anim_FallRecoverTop]; if (!ReferenceEquals(s, null)) { s.layer = 4; Helpers.Anim_AddMixingList(s, skeleton.recoverTopList); } } catch { }
+                        try { var s = anim[StringLibrary.Anim_FallRecoverLegs]; if (!ReferenceEquals(s, null)) { s.layer = 5; Helpers.Anim_AddMixingList(s, skeleton.recoverLegsList); } } catch { }
+                        try { var s = anim[StringLibrary.Anim_JumpRecoverTop]; if (!ReferenceEquals(s, null)) { s.layer = 4; Helpers.Anim_AddMixingList(s, skeleton.recoverTopList); } } catch { }
+                        try { var s = anim[StringLibrary.Anim_JumpRecoverLegs]; if (!ReferenceEquals(s, null)) { s.layer = 5; Helpers.Anim_AddMixingList(s, skeleton.recoverLegsList); } } catch { }
+                        try { if (!ReferenceEquals(anim[StringLibrary.Anim_ButtSlide], null)) anim[StringLibrary.Anim_ButtSlide].layer = 6; } catch { }
+                        try { if (!ReferenceEquals(anim[StringLibrary.Anim_ForwardRoll], null)) anim[StringLibrary.Anim_ForwardRoll].layer = 6; } catch { }
+                        // held lantern/tool - same as Yonder PreInit 429-444
+                        try
+                        {
+                            AnimationState lan = null;
+                            AnimationState tool = null;
+                            try { lan = anim[StringLibrary.HoldLantern]; } catch { lan = null; }
+                            try { tool = anim[StringLibrary.HoldTool]; } catch { tool = null; }
+                            if (!ReferenceEquals(lan, null))
+                            {
+                                try { lan.AddMixingTransform(skeleton.skel_LeftClavicle, true); } catch { }
+                                try { lan.blendMode = AnimationBlendMode.Blend; } catch { }
+                                try { lan.layer = 7; } catch { }
+                                try { lan.weight = 0f; } catch { }
+                                try { lan.enabled = false; } catch { }
+                                try { FieldInfo fLanState = p2.GetType().GetField("heldLanternAnimState", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(fLanState, null)) fLanState.SetValue(p2, lan); } catch { }
+                            }
+                            if (!ReferenceEquals(tool, null))
+                            {
+                                try { tool.AddMixingTransform(skeleton.skel_RightClavicle, true); } catch { }
+                                try { tool.blendMode = AnimationBlendMode.Blend; } catch { }
+                                try { tool.layer = 7; } catch { }
+                                try { tool.weight = 0f; } catch { }
+                                try { tool.enabled = false; } catch { }
+                                try { FieldInfo fToolState = p2.GetType().GetField("heldToolAnimState", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(fToolState, null)) fToolState.SetValue(p2, tool); } catch { }
+                            }
+                            try { FieldInfo fLanW = p2.GetType().GetField("heldLanternWeightTarget", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(fLanW, null)) fLanW.SetValue(p2, 0f); } catch { }
+                            try { FieldInfo fLanWC = p2.GetType().GetField("heldLanternWeightCurrent", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(fLanWC, null)) fLanWC.SetValue(p2, 0f); } catch { }
+                            try { FieldInfo fToolW = p2.GetType().GetField("heldToolWeightTarget", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(fToolW, null)) fToolW.SetValue(p2, 0f); } catch { }
+                            try { FieldInfo fToolWC = p2.GetType().GetField("heldToolWeightCurrent", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(fToolWC, null)) fToolWC.SetValue(p2, 0f); } catch { }
+                        }
+                        catch { }
+                        try { if (!ReferenceEquals(anim[StringLibrary.Fishing_IdleForward], null)) anim[StringLibrary.Fishing_IdleForward].layer = 3; } catch { }
+                        try { if (!ReferenceEquals(anim[StringLibrary.Fishing_IdleBack], null)) anim[StringLibrary.Fishing_IdleBack].layer = 3; } catch { }
+                        try { if (!ReferenceEquals(anim[StringLibrary.Fishing_IdleLeft], null)) anim[StringLibrary.Fishing_IdleLeft].layer = 3; } catch { }
+                        try { if (!ReferenceEquals(anim[StringLibrary.Fishing_IdleRight], null)) anim[StringLibrary.Fishing_IdleRight].layer = 3; } catch { }
+                        try { if (!ReferenceEquals(anim[StringLibrary.Fishing_ReelingForward], null)) anim[StringLibrary.Fishing_ReelingForward].layer = 3; } catch { }
+                        try { if (!ReferenceEquals(anim[StringLibrary.Fishing_ReelingBack], null)) anim[StringLibrary.Fishing_ReelingBack].layer = 3; } catch { }
+                        try { if (!ReferenceEquals(anim[StringLibrary.Fishing_ReelingLeft], null)) anim[StringLibrary.Fishing_ReelingLeft].layer = 3; } catch { }
+                        try { if (!ReferenceEquals(anim[StringLibrary.Fishing_ReelingRight], null)) anim[StringLibrary.Fishing_ReelingRight].layer = 3; } catch { }
+                        try { FieldInfo fBInter = p2.GetType().GetField("bInteraction", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(fBInter, null)) fBInter.SetValue(p2, false); } catch { }
+                        try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] anim states rebound for P2 (Yonder PreInit)"); } catch { }
+                    }
+                    else
+                    {
+                        try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] anim rebind skipped animNull={0} skelNull={1}", ReferenceEquals(anim, null), ReferenceEquals(skeleton, null))); } catch { }
+                    }
+                }
+                catch { }
+            }
+            catch { }
+
             // PKG-2 init manual minimo sem SetPlayerPos: cachedTransform, cachedPos, safeRespawnPos, ForgetPreviousTransforms, position direto, RemoveAllMovement guardado
             try { p2.RemoveAllMovement(); } catch { }
             try
@@ -1220,152 +1347,5 @@ namespace YonderMultiplayerMod.Core
             try { lock (_spawnLock) { _spawning = false; } } catch { }
         }
 
-        private static bool _safeRespawnPatchApplied = false;
-        private static readonly object _safeRespawnPatchLock = new object();
-        internal static void EnsureSafeRespawnPatches()
-        {
-            try
-            {
-                lock (_safeRespawnPatchLock)
-                {
-                    if (_safeRespawnPatchApplied) return;
-                    try
-                    {
-                        Harmony h = new Harmony("com.seuusuario.yondermultiplayer.saferespawn");
-                        try { h.PatchAll(typeof(CoopSpawner).Assembly); } catch { try { h.PatchAll(); } catch { } }
-                    }
-                    catch { }
-                    _safeRespawnPatchApplied = true;
-                }
-            }
-            catch { }
-        }
-    }
-
-    [HarmonyPatch(typeof(PlayerController), "UpdateSafeRespawnPos")]
-    internal static class Patch_PlayerController_UpdateSafeRespawnPos
-    {
-        static bool Prefix(PlayerController __instance)
-        {
-            try
-            {
-                if (ReferenceEquals(__instance, null)) return true;
-                bool isP2 = false;
-                try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
-                if (!isP2)
-                {
-                    try { PlayerController p2 = PlayerRegistry.P2; if (!ReferenceEquals(p2, null) && ReferenceEquals(__instance, p2)) isP2 = true; } catch { }
-                }
-                if (!isP2) return true;
-                FieldInfo fArr = typeof(PlayerController).GetField("safeRespawnPos", BindingFlags.NonPublic | BindingFlags.Instance);
-                if (ReferenceEquals(fArr, null)) return true;
-                object arrObj = null;
-                try { arrObj = fArr.GetValue(__instance); } catch { arrObj = null; }
-                if (!ReferenceEquals(arrObj, null)) return true;
-                // lazily allocate and skip original to avoid NRE spam
-                try
-                {
-                    FieldInfo fNum = typeof(PlayerController).GetField("safeRespawnNum", BindingFlags.Static | BindingFlags.NonPublic);
-                    int n = 10;
-                    try { object no = fNum.GetValue(null); if (no is int) n = (int)no; } catch { n = 10; }
-                    if (n <= 0) n = 10;
-                    Vector3 pos = Vector3.zero;
-                    try { pos = __instance.GetPos(); } catch { try { pos = __instance.transform.position; } catch { } }
-                    Vector3[] newArr = new Vector3[n];
-                    for (int i = 0; i < newArr.Length; i++) newArr[i] = pos;
-                    try { fArr.SetValue(__instance, newArr); } catch { }
-                    FieldInfo fCand = typeof(PlayerController).GetField("safeRespawnPosCandidate", BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (!ReferenceEquals(fCand, null)) try { fCand.SetValue(__instance, pos); } catch { }
-                    FieldInfo fFollow = typeof(PlayerController).GetField("safeFollowPos", BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (!ReferenceEquals(fFollow, null)) try { fFollow.SetValue(__instance, pos); } catch { }
-                    FieldInfo fDue = typeof(PlayerController).GetField("bDueForCandidateUpdate", BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (!ReferenceEquals(fDue, null)) try { fDue.SetValue(__instance, false); } catch { }
-                    FieldInfo fNew = typeof(PlayerController).GetField("bNewSafePosCandidate", BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (!ReferenceEquals(fNew, null)) try { fNew.SetValue(__instance, false); } catch { }
-                }
-                catch { }
-                return false;
-            }
-            catch { return true; }
-        }
-    }
-
-    [HarmonyPatch(typeof(PlayerController), "SetSafeFollowPosition")]
-    internal static class Patch_PlayerController_SetSafeFollowPosition
-    {
-        static bool Prefix(PlayerController __instance, bool bResetToCurrentPos)
-        {
-            try
-            {
-                if (ReferenceEquals(__instance, null)) return true;
-                bool isP2 = false;
-                try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
-                if (!isP2)
-                {
-                    try { PlayerController p2 = PlayerRegistry.P2; if (!ReferenceEquals(p2, null) && ReferenceEquals(__instance, p2)) isP2 = true; } catch { }
-                }
-                if (!isP2) return true;
-                FieldInfo fArr = typeof(PlayerController).GetField("safeRespawnPos", BindingFlags.NonPublic | BindingFlags.Instance);
-                if (ReferenceEquals(fArr, null)) return true;
-                object arrObj = null;
-                try { arrObj = fArr.GetValue(__instance); } catch { arrObj = null; }
-                if (!ReferenceEquals(arrObj, null)) return true;
-                // allocate same as above
-                try
-                {
-                    FieldInfo fNum = typeof(PlayerController).GetField("safeRespawnNum", BindingFlags.Static | BindingFlags.NonPublic);
-                    int n = 10;
-                    try { object no = fNum.GetValue(null); if (no is int) n = (int)no; } catch { n = 10; }
-                    if (n <= 0) n = 10;
-                    Vector3 pos = Vector3.zero;
-                    try { pos = __instance.GetPos(); } catch { try { pos = __instance.transform.position; } catch { } }
-                    Vector3[] newArr = new Vector3[n];
-                    for (int i = 0; i < newArr.Length; i++) newArr[i] = pos;
-                    try { fArr.SetValue(__instance, newArr); } catch { }
-                }
-                catch { }
-                return true;
-            }
-            catch { return true; }
-        }
-    }
-
-    [HarmonyPatch(typeof(PlayerController), "SetSafeRespawnPos")]
-    internal static class Patch_PlayerController_SetSafeRespawnPos
-    {
-        static bool Prefix(PlayerController __instance, bool bResetToCurrentPos)
-        {
-            try
-            {
-                if (ReferenceEquals(__instance, null)) return true;
-                bool isP2 = false;
-                try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
-                if (!isP2)
-                {
-                    try { PlayerController p2 = PlayerRegistry.P2; if (!ReferenceEquals(p2, null) && ReferenceEquals(__instance, p2)) isP2 = true; } catch { }
-                }
-                if (!isP2) return true;
-                FieldInfo fArr = typeof(PlayerController).GetField("safeRespawnPos", BindingFlags.NonPublic | BindingFlags.Instance);
-                if (ReferenceEquals(fArr, null)) return true;
-                object arrObj = null;
-                try { arrObj = fArr.GetValue(__instance); } catch { arrObj = null; }
-                if (!ReferenceEquals(arrObj, null)) return true;
-                try
-                {
-                    FieldInfo fNum = typeof(PlayerController).GetField("safeRespawnNum", BindingFlags.Static | BindingFlags.NonPublic);
-                    int n = 10;
-                    try { object no = fNum.GetValue(null); if (no is int) n = (int)no; } catch { n = 10; }
-                    if (n <= 0) n = 10;
-                    Vector3 pos = Vector3.zero;
-                    try { pos = __instance.GetPos(); } catch { try { pos = __instance.transform.position; } catch { } }
-                    Vector3[] newArr = new Vector3[n];
-                    for (int i = 0; i < newArr.Length; i++) newArr[i] = pos;
-                    try { fArr.SetValue(__instance, newArr); } catch { }
-                }
-                catch { }
-                return true;
-            }
-            catch { return true; }
-        }
     }
 }
