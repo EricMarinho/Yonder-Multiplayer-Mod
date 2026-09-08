@@ -1404,6 +1404,10 @@ namespace YonderMultiplayerMod.Core
                     {
                         _p2Dist = Mathf.Lerp(prevDist, _p2Dist, Mathf.Clamp01(dt * 2.5f));
                     }
+                    else if (prevDist < _p2Dist)
+                    {
+                        _p2Dist = Mathf.Lerp(prevDist, _p2Dist, Mathf.Clamp01(dt * 10f));
+                    }
                 }
                 catch { }
 
