@@ -31,6 +31,12 @@ namespace YonderMultiplayerMod.Core
         private bool _hasLastDrive;
         private float _spawnTime;
         private float _nextGroundedRecoveryTime;
+        private bool _jumpQueued;
+        private bool _toolPrevQueued;
+        private bool _toolNextQueued;
+        private bool _useToolQueued;
+        private bool _interactQueued;
+        private bool _altInteractQueued;
 
         public void Init(IInputSource source)
         {
@@ -339,7 +345,9 @@ namespace YonderMultiplayerMod.Core
                 try { _lastMx = mx; _lastMy = my; _hasLastDrive = true; } catch { }
 
                 bool jump = false;
-                try { jump = _source.JumpDown(); } catch { jump = false; }
+                try { jump = _jumpQueued; _jumpQueued = false; } catch { jump = false; }
+                // fallback direct poll if queue missed (e.g., Update throttled)
+                try { if (!jump) jump = _source.JumpDown(); } catch { }
                 if (jump)
                 {
                     try
@@ -382,7 +390,8 @@ namespace YonderMultiplayerMod.Core
                 catch { }
 
                 bool interact = false;
-                try { interact = _source.InteractDown(); } catch { interact = false; }
+                try { interact = _interactQueued; _interactQueued = false; } catch { interact = false; }
+                try { if (!interact) interact = _source.InteractDown(); } catch { }
                 if (interact)
                 {
                     float now = 0f;
@@ -396,7 +405,8 @@ namespace YonderMultiplayerMod.Core
                 }
 
                 bool altInteract = false;
-                try { altInteract = _source.AltInteractDown(); } catch { altInteract = false; }
+                try { altInteract = _altInteractQueued; _altInteractQueued = false; } catch { altInteract = false; }
+                try { if (!altInteract) altInteract = _source.AltInteractDown(); } catch { }
                 if (altInteract)
                 {
                     float now2 = 0f;
@@ -410,7 +420,8 @@ namespace YonderMultiplayerMod.Core
                 }
 
                 bool toolPrev = false;
-                try { toolPrev = _source.ToolPrevDown(); } catch { toolPrev = false; }
+                try { toolPrev = _toolPrevQueued; _toolPrevQueued = false; } catch { toolPrev = false; }
+                try { if (!toolPrev) toolPrev = _source.ToolPrevDown(); } catch { }
                 if (toolPrev)
                 {
                     float now3 = 0f;
@@ -423,7 +434,8 @@ namespace YonderMultiplayerMod.Core
                     }
                 }
                 bool toolNext = false;
-                try { toolNext = _source.ToolNextDown(); } catch { toolNext = false; }
+                try { toolNext = _toolNextQueued; _toolNextQueued = false; } catch { toolNext = false; }
+                try { if (!toolNext) toolNext = _source.ToolNextDown(); } catch { }
                 if (toolNext)
                 {
                     float now4 = 0f;
@@ -436,7 +448,8 @@ namespace YonderMultiplayerMod.Core
                     }
                 }
                 bool useTool = false;
-                try { useTool = _source.UseToolDown(); } catch { useTool = false; }
+                try { useTool = _useToolQueued; _useToolQueued = false; } catch { useTool = false; }
+                try { if (!useTool) useTool = _source.UseToolDown(); } catch { }
                 if (useTool)
                 {
                     try { _p2.UseSelecedTool(); } catch { }
@@ -444,14 +457,6 @@ namespace YonderMultiplayerMod.Core
 
                 try { MaybeLogDrive(mx, my); } catch { }
                 try { MaybeLogAnimState(); } catch { }
-                // vanilla-faithful: ensure animation advances every FixedUpdate when Unity stalls (P2 idleT frozen)
-                try
-                {
-                    Animation a = null;
-                    try { a = _p2.anim; } catch { a = null; }
-                    if (!ReferenceEquals(a, null)) TryManualAdvanceP2Anim(a);
-                }
-                catch { }
             }
             catch (Exception)
             {
@@ -486,6 +491,53 @@ namespace YonderMultiplayerMod.Core
                     catch { }
                 }
                 finally { try { P2InputGuard.EndCoopDrive(); } catch { } }
+
+                // Best practice vanilla: queue discrete inputs at Update rate (GetKeyDown is per-frame) then consume in FixedUpdate
+                try
+                {
+                    bool j = false; try { j = _source.JumpDown(); } catch { j = false; }
+                    if (j) _jumpQueued = true;
+                }
+                catch { }
+                try
+                {
+                    bool tp = false; try { tp = _source.ToolPrevDown(); } catch { tp = false; }
+                    if (tp) _toolPrevQueued = true;
+                }
+                catch { }
+                try
+                {
+                    bool tn = false; try { tn = _source.ToolNextDown(); } catch { tn = false; }
+                    if (tn) _toolNextQueued = true;
+                }
+                catch { }
+                try
+                {
+                    bool ut = false; try { ut = _source.UseToolDown(); } catch { ut = false; }
+                    if (ut) _useToolQueued = true;
+                }
+                catch { }
+                try
+                {
+                    bool it = false; try { it = _source.InteractDown(); } catch { it = false; }
+                    if (it) _interactQueued = true;
+                }
+                catch { }
+                try
+                {
+                    bool at = false; try { at = _source.AltInteractDown(); } catch { at = false; }
+                    if (at) _altInteractQueued = true;
+                }
+                catch { }
+
+                // Best practice: advance P2 animation at 60Hz Update rate (smooth) not FixedUpdate 15Hz (choppy)
+                try
+                {
+                    Animation a = null;
+                    try { a = _p2.anim; } catch { a = null; }
+                    if (!ReferenceEquals(a, null)) TryManualAdvanceP2Anim(a);
+                }
+                catch { }
             }
             catch { }
         }

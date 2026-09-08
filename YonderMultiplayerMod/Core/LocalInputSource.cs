@@ -463,6 +463,93 @@ namespace YonderMultiplayerMod.Core
             }
         }
 
+        private bool TryGetRewiredJoystick2ButtonDown(int buttonIndex)
+        {
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return false;
+                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                if (ReferenceEquals(controllersProp, null)) return false;
+                object controllersObj = controllersProp.GetValue(null, null);
+                if (ReferenceEquals(controllersObj, null)) return false;
+                object joysticks = null;
+                System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                if (!ReferenceEquals(joysticksProp, null))
+                {
+                    try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { joysticks = null; }
+                }
+                if (ReferenceEquals(joysticks, null))
+                {
+                    System.Reflection.PropertyInfo p2 = controllersObj.GetType().GetProperty("joysticks");
+                    if (!ReferenceEquals(p2, null)) try { joysticks = p2.GetValue(controllersObj, null); } catch { joysticks = null; }
+                }
+                if (ReferenceEquals(joysticks, null)) return false;
+                int count = 0; bool hasCount = false;
+                try
+                {
+                    var cp = joysticks.GetType().GetProperty("Count");
+                    if (!ReferenceEquals(cp, null)) { object c = cp.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } }
+                }
+                catch { }
+                if (!hasCount)
+                {
+                    try
+                    {
+                        var cp2 = joysticks.GetType().GetProperty("count");
+                        if (!ReferenceEquals(cp2, null)) { object c = cp2.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } }
+                    }
+                    catch { }
+                }
+                if (hasCount && count <= 1) return false;
+                object joy2 = null;
+                try
+                {
+                    var gi = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(gi, null)) joy2 = gi.Invoke(joysticks, new object[] { 1 });
+                }
+                catch { joy2 = null; }
+                if (ReferenceEquals(joy2, null))
+                {
+                    try
+                    {
+                        var gj = controllersObj.GetType().GetMethod("GetJoystick", new Type[] { typeof(int) });
+                        if (!ReferenceEquals(gj, null)) joy2 = gj.Invoke(controllersObj, new object[] { 1 });
+                    }
+                    catch { joy2 = null; }
+                }
+                if (ReferenceEquals(joy2, null)) return false;
+                bool valid = false; string joyName = "";
+                try
+                {
+                    var np = joy2.GetType().GetProperty("name");
+                    if (!ReferenceEquals(np, null)) { object n = np.GetValue(joy2, null); if (n is string) joyName = (string)n; }
+                    else { var hp = joy2.GetType().GetProperty("hardwareName"); if (!ReferenceEquals(hp, null)) { object n = hp.GetValue(joy2, null); if (n is string) joyName = (string)n; } }
+                }
+                catch { joyName = ""; }
+                try { if (!ReferenceEquals(joyName, null) && (joyName.IndexOf("Wireless") >= 0 || joyName.IndexOf("wireless") >= 0)) valid = true; } catch { }
+                int axisCount = -1;
+                try
+                {
+                    var ac = joy2.GetType().GetProperty("axisCount");
+                    if (!ReferenceEquals(ac, null)) { object v = ac.GetValue(joy2, null); if (v is int) axisCount = (int)v; }
+                    else { var ac2 = joy2.GetType().GetProperty("AxisCount"); if (!ReferenceEquals(ac2, null)) { object v = ac2.GetValue(joy2, null); if (v is int) axisCount = (int)v; } }
+                }
+                catch { axisCount = -1; }
+                if (axisCount > 0) valid = true;
+                if (!valid) { if (hasCount && count >= 2) valid = true; else if (!ReferenceEquals(joyName, null) && joyName.Length > 0) valid = true; }
+                if (!valid) return false;
+                try
+                {
+                    var gbd = joy2.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(gbd, null)) { object r = gbd.Invoke(joy2, new object[] { buttonIndex }); if (r is bool && (bool)r) return true; }
+                }
+                catch { }
+                return false;
+            }
+            catch { return false; }
+        }
+
         public bool JumpDown()
         {
             try
@@ -471,10 +558,14 @@ namespace YonderMultiplayerMod.Core
                 {
                     try { if (Input.GetKeyDown(KeyCode.Space)) return true; } catch { }
                     try { if (Input.GetKeyDown(KeyCode.Joystick1Button0)) return true; } catch { }
+                    // Rewired fallback for P1 as well
+                    try { if (TryGetRewiredJoystick2ButtonDown(0)) return true; } catch { }
                     return false;
                 }
                 else
                 {
+                    // Rewired pad 2 button 0 (Jump) first - best practice when UseRewired true Input.GetKeyDown may not fire
+                    try { if (TryGetRewiredJoystick2ButtonDown(0)) return true; } catch { }
                     try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) return true; } catch { }
                     return false;
                 }
@@ -495,6 +586,8 @@ namespace YonderMultiplayerMod.Core
                 }
                 else
                 {
+                    try { if (TryGetRewiredJoystick2ButtonDown(1)) return true; } catch { }
+                    try { if (TryGetRewiredJoystick2ButtonDown(2)) return true; } catch { }
                     try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) return true; } catch { }
                     try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) return true; } catch { }
                     return false;
@@ -515,6 +608,7 @@ namespace YonderMultiplayerMod.Core
                 }
                 else
                 {
+                    try { if (TryGetRewiredJoystick2ButtonDown(2)) return true; } catch { }
                     try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) return true; } catch { }
                     return false;
                 }
@@ -533,6 +627,7 @@ namespace YonderMultiplayerMod.Core
                 }
                 else
                 {
+                    try { if (TryGetRewiredJoystick2ButtonDown(4)) return true; } catch { }
                     try { if (Input.GetKeyDown(KeyCode.Joystick2Button4)) return true; } catch { }
                     return false;
                 }
@@ -551,9 +646,48 @@ namespace YonderMultiplayerMod.Core
                 }
                 else
                 {
+                    try { if (TryGetRewiredJoystick2ButtonDown(5)) return true; } catch { }
                     try { if (Input.GetKeyDown(KeyCode.Joystick2Button5)) return true; } catch { }
                     return false;
                 }
+            }
+            catch { return false; }
+        }
+
+        private bool TryGetRewiredJoystick2ButtonHeld(int buttonIndex)
+        {
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return false;
+                var controllersProp = t.GetProperty("controllers");
+                if (ReferenceEquals(controllersProp, null)) return false;
+                object controllersObj = controllersProp.GetValue(null, null);
+                if (ReferenceEquals(controllersObj, null)) return false;
+                object joysticks = null;
+                var joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { joysticks = null; }
+                if (ReferenceEquals(joysticks, null))
+                {
+                    var p2 = controllersObj.GetType().GetProperty("joysticks");
+                    if (!ReferenceEquals(p2, null)) try { joysticks = p2.GetValue(controllersObj, null); } catch { joysticks = null; }
+                }
+                if (ReferenceEquals(joysticks, null)) return false;
+                int count = 0; bool hasCount = false;
+                try { var cp = joysticks.GetType().GetProperty("Count"); if (!ReferenceEquals(cp, null)) { object c = cp.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } } } catch { }
+                if (!hasCount) try { var cp2 = joysticks.GetType().GetProperty("count"); if (!ReferenceEquals(cp2, null)) { object c = cp2.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } } } catch { }
+                if (hasCount && count <= 1) return false;
+                object joy2 = null;
+                try { var gi = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) }); if (!ReferenceEquals(gi, null)) joy2 = gi.Invoke(joysticks, new object[] { 1 }); } catch { joy2 = null; }
+                if (ReferenceEquals(joy2, null)) try { var gj = controllersObj.GetType().GetMethod("GetJoystick", new Type[] { typeof(int) }); if (!ReferenceEquals(gj, null)) joy2 = gj.Invoke(controllersObj, new object[] { 1 }); } catch { joy2 = null; }
+                if (ReferenceEquals(joy2, null)) return false;
+                try
+                {
+                    var gbd = joy2.GetType().GetMethod("GetButton", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(gbd, null)) { object r = gbd.Invoke(joy2, new object[] { buttonIndex }); if (r is bool && (bool)r) return true; }
+                }
+                catch { }
+                return false;
             }
             catch { return false; }
         }
@@ -571,6 +705,9 @@ namespace YonderMultiplayerMod.Core
                 }
                 else
                 {
+                    try { if (TryGetRewiredJoystick2ButtonHeld(2)) return true; } catch { }
+                    try { if (TryGetRewiredJoystick2ButtonHeld(7)) return true; } catch { }
+                    try { if (TryGetRewiredJoystick2ButtonHeld(3)) return true; } catch { }
                     try { if (Input.GetKey(KeyCode.Joystick2Button2)) return true; } catch { }
                     try { if (Input.GetKey(KeyCode.Joystick2Button7)) return true; } catch { }
                     try { if (Input.GetKey(KeyCode.Joystick2Button3)) return true; } catch { }
