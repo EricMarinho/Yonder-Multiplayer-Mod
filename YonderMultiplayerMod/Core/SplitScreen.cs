@@ -369,6 +369,32 @@ namespace YonderMultiplayerMod.Core
             catch { }
         }
 
+        // Best practice vanilla per-frame mirror: keep P2 camera in sync with P1 for settings that can change at runtime
+        private static void SyncP2CameraPerFrame()
+        {
+            try
+            {
+                if (ReferenceEquals(_p1cam, null) || ReferenceEquals(_p2cam, null)) return;
+                try { _p2cam.cullingMask = _p1cam.cullingMask; } catch { }
+                try { _p2cam.layerCullDistances = _p1cam.layerCullDistances; } catch { }
+                try { _p2cam.layerCullSpherical = _p1cam.layerCullSpherical; } catch { }
+                try { _p2cam.useOcclusionCulling = _p1cam.useOcclusionCulling; } catch { }
+                try { _p2cam.depthTextureMode = _p1cam.depthTextureMode; } catch { }
+                try { _p2cam.renderingPath = _p1cam.renderingPath; } catch { }
+                try { _p2cam.clearFlags = _p1cam.clearFlags; } catch { }
+                try { _p2cam.backgroundColor = _p1cam.backgroundColor; } catch { }
+                try { _p2cam.nearClipPlane = _p1cam.nearClipPlane; } catch { }
+                try { _p2cam.farClipPlane = _p1cam.farClipPlane; } catch { }
+                try { _p2cam.orthographic = _p1cam.orthographic; } catch { }
+                try { if (_p1cam.orthographic) _p2cam.orthographicSize = _p1cam.orthographicSize; } catch { }
+                try { _p2cam.allowHDR = _p1cam.allowHDR; } catch { try { _p2cam.hdr = _p1cam.hdr; } catch { } }
+                try { _p2cam.allowMSAA = _p1cam.allowMSAA; } catch { }
+                // keep depth same as P1 (no Z fight), rect already handled
+                try { _p2cam.depth = _p1cam.depth; } catch { }
+            }
+            catch { }
+        }
+
         public static void EnableSplit()
         {
             try
@@ -762,6 +788,8 @@ namespace YonderMultiplayerMod.Core
                 }
 
                 try { ApplyRects(); } catch { }
+                // Best practice vanilla: per-frame mirror of P1 camera settings that can change at runtime (cullingMask, layerCullDistances, HDR, renderingPath, occlusion)
+                try { SyncP2CameraPerFrame(); } catch { }
 
                 // garantir só 1 AudioListener enabled (manter rect/AudioListener)
                 try
@@ -1439,6 +1467,31 @@ namespace YonderMultiplayerMod.Core
                 catch { }
 
                 try { _p2cam.transform.position = finalPos; } catch { }
+                // vanilla hidden-by-clip for P2 (PlayerController.SetPlayerHiddenByCameraClip uses distanceOffset vs minCameraPlayerHideDist 0.65)
+                try
+                {
+                    float minHide = 0.65f;
+                    try
+                    {
+                        Type ccTypeH = Type.GetType("CameraController, Assembly-CSharp");
+                        if (!ReferenceEquals(ccTypeH, null))
+                        {
+                            FieldInfo fMin = ccTypeH.GetField("minCameraPlayerHideDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
+                            if (!ReferenceEquals(fMin, null))
+                            {
+                                object v = null;
+                                try { v = fMin.GetValue(null); } catch { try { v = fMin.GetValue(CameraController.instance); } catch { v = null; } }
+                                if (v is float) minHide = (float)v;
+                            }
+                        }
+                    }
+                    catch { minHide = 0.65f; }
+                    bool shouldHide = false;
+                    try { shouldHide = -_p2Dist < minHide; } catch { shouldHide = false; }
+                    // only hide when in game camera (not cinematic) - we are in game (IsCinematic already filtered)
+                    try { p2.SetPlayerHiddenByCameraClip(shouldHide); } catch { }
+                }
+                catch { }
                 // PKG-2 LookAt NaN guard: antes de LookAt, if ((target-pos).sqrMagnitude < 1e-4) pular LookAt; pitch clamp ±80
                 try
                 {
@@ -1454,10 +1507,40 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { try { _p2cam.transform.LookAt(lookAtTarget); } catch { } }
 
-                // PKG-3 FOV via _p2cam.fieldOfView = fovVal puro por frame (ApplyFOV removido; P1 FOV intocado)
+                // Best practice per-frame FOV via ApplyFOV*(Visual_FOV+0.5) mirror vanilla CameraController.ApplyFOV 20-23
                 float finalFov = fovVal;
-                try { _p2cam.fieldOfView = fovVal; } catch { }
-                // ApplyFOV removido: usar _p2cam.fieldOfView = fovVal puro (so comentario)
+                try
+                {
+                    float fovMirrored = fovVal;
+                    try
+                    {
+                        Type wfxType = Type.GetType("WorldFXController, Assembly-CSharp");
+                        if (!ReferenceEquals(wfxType, null))
+                        {
+                            PropertyInfo instProp = wfxType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static);
+                            if (!ReferenceEquals(instProp, null))
+                            {
+                                object wfxInst = instProp.GetValue(null, null);
+                                if (!ReferenceEquals(wfxInst, null))
+                                {
+                                    MethodInfo getFov = wfxType.GetMethod("GetVisual_FOV", BindingFlags.Public | BindingFlags.Instance);
+                                    if (!ReferenceEquals(getFov, null))
+                                    {
+                                        object fv = getFov.Invoke(wfxInst, null);
+                                        if (fv is float) fovMirrored = fovVal * ((float)fv + 0.5f);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch { fovMirrored = fovVal; }
+                    _p2cam.fieldOfView = fovMirrored;
+                    finalFov = fovMirrored;
+                }
+                catch { try { _p2cam.fieldOfView = fovVal; finalFov = fovVal; } catch { } }
+
+                // Per-frame sync of layerCullDistances, cullingMask changes etc (vanilla CameraLayerCulling 19)
+                try { SyncP2CameraPerFrame(); } catch { }
 
                 try { ApplyRects(); } catch { }
 
