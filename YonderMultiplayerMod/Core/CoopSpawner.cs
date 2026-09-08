@@ -218,7 +218,133 @@ namespace YonderMultiplayerMod.Core
 
                 try { cloneGO.SetActive(true); } catch { }
 
-                // garante chao apos ativar (CC so cola quando active) - warp + Move para primar isGrounded
+                // FIX: garante UpdateController registration e bToggleTicking (static kinematic se P2 nao ticka)
+                try
+                {
+                    UpdateController uc = SingletonSubController<UpdateController>.instance;
+                    if (!ReferenceEquals(uc, null) && !ReferenceEquals(p2, null))
+                    {
+                        bool already = false;
+                        try
+                        {
+                            FieldInfo fFixed = typeof(UpdateController).GetField("fixedUpdates", BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(fFixed, null))
+                            {
+                                object listObj = fFixed.GetValue(uc);
+                                System.Collections.IList list = listObj as System.Collections.IList;
+                                if (!ReferenceEquals(list, null))
+                                {
+                                    for (int i = 0; i < list.Count; i++)
+                                    {
+                                        try
+                                        {
+                                            object h = list[i];
+                                            if (ReferenceEquals(h, null)) continue;
+                                            FieldInfo bf = h.GetType().GetField("behaviour", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                            if (ReferenceEquals(bf, null)) bf = h.GetType().GetField("behaviour");
+                                            if (ReferenceEquals(bf, null)) continue;
+                                            object beh = bf.GetValue(h);
+                                            if (ReferenceEquals(beh, p2)) { already = true; break; }
+                                        }
+                                        catch { }
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                        if (!already)
+                        {
+                            try { uc.Add(p2); } catch { }
+                            try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] UpdateController.Add(P2) forced post-activate"); } catch { }
+                            try { Debug.Log("[YonderMultiplayerMod] UpdateController.Add(P2) forced"); } catch { }
+                        }
+                        else
+                        {
+                            try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] UpdateController P2 already registered"); } catch { }
+                        }
+                        try
+                        {
+                            FieldInfo fToggle = typeof(UpdateController).GetField("bToggleTicking", BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(fToggle, null))
+                            {
+                                object v = fToggle.GetValue(uc);
+                                if (v is bool && !(bool)v)
+                                {
+                                    fToggle.SetValue(uc, true);
+                                    try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] UpdateController bToggleTicking forced true"); } catch { }
+                                }
+                            }
+                        }
+                        catch { }
+                        try
+                        {
+                            int cnt = 0;
+                            FieldInfo fFixed2 = typeof(UpdateController).GetField("fixedUpdates", BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(fFixed2, null))
+                            {
+                                object lo = fFixed2.GetValue(uc);
+                                System.Collections.IList ll = lo as System.Collections.IList;
+                                if (!ReferenceEquals(ll, null)) cnt = ll.Count;
+                            }
+                            try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] UpdateController fixedUpdates count={0}", cnt)); } catch { }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+
+                // garante locomocao e CC enabled pos-activate (OnEnable pode desabilitar via Actor state)
+                try
+                {
+                    try { ((Behaviour)p2).enabled = true; } catch { }
+                    try { p2.enabled = true; } catch { }
+                    if (!ReferenceEquals(p2.loco, null))
+                    {
+                        try { ((Behaviour)p2.loco).enabled = true; p2.loco.enabled = true; } catch { }
+                        try { p2.loco.bGravity = true; p2.loco.bAllowGravityEarlyOut = false; } catch { }
+                        try
+                        {
+                            FieldInfo ccF2 = p2.loco.GetType().GetField("cc", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            CharacterController ccTmp = null;
+                            if (!ReferenceEquals(ccF2, null))
+                            {
+                                object cco = ccF2.GetValue(p2.loco);
+                                ccTmp = cco as CharacterController;
+                                if (ReferenceEquals(ccTmp, null))
+                                {
+                                    try { ccTmp = p2.GetComponent<CharacterController>(); } catch { ccTmp = null; }
+                                    if (!ReferenceEquals(ccTmp, null)) try { ccF2.SetValue(p2.loco, ccTmp); } catch { }
+                                }
+                                if (!ReferenceEquals(ccTmp, null)) try { ccTmp.enabled = true; } catch { }
+                            }
+                        }
+                        catch { }
+                        try
+                        {
+                            CharacterController ccAny = p2.GetComponent<CharacterController>();
+                            if (!ReferenceEquals(ccAny, null)) try { ccAny.enabled = true; } catch { }
+                        }
+                        catch { }
+                    }
+                    // bStasis double-guard pos-activate
+                    try { p2.SetStasis(false); } catch { }
+                    try
+                    {
+                        Type at2 = typeof(Actor);
+                        FieldInfo fb2 = at2.GetField("bStasis", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fb2, null)) try { fb2.SetValue(p2, false); } catch { }
+                        fb2 = at2.GetField("bAutoStasis", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fb2, null)) try { fb2.SetValue(p2, false); } catch { }
+                        FieldInfo fa = at2.GetField("bActorActive", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fa, null)) try { fa.SetValue(p2, true); } catch { }
+                        FieldInfo fp = at2.GetField("bPostInit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fp, null)) try { fp.SetValue(p2, true); } catch { }
+                    }
+                    catch { }
+                }
+                catch { }
+
+                // garante chao apos ativar (CC so cola quando active) - warp + Move para primar isGrounded (robusto)
                 try
                 {
                     Vector3 curPos = Vector3.zero;
@@ -241,19 +367,35 @@ namespace YonderMultiplayerMod.Core
                         }
                     }
                     catch { }
+                    // extra ray se ainda sem chao proximo (hover)
+                    try
+                    {
+                        RaycastHit hitChk2;
+                        bool hasNear = false;
+                        try { hasNear = Physics.Raycast(grounded2 + Vector3.up * 1.5f, Vector3.down, out hitChk2, 3f); } catch { hasNear = false; }
+                        if (!hasNear)
+                        {
+                            RaycastHit hit2b;
+                            Vector3 from2b = curPos + Vector3.up * 32f;
+                            try { if (Physics.Raycast(from2b, Vector3.down, out hit2b, 64f)) grounded2 = hit2b.point + Vector3.up * 0.12f; } catch { }
+                        }
+                    }
+                    catch { }
                     try
                     {
                         CharacterController cc2 = null;
                         try { cc2 = p2.GetComponent<CharacterController>(); } catch { cc2 = null; }
+                        try { if (!ReferenceEquals(cc2, null)) cc2.enabled = true; } catch { }
+                        try { if (!ReferenceEquals(p2.loco, null)) { p2.loco.enabled = true; } } catch { }
+                        // warp sem desabilitar CC (desabilitar perde estado)
+                        try { cloneGO.transform.position = grounded2; } catch { }
+                        try { p2.transform.position = grounded2; } catch { }
+                        try { MethodInfo miSt = typeof(Physics).GetMethod("SyncTransforms", BindingFlags.Public | BindingFlags.Static); if (!ReferenceEquals(miSt, null)) miSt.Invoke(null, null); } catch { }
+                        bool didMove = false;
                         if (!ReferenceEquals(cc2, null) && cc2.enabled)
                         {
-                            try { p2.transform.position = grounded2; } catch { }
-                            try { cc2.Move(Vector3.down * 0.25f); } catch { }
-                        }
-                        else
-                        {
-                            try { p2.transform.position = grounded2; } catch { }
-                            try { cloneGO.transform.position = grounded2; } catch { }
+                            try { cc2.Move(Vector3.down * 0.35f); didMove = true; } catch { }
+                            try { MethodInfo miSt2 = typeof(Physics).GetMethod("SyncTransforms", BindingFlags.Public | BindingFlags.Static); if (!ReferenceEquals(miSt2, null)) miSt2.Invoke(null, null); } catch { }
                         }
                         // atualiza cachedPos para nao snap back via interpolador
                         try
@@ -263,6 +405,24 @@ namespace YonderMultiplayerMod.Core
                             FieldInfo fTrans = p2.GetType().GetField("cachedTransform", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                             if (!ReferenceEquals(fTrans, null)) try { fTrans.SetValue(p2, p2.transform); } catch { }
                             if (!ReferenceEquals(p2.interpolatedTransform, null)) try { p2.interpolatedTransform.ForgetPreviousTransforms(); } catch { }
+                            try
+                            {
+                                InterpolatedTransform it2 = cloneGO.GetComponentInChildren<InterpolatedTransform>();
+                                if (!ReferenceEquals(it2, null)) try { it2.ForgetPreviousTransforms(); } catch { }
+                            }
+                            catch { }
+                        }
+                        catch { }
+                        try
+                        {
+                            bool isG = false;
+                            try { if (!ReferenceEquals(cc2, null)) isG = cc2.isGrounded; } catch { }
+                            bool bG = false;
+                            try { if (!ReferenceEquals(p2.loco, null)) bG = p2.loco.bGrounded; } catch { }
+                            string locoEn = "na"; string ccEn = "na";
+                            try { if (!ReferenceEquals(p2.loco, null)) locoEn = ((Behaviour)p2.loco).enabled.ToString(); } catch { }
+                            try { if (!ReferenceEquals(cc2, null)) ccEn = cc2.enabled.ToString(); } catch { }
+                            try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] post-warp grounded2={0} didMove={1} cc.isGrounded={2} loco.bGrounded={3} loco.enabled={4} cc.enabled={5}", grounded2, didMove, isG, bG, locoEn, ccEn)); } catch { }
                         }
                         catch { }
                     }
@@ -493,7 +653,7 @@ namespace YonderMultiplayerMod.Core
             try { p2.DetachHeldTool(); } catch { }
             try { p2.DetachFishingBobber(); } catch { }
 
-            // garantir P2 saudavel: sair de stasis, habilitar locomocao e controller
+            // garantir P2 saudavel: sair de stasis, habilitar locomocao e controller + rewiring CC (static fix)
             try
             {
                 try { p2.SetStasis(false); } catch { }
@@ -506,6 +666,22 @@ namespace YonderMultiplayerMod.Core
                     if (!ReferenceEquals(fb, null)) try { fb.SetValue(p2, false); } catch { }
                     try { fb = at.GetField("bAutoStasis", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { }
                     if (!ReferenceEquals(fb, null)) try { fb.SetValue(p2, false); } catch { }
+                    // garante bActorActive e bPostInit para FixedTick rodar
+                    try
+                    {
+                        FieldInfo fActive = at.GetField("bActorActive", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fActive, null)) try { fActive.SetValue(p2, true); } catch { }
+                        FieldInfo fPost = at.GetField("bPostInit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fPost, null)) try { fPost.SetValue(p2, true); } catch { }
+                    }
+                    catch { }
+                }
+                catch { }
+                try
+                {
+                    // garante PlayerController enabled em si
+                    try { ((Behaviour)p2).enabled = true; } catch { }
+                    try { p2.enabled = true; } catch { }
                 }
                 catch { }
                 try
@@ -513,23 +689,77 @@ namespace YonderMultiplayerMod.Core
                     if (!ReferenceEquals(p2.loco, null))
                     {
                         try { ((Behaviour)p2.loco).enabled = true; } catch { }
+                        try { p2.loco.enabled = true; } catch { }
+                        CharacterController ccFromField = null;
+                        FieldInfo ccF = null;
                         try
                         {
-                            FieldInfo ccF = p2.loco.GetType().GetField("cc", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            ccF = p2.loco.GetType().GetField("cc", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                             if (!ReferenceEquals(ccF, null))
                             {
                                 object ccObj = ccF.GetValue(p2.loco);
-                                CharacterController cc = ccObj as CharacterController;
-                                if (!ReferenceEquals(cc, null)) try { cc.enabled = true; } catch { }
+                                ccFromField = ccObj as CharacterController;
+                                if (!ReferenceEquals(ccFromField, null)) try { ccFromField.enabled = true; } catch { }
                             }
                         }
                         catch { }
+                        CharacterController ccOnGO = null;
                         try
                         {
-                            CharacterController cc2 = p2.GetComponent<CharacterController>();
-                            if (!ReferenceEquals(cc2, null)) try { cc2.enabled = true; } catch { }
+                            ccOnGO = p2.GetComponent<CharacterController>();
+                            if (!ReferenceEquals(ccOnGO, null)) try { ccOnGO.enabled = true; } catch { }
                         }
                         catch { }
+                        // CRITICAL FIX: se loco.cc null ou aponta para P1/GO errado, rewira para CC do clone (static kinematic -> TransformLocomote vazio)
+                        try
+                        {
+                            bool needRewire = false;
+                            if (ReferenceEquals(ccFromField, null)) needRewire = true;
+                            else
+                            {
+                                try
+                                {
+                                    if (ReferenceEquals(ccFromField.gameObject, null)) needRewire = true;
+                                    else if (!ReferenceEquals(ccFromField.gameObject, p2.gameObject) && !ReferenceEquals(ccFromField.gameObject, cloneGO)) needRewire = true;
+                                }
+                                catch { needRewire = true; }
+                            }
+                            if (needRewire && !ReferenceEquals(ccOnGO, null) && !ReferenceEquals(ccF, null))
+                            {
+                                try { ccF.SetValue(p2.loco, ccOnGO); } catch { }
+                                try { ccFromField = ccOnGO; } catch { }
+                                try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] Locomotion.cc rewired to P2 CC"); } catch { }
+                                try { Debug.Log("[YonderMultiplayerMod] Locomotion.cc rewired"); } catch { }
+                            }
+                        }
+                        catch { }
+                        // sanidade do CC: height/radius/skinWidth/stepOffset zerados fazem isGrounded falhar
+                        try
+                        {
+                            CharacterController ccFinal = null;
+                            try { ccFinal = ccFromField; } catch { ccFinal = null; }
+                            if (ReferenceEquals(ccFinal, null)) try { ccFinal = ccOnGO; } catch { }
+                            if (ReferenceEquals(ccFinal, null)) try { ccFinal = p2.loco.cc; } catch { }
+                            if (!ReferenceEquals(ccFinal, null))
+                            {
+                                try { if (ccFinal.height < 0.5f) ccFinal.height = 1.8f; } catch { }
+                                try { if (ccFinal.radius < 0.1f) ccFinal.radius = 0.3f; } catch { }
+                                try { if (ccFinal.skinWidth < 0.01f) ccFinal.skinWidth = 0.08f; } catch { }
+                                try { if (ccFinal.stepOffset < 0.1f) ccFinal.stepOffset = 0.3f; } catch { }
+                                try { if (ccFinal.slopeLimit < 30f) ccFinal.slopeLimit = 45f; } catch { }
+                                try { ccFinal.enabled = true; } catch { }
+                                try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] CC sanity h={0:F2} r={1:F2} skin={2:F3} step={3:F2} enabled={4}", ccFinal.height, ccFinal.radius, ccFinal.skinWidth, ccFinal.stepOffset, ccFinal.enabled)); } catch { }
+                            }
+                            else
+                            {
+                                try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] CC sanity failed - ccFinal still null"); } catch { }
+                            }
+                        }
+                        catch { }
+                    }
+                    else
+                    {
+                        try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] loco null in sanity"); } catch { }
                     }
                 }
                 catch { }
@@ -604,24 +834,65 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
 
-                // position direto sem SetPlayerPos (warp manual, nao chama Reset) - faz CC warp correto para nao ficar hover
+                // position direto sem SetPlayerPos (warp manual, nao chama Reset) - faz CC warp correto para nao ficar hover (fix: nao desabilitar CC antes de pos, SyncTransforms, move maior)
                 try
                 {
                     CharacterController ccWarp = null;
                     try { ccWarp = p2.GetComponent<CharacterController>(); } catch { ccWarp = null; }
-                    if (!ReferenceEquals(ccWarp, null))
+                    if (!ReferenceEquals(ccWarp, null)) try { ccWarp.enabled = true; } catch { }
+                    try { if (!ReferenceEquals(p2.loco, null)) try { p2.loco.enabled = true; p2.loco.bGravity = true; } catch { } } catch { }
+                    try { ((Behaviour)p2).enabled = true; } catch { }
+                    try
                     {
-                        try { ccWarp.enabled = false; } catch { }
+                        // garante pos valida: se target ainda hover, refaz raycast generico
+                        try
+                        {
+                            bool needRay = false;
+                            try { needRay = (target - (pos + right * 2f)).sqrMagnitude < 0.0001f; } catch { needRay = false; }
+                            // se ainda no ar, tenta ray com layermask generico
+                            RaycastHit hitChk;
+                            Vector3 probe = target + Vector3.up * 1.5f;
+                            bool hasGroundNear = false;
+                            try { hasGroundNear = Physics.Raycast(probe, Vector3.down, out hitChk, 3f); } catch { hasGroundNear = false; }
+                            if (!hasGroundNear) needRay = true;
+                            if (needRay)
+                            {
+                                RaycastHit hit;
+                                Vector3 from = (pos + right * 2f) + Vector3.up * 32f;
+                                try { if (Physics.Raycast(from, Vector3.down, out hit, 64f)) target = hit.point + Vector3.up * 0.12f; } catch { }
+                            }
+                        }
+                        catch { }
+                    }
+                    catch { }
+                    try
+                    {
+                        // warp direto sem toggle enabled (toggling perde collision state)
                         try { cloneGO.transform.position = target; } catch { }
                         try { p2.transform.position = target; } catch { }
-                        try { ccWarp.enabled = true; } catch { }
-                        try { ccWarp.Move(Vector3.down * 0.2f); } catch { }
+                        try { MethodInfo miSt = typeof(Physics).GetMethod("SyncTransforms", BindingFlags.Public | BindingFlags.Static); if (!ReferenceEquals(miSt, null)) miSt.Invoke(null, null); } catch { }
                     }
-                    else
+                    catch { }
+                    try
                     {
-                        try { cloneGO.transform.position = target; } catch { }
-                        try { p2.transform.position = target; } catch { }
+                        if (!ReferenceEquals(ccWarp, null) && ccWarp.enabled)
+                        {
+                            try { ccWarp.Move(Vector3.down * 0.35f); } catch { }
+                            try { MethodInfo miSt2 = typeof(Physics).GetMethod("SyncTransforms", BindingFlags.Public | BindingFlags.Static); if (!ReferenceEquals(miSt2, null)) miSt2.Invoke(null, null); } catch { }
+                            try
+                            {
+                                bool groundedAfter = false;
+                                try { groundedAfter = ccWarp.isGrounded; } catch { groundedAfter = false; }
+                                try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] Sanitize warp target={0} isGroundedAfterMove={1} enabled={2}", target, groundedAfter, ccWarp.enabled)); } catch { }
+                            }
+                            catch { }
+                        }
+                        else
+                        {
+                            try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] Sanitize warp target={0} cc null/disabled, pos set only", target)); } catch { }
+                        }
                     }
+                    catch { }
                 }
                 catch
                 {

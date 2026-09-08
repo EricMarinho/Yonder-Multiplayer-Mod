@@ -21,6 +21,8 @@ namespace YonderMultiplayerMod.Core
         private float _lastMx;
         private float _lastMy;
         private bool _hasLastDrive;
+        private float _spawnTime;
+        private float _nextGroundedRecoveryTime;
 
         public void Init(IInputSource source)
         {
@@ -38,6 +40,8 @@ namespace YonderMultiplayerMod.Core
             _hasLastDrive = false;
             _lastMx = 0f;
             _lastMy = 0f;
+            try { _spawnTime = Time.realtimeSinceStartup; } catch { _spawnTime = 0f; }
+            try { _nextGroundedRecoveryTime = Time.realtimeSinceStartup + 1.5f; } catch { _nextGroundedRecoveryTime = 1.5f; }
             try { P2InputGuard.EnsurePatched(); } catch { }
             try { if (!ReferenceEquals(_p2, null)) P2InputGuard.RegisterP2(_p2); } catch { }
         }
@@ -50,6 +54,8 @@ namespace YonderMultiplayerMod.Core
             }
             catch { }
             try { if (_nextLogTime == 0f) _nextLogTime = Time.realtimeSinceStartup + 1f; } catch { _nextLogTime = 1f; }
+            try { if (_spawnTime == 0f) _spawnTime = Time.realtimeSinceStartup; } catch { _spawnTime = 0f; }
+            try { if (_nextGroundedRecoveryTime == 0f) _nextGroundedRecoveryTime = Time.realtimeSinceStartup + 1.5f; } catch { _nextGroundedRecoveryTime = 1.5f; }
             try { P2InputGuard.EnsurePatched(); } catch { }
             try { if (!ReferenceEquals(_p2, null)) P2InputGuard.RegisterP2(_p2); } catch { }
             try { if (!_hasLastDrive) { _hasLastDrive = false; _lastMx = 0f; _lastMy = 0f; } } catch { }
@@ -124,6 +130,141 @@ namespace YonderMultiplayerMod.Core
                                     float curF = 0f;
                                     if (cur is float) curF = (float)cur;
                                     if (Math.Abs(curF - 0.5f) < 0.01f) acF2.SetValue(_p2.loco, 0f);
+                                }
+                            }
+                            catch { }
+                            // reset recovery timer quando grounded
+                            try { _nextGroundedRecoveryTime = Time.realtimeSinceStartup + 1.5f; } catch { }
+                        }
+                        else
+                        {
+                            // static kinematic fallback: se sem chao por >1.5s apos spawn, força re-enable e Move down para colar
+                            try
+                            {
+                                float now = 0f;
+                                try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
+                                if (now >= _nextGroundedRecoveryTime)
+                                {
+                                    _nextGroundedRecoveryTime = now + 1.0f;
+                                    bool didFix = false;
+                                    // garante CC e loco enabled e bGravity/bStasis sane
+                                    try
+                                    {
+                                        if (!ReferenceEquals(_p2.loco, null))
+                                        {
+                                            try { ((Behaviour)_p2.loco).enabled = true; _p2.loco.enabled = true; } catch { }
+                                            try { _p2.loco.bGravity = true; _p2.loco.bAllowGravityEarlyOut = false; } catch { }
+                                        }
+                                    }
+                                    catch { }
+                                    try { ((Behaviour)_p2).enabled = true; _p2.enabled = true; } catch { }
+                                    try
+                                    {
+                                        Type at = typeof(Actor);
+                                        FieldInfo fb = at.GetField("bStasis", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                        if (!ReferenceEquals(fb, null)) try { fb.SetValue(_p2, false); } catch { }
+                                        fb = at.GetField("bAutoStasis", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                        if (!ReferenceEquals(fb, null)) try { fb.SetValue(_p2, false); } catch { }
+                                        FieldInfo fa = at.GetField("bActorActive", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                        if (!ReferenceEquals(fa, null)) try { fa.SetValue(_p2, true); } catch { }
+                                        FieldInfo fp = at.GetField("bPostInit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                        if (!ReferenceEquals(fp, null)) try { fp.SetValue(_p2, true); } catch { }
+                                    }
+                                    catch { }
+                                    // garante UpdateController
+                                    try
+                                    {
+                                        UpdateController uc = SingletonSubController<UpdateController>.instance;
+                                        if (!ReferenceEquals(uc, null))
+                                        {
+                                            bool already = false;
+                                            try
+                                            {
+                                                FieldInfo fFixed = typeof(UpdateController).GetField("fixedUpdates", BindingFlags.NonPublic | BindingFlags.Instance);
+                                                if (!ReferenceEquals(fFixed, null))
+                                                {
+                                                    object lo = fFixed.GetValue(uc);
+                                                    System.Collections.IList ll = lo as System.Collections.IList;
+                                                    if (!ReferenceEquals(ll, null))
+                                                    {
+                                                        for (int i = 0; i < ll.Count; i++)
+                                                        {
+                                                            try
+                                                            {
+                                                                object h = ll[i];
+                                                                if (ReferenceEquals(h, null)) continue;
+                                                                FieldInfo bf = h.GetType().GetField("behaviour", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                                                if (ReferenceEquals(bf, null)) bf = h.GetType().GetField("behaviour");
+                                                                if (ReferenceEquals(bf, null)) continue;
+                                                                object beh = bf.GetValue(h);
+                                                                if (ReferenceEquals(beh, _p2)) { already = true; break; }
+                                                            }
+                                                            catch { }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            catch { }
+                                            if (!already)
+                                            {
+                                                try { uc.Add(_p2); didFix = true; } catch { }
+                                                try { Debug.Log("[YonderMultiplayerMod] CoopPlayer recovery Add(P2) forced"); } catch { }
+                                            }
+                                            try
+                                            {
+                                                FieldInfo fToggle = typeof(UpdateController).GetField("bToggleTicking", BindingFlags.NonPublic | BindingFlags.Instance);
+                                                if (!ReferenceEquals(fToggle, null))
+                                                {
+                                                    object v = fToggle.GetValue(uc);
+                                                    if (v is bool && !(bool)v) { fToggle.SetValue(uc, true); didFix = true; }
+                                                }
+                                            }
+                                            catch { }
+                                        }
+                                    }
+                                    catch { }
+                                    // tenta rewiring CC se necessário
+                                    try
+                                    {
+                                        if (!ReferenceEquals(_p2.loco, null))
+                                        {
+                                            FieldInfo ccF = _p2.loco.GetType().GetField("cc", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                            CharacterController ccFld = null;
+                                            if (!ReferenceEquals(ccF, null)) { try { object o = ccF.GetValue(_p2.loco); ccFld = o as CharacterController; } catch { } }
+                                            CharacterController ccGO = null;
+                                            try { ccGO = _p2.GetComponent<CharacterController>(); } catch { }
+                                            if (ReferenceEquals(ccFld, null) && !ReferenceEquals(ccGO, null) && !ReferenceEquals(ccF, null))
+                                            {
+                                                try { ccF.SetValue(_p2.loco, ccGO); ccFld = ccGO; didFix = true; } catch { }
+                                            }
+                                            if (!ReferenceEquals(ccFld, null)) try { ccFld.enabled = true; } catch { }
+                                            if (!ReferenceEquals(ccGO, null)) try { ccGO.enabled = true; } catch { }
+                                        }
+                                    }
+                                    catch { }
+                                    // força Move para colar no chao (cc so cola apos Move)
+                                    try
+                                    {
+                                        CharacterController ccMove = null;
+                                        try { ccMove = _p2.GetComponent<CharacterController>(); } catch { ccMove = null; }
+                                        if (ReferenceEquals(ccMove, null) && !ReferenceEquals(_p2.loco, null)) try { ccMove = _p2.loco.cc; } catch { }
+                                        if (!ReferenceEquals(ccMove, null) && ccMove.enabled)
+                                        {
+                                            try { ccMove.Move(Vector3.down * 0.5f); didFix = true; } catch { }
+                                        }
+                                    }
+                                    catch { }
+                                    try
+                                    {
+                                        CharacterController ccDbg = null;
+                                        try { ccDbg = _p2.GetComponent<CharacterController>(); } catch { }
+                                        if (ReferenceEquals(ccDbg, null) && !ReferenceEquals(_p2.loco, null)) try { ccDbg = _p2.loco.cc; } catch { }
+                                        string ccIsG = "na"; string locoIsG = "na";
+                                        try { if (!ReferenceEquals(ccDbg, null)) ccIsG = ccDbg.isGrounded.ToString(); } catch { }
+                                        try { if (!ReferenceEquals(_p2.loco, null)) locoIsG = _p2.loco.bGrounded.ToString(); } catch { }
+                                        try { Debug.Log(string.Format("[YonderMultiplayerMod] CoopPlayer grounded recovery didFix={0} cc.isGrounded={1} loco.bGrounded={2} pos={3}", didFix, ccIsG, locoIsG, _p2.transform.position)); } catch { }
+                                    }
+                                    catch { }
                                 }
                             }
                             catch { }
