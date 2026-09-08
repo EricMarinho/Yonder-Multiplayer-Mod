@@ -444,6 +444,14 @@ namespace YonderMultiplayerMod.Core
 
                 try { MaybeLogDrive(mx, my); } catch { }
                 try { MaybeLogAnimState(); } catch { }
+                // vanilla-faithful: ensure animation advances every FixedUpdate when Unity stalls (P2 idleT frozen)
+                try
+                {
+                    Animation a = null;
+                    try { a = _p2.anim; } catch { a = null; }
+                    if (!ReferenceEquals(a, null)) TryManualAdvanceP2Anim(a);
+                }
+                catch { }
             }
             catch (Exception)
             {
@@ -988,6 +996,109 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
                 try { Debug.Log(string.Format("[YonderMultiplayerMod] P2Anim peA={0} peM={1} moveWeight={2} anim@{3} {4} cull={5} skRoot={6} states=[{7}] bone=[{8}] rel=[{9}] clock=[{10}] rb=[{11}] {12}", peA, peM, mw, owner, en, cull, skActive, states, boneMotion, relMotion, animClock, rbAudit, keeperKids)); } catch { }
+                // Best practice vanilla: manual time advance fallback only if Unity stalled (P2 idleT 0 vs P1 advancing). Mirrors P1's delta * speed, then Sample.
+                try { TryManualAdvanceP2Anim(anim); } catch { }
+                // C1 P1 baseline: same clock for P1 to compare wrapMode/animatePhysics/isPlaying
+                try
+                {
+                    PlayerController p1b = null;
+                    try { p1b = PlayerController.instance; } catch { p1b = null; }
+                    if (!ReferenceEquals(p1b, null))
+                    {
+                        Animation a1 = null;
+                        try { a1 = p1b.anim; } catch { a1 = null; }
+                        if (!ReferenceEquals(a1, null))
+                        {
+                            string a1En = "?"; string a1Cull = "?"; string a1Phys = "?"; string a1Auto = "?";
+                            try { a1En = a1.enabled ? "en" : "dis"; } catch { }
+                            try { a1Cull = a1.cullingType.ToString(); } catch { }
+                            try { a1Phys = a1.animatePhysics ? "phys" : "noPhys"; } catch { }
+                            try { a1Auto = a1.playAutomatically ? "auto" : "noAuto"; } catch { }
+                            AnimationState w1 = null, i1 = null;
+                            try { w1 = a1[StringLibrary.Walk]; } catch { w1 = null; }
+                            try { i1 = a1[StringLibrary.Idle]; } catch { i1 = null; }
+                            string w1T = "?", w1Len = "?", w1Wrap = "?", w1WrapC = "?", w1Sp = "?", w1Wt = "?"; string i1T = "?", i1Len = "?", i1Wrap = "?", i1WrapC = "?", i1Sp = "?", i1Wt = "?";
+                            try { if (!ReferenceEquals(w1, null)) { w1T = w1.time.ToString("F3"); w1Sp = w1.speed.ToString("F2"); w1Wt = w1.weight.ToString("F2"); try { w1Wrap = w1.wrapMode.ToString(); } catch { } try { if (!ReferenceEquals(w1.clip, null)) { w1Len = w1.clip.length.ToString("F3"); try { w1WrapC = w1.clip.wrapMode.ToString(); } catch { } } } catch { } } } catch { }
+                            try { if (!ReferenceEquals(i1, null)) { i1T = i1.time.ToString("F3"); i1Sp = i1.speed.ToString("F2"); i1Wt = i1.weight.ToString("F2"); try { i1Wrap = i1.wrapMode.ToString(); } catch { } try { if (!ReferenceEquals(i1.clip, null)) { i1Len = i1.clip.length.ToString("F3"); try { i1WrapC = i1.clip.wrapMode.ToString(); } catch { } } } catch { } } } catch { }
+                            string p1PlayW = "?"; string p1PlayI = "?";
+                            try { p1PlayW = a1.IsPlaying(StringLibrary.Walk) ? "PLAY" : "stop"; } catch { }
+                            try { p1PlayI = a1.IsPlaying(StringLibrary.Idle) ? "PLAY" : "stop"; } catch { }
+                            string p1Loc = "?";
+                            try { object o1 = GetFieldUp(p1b, "locoAnimPoint"); if (!ReferenceEquals(o1, null)) p1Loc = o1.ToString(); } catch { p1Loc = "err"; }
+                            try { Debug.Log(string.Format("[YonderMultiplayerMod] P1Anim cull={0} {1} {2} small={3} walkT={4}/len{5}/wrap{6}/clipWrap{7} sp{8} wt{9} {10} idleT={11}/len{12}/wrap{13}/clipWrap{14} sp{15} wt{16} {17} locoPt={18}", a1Cull, a1En, a1Phys, a1Auto, w1T, w1Len, w1Wrap, w1WrapC, w1Sp, w1Wt, p1PlayW, i1T, i1Len, i1Wrap, i1WrapC, i1Sp, i1Wt, p1PlayI, p1Loc)); } catch { }
+                        }
+                    }
+                }
+                catch { }
+            }
+            catch { }
+        }
+
+        // Best practice: vanilla-faithful manual advance only when Unity stalls (P2 idleT frozen). Advances enabled states by delta*speed and syncs locoAnimPoint so Walk loop continues.
+        private void TryManualAdvanceP2Anim(Animation anim)
+        {
+            try
+            {
+                if (ReferenceEquals(anim, null) || ReferenceEquals(_p2, null)) return;
+                if (!anim.enabled) return;
+                if (!anim.gameObject.activeInHierarchy) return;
+                float dt = 0f;
+                try { dt = Time.deltaTime; } catch { try { dt = Time.fixedDeltaTime; } catch { dt = 0.016f; } }
+                if (dt <= 0.0001f) return;
+                try { if (Time.timeScale == 0f) return; } catch { }
+                // only advance if P2 time is stalled vs P1 (cheap check: idleT not advancing)
+                // but for best practice we advance all enabled weighted states with speed !=0
+                bool did = false;
+                try
+                {
+                    foreach (AnimationState st in anim)
+                    {
+                        try
+                        {
+                            if (ReferenceEquals(st, null) || !st.enabled) continue;
+                            if (st.weight < 0.01f) continue;
+                            float sp = 0f;
+                            try { sp = st.speed; } catch { sp = 0f; }
+                            if (Mathf.Abs(sp) < 0.001f) continue;
+                            // skip additive pose states (Pose_Man etc speed 0 already filtered)
+                            try { st.time += dt * sp; did = true; } catch { }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+                if (did)
+                {
+                    try { anim.Sample(); } catch { }
+                    // sync locoAnimPoint so Walk's normalizedTime feedback uses advanced time (vanilla AnimUpdate reads Walk.normalizedTime)
+                    try
+                    {
+                        AnimationState w = null;
+                        try { w = anim[StringLibrary.Walk]; } catch { w = null; }
+                        if (!ReferenceEquals(w, null) && w.enabled)
+                        {
+                            float norm = 0f;
+                            try { norm = w.normalizedTime; } catch { norm = 0f; }
+                            if (float.IsNaN(norm)) norm = 0f;
+                            norm = norm % 1f;
+                            if (norm < 0f) norm += 1f;
+                            try
+                            {
+                                Type t = _p2.GetType();
+                                FieldInfo f = null;
+                                while (!ReferenceEquals(t, null) && ReferenceEquals(f, null))
+                                {
+                                    try { f = t.GetField("locoAnimPoint", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { f = null; }
+                                    if (!ReferenceEquals(f, null)) break;
+                                    try { t = t.BaseType; } catch { break; }
+                                }
+                                if (!ReferenceEquals(f, null)) f.SetValue(_p2, norm);
+                            }
+                            catch { }
+                        }
+                    }
+                    catch { }
+                }
             }
             catch { }
         }

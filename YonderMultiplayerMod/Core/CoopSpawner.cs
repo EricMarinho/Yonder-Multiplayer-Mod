@@ -863,7 +863,7 @@ namespace YonderMultiplayerMod.Core
                                 Renderer r = orphans[oi];
                                 if (ReferenceEquals(r, null)) continue;
                                 GameObject goR = r.gameObject;
-                                // Task A: LanternVis/PFX_ColdBreath are code-driven (never rebuilt) - keep them
+                                // best practice: LanternVis/PFX_ColdBreath are code-driven (never rebuilt) - keep them to stay 13/13 vanilla
                                 bool exempt = false;
                                 try
                                 {
@@ -1099,16 +1099,18 @@ namespace YonderMultiplayerMod.Core
                         try { p2.dollData = cloned; } catch { }
                         try { cloned.ClearBuiltComponents(); } catch { }
                         try { p2.BuildOrUpdatePaperDoll(); } catch { }
+                        // vanilla InitActor also does UpdateDollBodyMods after Build
+                        try { System.Reflection.MethodInfo miUpdBody = p2.GetType().GetMethod("UpdateDollBodyMods", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(miUpdBody, null)) miUpdBody.Invoke(p2, null); } catch { }
                     }
                 }
             }
             catch { }
 
             // FIX UpdateHeldWeights NRE: clone's AnimationState refs are null after Instantiate (AnimationState is not cloned). Rebind as Yonder PreInit does, using same needed logic from P1.
+            // Best practice: keep vanilla reuse (clone's skeleton) for mesh 13/13. Fresh prefab destroyed doll meshes (rends 1) - reverted.
+            // Stalled time (idleT 0 vs P1 advancing) is fixed via minimal manual advance below, not by fresh instantiate.
             try
             {
-                // ensure single skeleton: only CreateAndBindSkeleton when hierarchy truly lacks one;
-                // extra roots destroyed (double-body fix). Field null-reads alone must not trigger create.
                 bool needCreate = false;
                 try
                 {
@@ -1204,6 +1206,22 @@ namespace YonderMultiplayerMod.Core
                                 if (!ReferenceEquals(miCreate, null)) try { miCreate.Invoke(p2, null); } catch { }
                             }
                             try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] CreateAndBindSkeleton invoked for P2"); } catch { }
+                            // vanilla: after fresh skeleton, re-link dollData and rebuild (otherwise meshes still bound to destroyed old)
+                            try
+                            {
+                                PaperDollData dd = null;
+                                try { dd = p2.dollData; } catch { dd = null; }
+                                if (!ReferenceEquals(dd, null))
+                                {
+                                    CharacterSkeletonRefs sk2 = null;
+                                    try { sk2 = p2.GetSkeletonRef(); } catch { sk2 = null; }
+                                    if (!ReferenceEquals(sk2, null)) try { dd.SetLinkedSkeleton(sk2); } catch { }
+                                    try { dd.ClearBuiltComponents(); } catch { }
+                                    try { p2.BuildOrUpdatePaperDoll(); } catch { }
+                                    try { System.Reflection.MethodInfo miBody = p2.GetType().GetMethod("UpdateDollBodyMods", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(miBody, null)) miBody.Invoke(p2, null); } catch { }
+                                }
+                            }
+                            catch { }
                         }
                         catch { }
                     }
@@ -1277,16 +1295,48 @@ namespace YonderMultiplayerMod.Core
                         try { if (!ReferenceEquals(anim[StringLibrary.Fishing_ReelingLeft], null)) anim[StringLibrary.Fishing_ReelingLeft].layer = 3; } catch { }
                         try { if (!ReferenceEquals(anim[StringLibrary.Fishing_ReelingRight], null)) anim[StringLibrary.Fishing_ReelingRight].layer = 3; } catch { }
                         try { FieldInfo fBInter = p2.GetType().GetField("bInteraction", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(fBInter, null)) fBInter.SetValue(p2, false); } catch { }
-                        // Step B: force valid play state (P1 does PlayAnimation_Idle in InitActor:579/3445; P2 SaveGuard skips it -> frozen locoAnimPoint)
+                        // Step B vanilla-faithful: mirror P1's anim globals instead of hardcoding, then PlayIdle as P1 InitActor:579/3445
                         try
                         {
-                            try { anim.cullingType = AnimationCullingType.AlwaysAnimate; } catch { }
-                            try { anim.enabled = true; } catch { }
-                            try { anim.animatePhysics = false; } catch { }
-                            try { anim.playAutomatically = true; } catch { }
-                            try { if (!ReferenceEquals(anim[StringLibrary.Idle], null)) { var st = anim[StringLibrary.Idle]; try { st.wrapMode = WrapMode.Loop; } catch { } try { st.enabled = true; } catch { } try { st.weight = 1f; } catch { } } } catch { }
-                            try { if (!ReferenceEquals(anim[StringLibrary.Walk], null)) { var st = anim[StringLibrary.Walk]; try { st.wrapMode = WrapMode.Loop; } catch { } } } catch { }
-                            try { if (!ReferenceEquals(anim[StringLibrary.Run], null)) { var st = anim[StringLibrary.Run]; try { st.wrapMode = WrapMode.Loop; } catch { } } } catch { }
+                            // copy globals from P1 to stay vanilla (P1 was AlwaysAnimate/noPhys/auto per P1Anim log)
+                            try
+                            {
+                                Animation p1Anim = null;
+                                try { p1Anim = p1.anim; } catch { p1Anim = null; }
+                                if (!ReferenceEquals(p1Anim, null) && !ReferenceEquals(anim, null))
+                                {
+                                    try { anim.cullingType = p1Anim.cullingType; } catch { try { anim.cullingType = AnimationCullingType.AlwaysAnimate; } catch { } }
+                                    try { anim.enabled = p1Anim.enabled; } catch { try { anim.enabled = true; } catch { } }
+                                    try { anim.animatePhysics = p1Anim.animatePhysics; } catch { }
+                                    try { anim.playAutomatically = p1Anim.playAutomatically; } catch { }
+                                    // copy wrapMode for key clips from P1 to stay vanilla
+                                    string[] keys = new string[] { StringLibrary.Idle, StringLibrary.Walk, StringLibrary.Run, StringLibrary.Anim_Jump, StringLibrary.Anim_Fall };
+                                    for (int ki = 0; ki < keys.Length; ki++)
+                                    {
+                                        try
+                                        {
+                                            AnimationState s1 = p1Anim[keys[ki]];
+                                            AnimationState s2 = anim[keys[ki]];
+                                            if (ReferenceEquals(s1, null) || ReferenceEquals(s2, null)) continue;
+                                            try { s2.wrapMode = s1.wrapMode; } catch { }
+                                            try { if (!ReferenceEquals(s1.clip, null) && !ReferenceEquals(s2.clip, null)) s2.clip.wrapMode = s1.clip.wrapMode; } catch { }
+                                        }
+                                        catch { }
+                                    }
+                                    try { if (!ReferenceEquals(anim[StringLibrary.Idle], null)) { var st = anim[StringLibrary.Idle]; try { st.enabled = true; } catch { } try { st.weight = 1f; } catch { } } } catch { }
+                                }
+                                else
+                                {
+                                    try { anim.cullingType = AnimationCullingType.AlwaysAnimate; } catch { }
+                                    try { anim.enabled = true; } catch { }
+                                    try { anim.animatePhysics = false; } catch { }
+                                    try { anim.playAutomatically = true; } catch { }
+                                    try { if (!ReferenceEquals(anim[StringLibrary.Idle], null)) { var st = anim[StringLibrary.Idle]; try { st.wrapMode = WrapMode.Loop; } catch { } try { st.enabled = true; } catch { } try { st.weight = 1f; } catch { } } } catch { }
+                                    try { if (!ReferenceEquals(anim[StringLibrary.Walk], null)) { var st = anim[StringLibrary.Walk]; try { st.wrapMode = WrapMode.Loop; } catch { } } } catch { }
+                                    try { if (!ReferenceEquals(anim[StringLibrary.Run], null)) { var st = anim[StringLibrary.Run]; try { st.wrapMode = WrapMode.Loop; } catch { } } } catch { }
+                                }
+                            }
+                            catch { }
                             string playDiag = "?";
                             try
                             {
