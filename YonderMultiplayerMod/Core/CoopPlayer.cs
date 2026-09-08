@@ -133,6 +133,22 @@ namespace YonderMultiplayerMod.Core
                                 }
                             }
                             catch { }
+                            // after 1s grounded, restore vanilla earlyOut (prevents slide/buggy)
+                            try
+                            {
+                                FieldInfo earlyF = _p2.loco.GetType().GetField("bAllowGravityEarlyOut", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                if (!ReferenceEquals(earlyF, null))
+                                {
+                                    object curE = earlyF.GetValue(_p2.loco);
+                                    if (curE is bool && !(bool)curE)
+                                    {
+                                        // keep false for at least 1.5s after spawn, then restore
+                                        float nowG = 0f; try { nowG = Time.realtimeSinceStartup; } catch { nowG = 0f; }
+                                        if (nowG - _spawnTime > 1.5f) earlyF.SetValue(_p2.loco, true);
+                                    }
+                                }
+                            }
+                            catch { }
                             // reset recovery timer quando grounded
                             try { _nextGroundedRecoveryTime = Time.realtimeSinceStartup + 1.5f; } catch { }
                         }
@@ -572,7 +588,37 @@ namespace YonderMultiplayerMod.Core
                 bool got = false;
                 try { now = Time.realtimeSinceStartup; got = true; } catch { try { now = Time.time; got = true; } catch { got = false; now = 0f; } }
                 if (got && now < _nextLogTime) return;
-                try { _nextLogTime = now + 1f; } catch { }
+                // throttle: 5s when not verbose, 1s when verbose (reduces spam)
+                try
+                {
+                    bool verbose = false;
+                    try { verbose = CoopConfig.VerboseInputLog; } catch { verbose = false; }
+                    _nextLogTime = now + (verbose ? 1f : 5f);
+                }
+                catch { try { _nextLogTime = now + 5f; } catch { } }
+                // when not verbose, skip drive log unless anomaly (not grounded or moving)
+                try
+                {
+                    bool verbose2 = false;
+                    try { verbose2 = CoopConfig.VerboseInputLog; } catch { verbose2 = false; }
+                    if (!verbose2)
+                    {
+                        bool groundedTmp = true;
+                        try
+                        {
+                            if (!ReferenceEquals(_p2, null) && !ReferenceEquals(_p2.loco, null))
+                            {
+                                FieldInfo bgTmp = _p2.loco.GetType().GetField("bGrounded", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                if (!ReferenceEquals(bgTmp, null)) { object vTmp = bgTmp.GetValue(_p2.loco); if (vTmp is bool) groundedTmp = (bool)vTmp; }
+                            }
+                        }
+                        catch { groundedTmp = true; }
+                        bool isMoving = false;
+                        try { isMoving = (Math.Abs(mx) > 0.01f || Math.Abs(my) > 0.01f); } catch { }
+                        if (groundedTmp && !isMoving) return;
+                    }
+                }
+                catch { }
                 float cachedHor = 0f;
                 float cachedVert = 0f;
                 try
@@ -820,29 +866,83 @@ namespace YonderMultiplayerMod.Core
                     Type icType = Type.GetType("InputController, Assembly-CSharp");
                     if (!ReferenceEquals(icType, null))
                     {
-                        System.Reflection.FieldInfo instF = icType.GetField("instance", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
-                        if (!ReferenceEquals(instF, null))
+                        object inst = null;
+                        try
                         {
-                            object inst = instF.GetValue(null);
-                            if (!ReferenceEquals(inst, null))
+                            System.Reflection.PropertyInfo instP = icType.GetProperty("instance", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                            if (!ReferenceEquals(instP, null)) inst = instP.GetValue(null, null);
+                        }
+                        catch { }
+                        if (ReferenceEquals(inst, null))
+                        {
+                            try
                             {
-                                System.Reflection.MethodInfo areLocked = icType.GetMethod("AreControlsLocked", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-                                if (!ReferenceEquals(areLocked, null)) { object r = areLocked.Invoke(inst, null); if (r is bool) lockGameControlsStr = ((bool)r).ToString(); else if (!ReferenceEquals(r, null)) lockGameControlsStr = r.ToString(); }
+                                System.Reflection.FieldInfo instF2 = icType.GetField("instance", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                                if (!ReferenceEquals(instF2, null)) inst = instF2.GetValue(null);
                                 else
                                 {
-                                    System.Reflection.MethodInfo lockM = icType.GetMethod("LockGameControls", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-                                    if (!ReferenceEquals(lockM, null)) lockGameControlsStr = "methodExists";
-                                    else
-                                    {
-                                        System.Reflection.FieldInfo flg = icType.GetField("inputLockedFlags", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-                                        if (!ReferenceEquals(flg, null)) { object v = flg.GetValue(inst); if (!ReferenceEquals(v, null)) lockGameControlsStr = v.ToString(); else lockGameControlsStr = "null"; }
-                                        else lockGameControlsStr = "na";
-                                    }
+                                    FieldInfo fInst2 = icType.GetField("Instance", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                                    if (!ReferenceEquals(fInst2, null)) inst = fInst2.GetValue(null);
                                 }
                             }
-                            else lockGameControlsStr = "nullInst";
+                            catch { }
                         }
-                        else lockGameControlsStr = "na";
+                        if (ReferenceEquals(inst, null))
+                        {
+                            try { inst = UnityEngine.Object.FindObjectOfType(icType) as UnityEngine.Object; } catch { }
+                            if (ReferenceEquals(inst, null))
+                            {
+                                try
+                                {
+                                    var all = UnityEngine.Object.FindObjectsOfType(icType) as UnityEngine.Object[];
+                                    if (!ReferenceEquals(all, null) && all.Length > 0) inst = all[0];
+                                }
+                                catch { }
+                            }
+                        }
+                        if (!ReferenceEquals(inst, null))
+                        {
+                            System.Reflection.MethodInfo areLocked = icType.GetMethod("AreControlsLocked", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                            if (!ReferenceEquals(areLocked, null))
+                            {
+                                try
+                                {
+                                    // try overload with enum param? first try no param, then with flags
+                                    object r = null;
+                                    try { r = areLocked.Invoke(inst, null); } catch { r = null; }
+                                    if (ReferenceEquals(r, null))
+                                    {
+                                        try
+                                        {
+                                            var pars = areLocked.GetParameters();
+                                            if (!ReferenceEquals(pars, null) && pars.Length == 1)
+                                            {
+                                                object arg = 0;
+                                                try { arg = Enum.ToObject(pars[0].ParameterType, 0); } catch { arg = 0; }
+                                                r = areLocked.Invoke(inst, new object[] { arg });
+                                            }
+                                        }
+                                        catch { }
+                                    }
+                                    if (r is bool) lockGameControlsStr = ((bool)r).ToString();
+                                    else if (!ReferenceEquals(r, null)) lockGameControlsStr = r.ToString();
+                                    else lockGameControlsStr = "na";
+                                }
+                                catch { lockGameControlsStr = "err2"; }
+                            }
+                            else
+                            {
+                                System.Reflection.MethodInfo lockM = icType.GetMethod("LockGameControls", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                                if (!ReferenceEquals(lockM, null)) lockGameControlsStr = "methodExists";
+                                else
+                                {
+                                    System.Reflection.FieldInfo flg = icType.GetField("inputLockedFlags", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                                    if (!ReferenceEquals(flg, null)) { object v = flg.GetValue(inst); if (!ReferenceEquals(v, null)) lockGameControlsStr = v.ToString(); else lockGameControlsStr = "null"; }
+                                    else lockGameControlsStr = "na";
+                                }
+                            }
+                        }
+                        else lockGameControlsStr = "nullInst";
                     }
                     else lockGameControlsStr = "na";
                 }

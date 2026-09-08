@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 using BepInEx.Logging;
+using HarmonyLib;
 
 namespace YonderMultiplayerMod.Core
 {
@@ -15,6 +16,7 @@ namespace YonderMultiplayerMod.Core
 
         public static void TrySpawnP2(ManualLogSource log, IInputSource p2source)
         {
+            try { EnsureSafeRespawnPatches(); } catch { }
             try
             {
                 bool bypass = false;
@@ -941,13 +943,18 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
 
-                // safeRespawnPos array via safeRespawnNum
+                // safeRespawnPos array via safeRespawnNum - FIX NRE when clone has null array (Reset skipped via SaveGuard)
                 try
                 {
-                    FieldInfo fNum = p2.GetType().GetField("safeRespawnNum", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    FieldInfo fNum = p2.GetType().GetField("safeRespawnNum", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                     if (ReferenceEquals(fNum, null))
                     {
-                        try { fNum = p2.GetType().GetField("m_safeRespawnNum", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { fNum = null; }
+                        try { fNum = p2.GetType().GetField("m_safeRespawnNum", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { fNum = null; }
+                    }
+                    // fallback: busca na hierarquia (PlayerController define static)
+                    if (ReferenceEquals(fNum, null))
+                    {
+                        try { fNum = typeof(PlayerController).GetField("safeRespawnNum", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic); } catch { fNum = null; }
                     }
                     FieldInfo fArr = p2.GetType().GetField("safeRespawnPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                     if (ReferenceEquals(fArr, null))
@@ -958,42 +965,100 @@ namespace YonderMultiplayerMod.Core
                     {
                         try { fArr = p2.GetType().GetField("m_safeRespawnPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { fArr = null; }
                     }
-                    if (!ReferenceEquals(fNum, null) && !ReferenceEquals(fArr, null))
+                    // fallback base chain
+                    if (ReferenceEquals(fArr, null))
                     {
-                        object numObj = null;
-                        try { numObj = fNum.GetValue(p2); } catch { numObj = null; }
-                        int num = 0;
-                        if (numObj is int) num = (int)numObj;
-                        object arrObj = null;
-                        try { arrObj = fArr.GetValue(p2); } catch { arrObj = null; }
-                        if (arrObj is Vector3[])
+                        try
                         {
-                            Vector3[] arr = (Vector3[])arrObj;
-                            if (!ReferenceEquals(arr, null) && arr.Length > 0)
+                            Type bt = p2.GetType().BaseType;
+                            while (!ReferenceEquals(bt, null) && ReferenceEquals(fArr, null))
                             {
-                                int idx = num;
-                                if (idx < 0) idx = 0;
-                                if (idx >= arr.Length) idx = arr.Length - 1;
-                                try { arr[idx] = target; } catch { }
-                                try { fArr.SetValue(p2, arr); } catch { }
+                                fArr = bt.GetField("safeRespawnPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                bt = bt.BaseType;
                             }
                         }
-                        else if (!ReferenceEquals(arrObj, null) && arrObj is Array)
+                        catch { }
+                    }
+                    int numVal = 10;
+                    try
+                    {
+                        if (!ReferenceEquals(fNum, null))
                         {
-                            try
-                            {
-                                Array arr2 = (Array)arrObj;
-                                if (!ReferenceEquals(arr2, null) && arr2.Length > 0)
-                                {
-                                    int idx = num;
-                                    if (idx < 0) idx = 0;
-                                    if (idx >= arr2.Length) idx = arr2.Length - 1;
-                                    try { arr2.SetValue(target, idx); } catch { }
-                                }
-                            }
-                            catch { }
+                            object no = null;
+                            try { no = fNum.GetValue(p2); } catch { try { no = fNum.GetValue(null); } catch { no = null; } }
+                            if (no is int) numVal = (int)no;
                         }
                     }
+                    catch { numVal = 10; }
+                    if (numVal <= 0) numVal = 10;
+                    Vector3[] arr = null;
+                    bool needCreate = false;
+                    object arrObj = null;
+                    try { if (!ReferenceEquals(fArr, null)) arrObj = fArr.GetValue(p2); } catch { arrObj = null; }
+                    if (arrObj is Vector3[]) arr = (Vector3[])arrObj;
+                    if (ReferenceEquals(arr, null)) needCreate = true;
+                    else if (arr.Length != numVal) needCreate = true;
+                    if (needCreate && !ReferenceEquals(fArr, null))
+                    {
+                        try
+                        {
+                            Vector3[] newArr = new Vector3[numVal];
+                            for (int ni = 0; ni < newArr.Length; ni++) newArr[ni] = target;
+                            fArr.SetValue(p2, newArr);
+                            arr = newArr;
+                            try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] safeRespawnPos allocated len={0}", numVal)); } catch { }
+                        }
+                        catch { }
+                    }
+                    else if (!ReferenceEquals(arr, null) && arr.Length > 0)
+                    {
+                        try
+                        {
+                            int idx = 0;
+                            try
+                            {
+                                FieldInfo fIdx = p2.GetType().GetField("respawnPosIndex", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                if (!ReferenceEquals(fIdx, null)) { object io = fIdx.GetValue(p2); if (io is int) idx = (int)io; }
+                            }
+                            catch { idx = 0; }
+                            if (idx < 0) idx = 0;
+                            if (idx >= arr.Length) idx = arr.Length - 1;
+                            arr[idx] = target;
+                            try { fArr.SetValue(p2, arr); } catch { }
+                        }
+                        catch { }
+                    }
+                    // garante candidatos e follow
+                    try
+                    {
+                        FieldInfo fCand = p2.GetType().GetField("safeRespawnPosCandidate", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (ReferenceEquals(fCand, null)) fCand = p2.GetType().GetField("m_safeRespawnPosCandidate", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fCand, null)) try { fCand.SetValue(p2, target); } catch { }
+                    }
+                    catch { }
+                    try
+                    {
+                        FieldInfo fFollow = p2.GetType().GetField("safeFollowPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (ReferenceEquals(fFollow, null)) fFollow = p2.GetType().GetField("m_safeFollowPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fFollow, null)) try { fFollow.SetValue(p2, target); } catch { }
+                    }
+                    catch { }
+                    try
+                    {
+                        FieldInfo fDue = p2.GetType().GetField("bDueForCandidateUpdate", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fDue, null)) try { fDue.SetValue(p2, false); } catch { }
+                        FieldInfo fNew = p2.GetType().GetField("bNewSafePosCandidate", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fNew, null)) try { fNew.SetValue(p2, false); } catch { }
+                        FieldInfo fRidx = p2.GetType().GetField("respawnPosIndex", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fRidx, null)) try { fRidx.SetValue(p2, 0); } catch { }
+                        FieldInfo fLidx = p2.GetType().GetField("lastRespawnIndex", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fLidx, null)) try { fLidx.SetValue(p2, 0); } catch { }
+                        FieldInfo fHv = p2.GetType().GetField("heightVariance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fHv, null)) try { fHv.SetValue(p2, 5f); } catch { }
+                        FieldInfo fPy = p2.GetType().GetField("prevYPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fPy, null)) try { fPy.SetValue(p2, target.y); } catch { }
+                    }
+                    catch { }
                 }
                 catch { }
 
@@ -1153,6 +1218,154 @@ namespace YonderMultiplayerMod.Core
             try { pendingCloneIDs.Clear(); } catch { }
             try { isCloning = 0; } catch { }
             try { lock (_spawnLock) { _spawning = false; } } catch { }
+        }
+
+        private static bool _safeRespawnPatchApplied = false;
+        private static readonly object _safeRespawnPatchLock = new object();
+        internal static void EnsureSafeRespawnPatches()
+        {
+            try
+            {
+                lock (_safeRespawnPatchLock)
+                {
+                    if (_safeRespawnPatchApplied) return;
+                    try
+                    {
+                        Harmony h = new Harmony("com.seuusuario.yondermultiplayer.saferespawn");
+                        try { h.PatchAll(typeof(CoopSpawner).Assembly); } catch { try { h.PatchAll(); } catch { } }
+                    }
+                    catch { }
+                    _safeRespawnPatchApplied = true;
+                }
+            }
+            catch { }
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerController), "UpdateSafeRespawnPos")]
+    internal static class Patch_PlayerController_UpdateSafeRespawnPos
+    {
+        static bool Prefix(PlayerController __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool isP2 = false;
+                try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
+                if (!isP2)
+                {
+                    try { PlayerController p2 = PlayerRegistry.P2; if (!ReferenceEquals(p2, null) && ReferenceEquals(__instance, p2)) isP2 = true; } catch { }
+                }
+                if (!isP2) return true;
+                FieldInfo fArr = typeof(PlayerController).GetField("safeRespawnPos", BindingFlags.NonPublic | BindingFlags.Instance);
+                if (ReferenceEquals(fArr, null)) return true;
+                object arrObj = null;
+                try { arrObj = fArr.GetValue(__instance); } catch { arrObj = null; }
+                if (!ReferenceEquals(arrObj, null)) return true;
+                // lazily allocate and skip original to avoid NRE spam
+                try
+                {
+                    FieldInfo fNum = typeof(PlayerController).GetField("safeRespawnNum", BindingFlags.Static | BindingFlags.NonPublic);
+                    int n = 10;
+                    try { object no = fNum.GetValue(null); if (no is int) n = (int)no; } catch { n = 10; }
+                    if (n <= 0) n = 10;
+                    Vector3 pos = Vector3.zero;
+                    try { pos = __instance.GetPos(); } catch { try { pos = __instance.transform.position; } catch { } }
+                    Vector3[] newArr = new Vector3[n];
+                    for (int i = 0; i < newArr.Length; i++) newArr[i] = pos;
+                    try { fArr.SetValue(__instance, newArr); } catch { }
+                    FieldInfo fCand = typeof(PlayerController).GetField("safeRespawnPosCandidate", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fCand, null)) try { fCand.SetValue(__instance, pos); } catch { }
+                    FieldInfo fFollow = typeof(PlayerController).GetField("safeFollowPos", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fFollow, null)) try { fFollow.SetValue(__instance, pos); } catch { }
+                    FieldInfo fDue = typeof(PlayerController).GetField("bDueForCandidateUpdate", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fDue, null)) try { fDue.SetValue(__instance, false); } catch { }
+                    FieldInfo fNew = typeof(PlayerController).GetField("bNewSafePosCandidate", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fNew, null)) try { fNew.SetValue(__instance, false); } catch { }
+                }
+                catch { }
+                return false;
+            }
+            catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerController), "SetSafeFollowPosition")]
+    internal static class Patch_PlayerController_SetSafeFollowPosition
+    {
+        static bool Prefix(PlayerController __instance, bool bResetToCurrentPos)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool isP2 = false;
+                try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
+                if (!isP2)
+                {
+                    try { PlayerController p2 = PlayerRegistry.P2; if (!ReferenceEquals(p2, null) && ReferenceEquals(__instance, p2)) isP2 = true; } catch { }
+                }
+                if (!isP2) return true;
+                FieldInfo fArr = typeof(PlayerController).GetField("safeRespawnPos", BindingFlags.NonPublic | BindingFlags.Instance);
+                if (ReferenceEquals(fArr, null)) return true;
+                object arrObj = null;
+                try { arrObj = fArr.GetValue(__instance); } catch { arrObj = null; }
+                if (!ReferenceEquals(arrObj, null)) return true;
+                // allocate same as above
+                try
+                {
+                    FieldInfo fNum = typeof(PlayerController).GetField("safeRespawnNum", BindingFlags.Static | BindingFlags.NonPublic);
+                    int n = 10;
+                    try { object no = fNum.GetValue(null); if (no is int) n = (int)no; } catch { n = 10; }
+                    if (n <= 0) n = 10;
+                    Vector3 pos = Vector3.zero;
+                    try { pos = __instance.GetPos(); } catch { try { pos = __instance.transform.position; } catch { } }
+                    Vector3[] newArr = new Vector3[n];
+                    for (int i = 0; i < newArr.Length; i++) newArr[i] = pos;
+                    try { fArr.SetValue(__instance, newArr); } catch { }
+                }
+                catch { }
+                return true;
+            }
+            catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerController), "SetSafeRespawnPos")]
+    internal static class Patch_PlayerController_SetSafeRespawnPos
+    {
+        static bool Prefix(PlayerController __instance, bool bResetToCurrentPos)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool isP2 = false;
+                try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
+                if (!isP2)
+                {
+                    try { PlayerController p2 = PlayerRegistry.P2; if (!ReferenceEquals(p2, null) && ReferenceEquals(__instance, p2)) isP2 = true; } catch { }
+                }
+                if (!isP2) return true;
+                FieldInfo fArr = typeof(PlayerController).GetField("safeRespawnPos", BindingFlags.NonPublic | BindingFlags.Instance);
+                if (ReferenceEquals(fArr, null)) return true;
+                object arrObj = null;
+                try { arrObj = fArr.GetValue(__instance); } catch { arrObj = null; }
+                if (!ReferenceEquals(arrObj, null)) return true;
+                try
+                {
+                    FieldInfo fNum = typeof(PlayerController).GetField("safeRespawnNum", BindingFlags.Static | BindingFlags.NonPublic);
+                    int n = 10;
+                    try { object no = fNum.GetValue(null); if (no is int) n = (int)no; } catch { n = 10; }
+                    if (n <= 0) n = 10;
+                    Vector3 pos = Vector3.zero;
+                    try { pos = __instance.GetPos(); } catch { try { pos = __instance.transform.position; } catch { } }
+                    Vector3[] newArr = new Vector3[n];
+                    for (int i = 0; i < newArr.Length; i++) newArr[i] = pos;
+                    try { fArr.SetValue(__instance, newArr); } catch { }
+                }
+                catch { }
+                return true;
+            }
+            catch { return true; }
         }
     }
 }
