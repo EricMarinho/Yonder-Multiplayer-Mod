@@ -280,31 +280,124 @@ namespace YonderMultiplayerMod.Core
                         try
                         {
                             int cnt = 0;
-                            int p2cnt = 0;
                             FieldInfo fFixed2 = typeof(UpdateController).GetField("fixedUpdates", BindingFlags.NonPublic | BindingFlags.Instance);
                             if (!ReferenceEquals(fFixed2, null))
                             {
                                 object lo = fFixed2.GetValue(uc);
                                 System.Collections.IList ll = lo as System.Collections.IList;
-                                if (!ReferenceEquals(ll, null))
+                                if (!ReferenceEquals(ll, null)) cnt = ll.Count;
+                            }
+                            string p2FixedIds = "";
+                            int p2cnt = CountHandlesFor(uc, "fixedUpdates", p2, out p2FixedIds);
+                            string p2UpIds = "";
+                            int p2UpCnt = CountHandlesFor(uc, "updates", p2, out p2UpIds);
+                            string p2LateIds = "";
+                            int p2LateCnt = CountHandlesFor(uc, "lateUpdates", p2, out p2LateIds);
+                            int p1rends = -1;
+                            try
+                            {
+                                if (!ReferenceEquals(p1, null) && !ReferenceEquals(p1.gameObject, null))
                                 {
-                                    cnt = ll.Count;
-                                    for (int li = 0; li < ll.Count; li++)
-                                    {
-                                        try
-                                        {
-                                            object h = ll[li];
-                                            if (ReferenceEquals(h, null)) continue;
-                                            FieldInfo bf = h.GetType().GetField("behaviour", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                                            if (ReferenceEquals(bf, null)) bf = h.GetType().GetField("behaviour");
-                                            if (ReferenceEquals(bf, null)) continue;
-                                            if (ReferenceEquals(bf.GetValue(h), p2)) p2cnt++;
-                                        }
-                                        catch { }
-                                    }
+                                    Renderer[] pr = p1.gameObject.GetComponentsInChildren<Renderer>(true);
+                                    if (!ReferenceEquals(pr, null)) p1rends = pr.Length;
                                 }
                             }
-                            try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] UpdateController fixedUpdates count={0} p2handles={1}", cnt, p2cnt)); } catch { }
+                            catch { }
+                            try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] UpdateController fixedUpdates count={0} p2handles={1}[{2}] updatesP2={3}[{4}] lateP2={5}[{6}] p1rends={7}", cnt, p2cnt, p2FixedIds, p2UpCnt, p2UpIds, p2LateCnt, p2LateIds, p1rends)); } catch { }
+                            // Task 2: pcs census post-activate (clone active now) + P1 anim baseline + renderer names
+                            try
+                            {
+                                string pcPost = "";
+                                try
+                                {
+                                    PlayerController[] pcs = UnityEngine.Object.FindObjectsOfType<PlayerController>();
+                                    if (!ReferenceEquals(pcs, null))
+                                    {
+                                        for (int i = 0; i < pcs.Length; i++)
+                                        {
+                                            try
+                                            {
+                                                if (ReferenceEquals(pcs[i], null)) continue;
+                                                string nm = "?";
+                                                try { nm = pcs[i].gameObject.name; } catch { nm = "?"; }
+                                                bool act = false;
+                                                try { act = pcs[i].gameObject.activeInHierarchy; } catch { act = false; }
+                                                string which = "?";
+                                                try
+                                                {
+                                                    if (ReferenceEquals(pcs[i], p2)) which = "P2";
+                                                    else if (!ReferenceEquals(PlayerController.instance, null) && ReferenceEquals(pcs[i], PlayerController.instance)) which = "P1singleton";
+                                                }
+                                                catch { which = "?"; }
+                                                if (pcPost.Length > 0) pcPost = pcPost + "|";
+                                                pcPost = pcPost + nm + "[" + which + "]" + (act ? "(on)" : "(off)");
+                                            }
+                                            catch { }
+                                        }
+                                    }
+                                }
+                                catch { pcPost = "err"; }
+                                int p1anims = -1;
+                                try
+                                {
+                                    if (!ReferenceEquals(p1, null) && !ReferenceEquals(p1.gameObject, null))
+                                    {
+                                        Animation[] pa = p1.gameObject.GetComponentsInChildren<Animation>(true);
+                                        if (!ReferenceEquals(pa, null)) p1anims = pa.Length;
+                                    }
+                                }
+                                catch { p1anims = -2; }
+                                string p1rendNames = "";
+                                try
+                                {
+                                    if (!ReferenceEquals(p1, null) && !ReferenceEquals(p1.gameObject, null))
+                                    {
+                                        Renderer[] pr = p1.gameObject.GetComponentsInChildren<Renderer>(true);
+                                        if (!ReferenceEquals(pr, null))
+                                        {
+                                            int shown = 0;
+                                            for (int i = 0; i < pr.Length && shown < 16; i++)
+                                            {
+                                                try
+                                                {
+                                                    if (ReferenceEquals(pr[i], null)) continue;
+                                                    if (p1rendNames.Length > 0) p1rendNames = p1rendNames + "|";
+                                                    p1rendNames = p1rendNames + pr[i].gameObject.name;
+                                                    shown++;
+                                                }
+                                                catch { }
+                                            }
+                                        }
+                                    }
+                                }
+                                catch { }
+                                string p2rendNames = "";
+                                try
+                                {
+                                    if (!ReferenceEquals(cloneGO, null))
+                                    {
+                                        Renderer[] pr2 = cloneGO.GetComponentsInChildren<Renderer>(true);
+                                        if (!ReferenceEquals(pr2, null))
+                                        {
+                                            int shown2 = 0;
+                                            for (int i = 0; i < pr2.Length && shown2 < 16; i++)
+                                            {
+                                                try
+                                                {
+                                                    if (ReferenceEquals(pr2[i], null)) continue;
+                                                    if (p2rendNames.Length > 0) p2rendNames = p2rendNames + "|";
+                                                    p2rendNames = p2rendNames + pr2[i].gameObject.name;
+                                                    shown2++;
+                                                }
+                                                catch { }
+                                            }
+                                        }
+                                    }
+                                }
+                                catch { }
+                                try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] post-activate pcs=[{0}] p1anims={1} p1rends=[{2}] p2rends=[{3}]", pcPost, p1anims, p1rendNames, p2rendNames)); } catch { }
+                            }
+                            catch { }
                         }
                         catch { }
                     }
@@ -590,8 +683,67 @@ namespace YonderMultiplayerMod.Core
 
             // Reset UpdateController handles copiados via Instantiate (senao P2 nunca entra em FixedTick)
             // Correto: aloca novos handles (se so zerar id no objeto compartilhado, corrompe P1)
+            // Step B: also dedupe if Instantiate left duplicate ids (p2handles=2 -> double Tick/FixedTick -> frozen locoAnimPoint + 2x speed)
             try
             {
+                try
+                {
+                    // safe dedupe: scan controller lists and remove any existing handles pointing to P2 before we replace them (avoid Remove(handleId) collision that would corrupt P1)
+                    if (!ReferenceEquals(UpdateController.instance, null))
+                    {
+                        string[] listNames = new string[] { "updates", "fixedUpdates", "lateUpdates", "preFixedTick", "flagChecking" };
+                        for (int li = 0; li < listNames.Length; li++)
+                        {
+                            try
+                            {
+                                FieldInfo lf = typeof(UpdateController).GetField(listNames[li], BindingFlags.NonPublic | BindingFlags.Instance);
+                                if (ReferenceEquals(lf, null)) continue;
+                                object listObj = lf.GetValue(UpdateController.instance);
+                                System.Collections.IList lst = listObj as System.Collections.IList;
+                                if (ReferenceEquals(lst, null)) continue;
+                                for (int idx = lst.Count - 1; idx >= 0; idx--)
+                                {
+                                    try
+                                    {
+                                        object h = lst[idx];
+                                        if (ReferenceEquals(h, null)) continue;
+                                        FieldInfo bf = h.GetType().GetField("behaviour", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                        if (ReferenceEquals(bf, null)) continue;
+                                        object beh = bf.GetValue(h);
+                                        if (!ReferenceEquals(beh, p2)) continue;
+                                        // remove this handle entry safely (swap-remove pattern like controller does)
+                                        try
+                                        {
+                                            FieldInfo idf = h.GetType().GetField("handleId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                            if (!ReferenceEquals(idf, null)) idf.SetValue(h, -1);
+                                        }
+                                        catch { }
+                                        try
+                                        {
+                                            int last = lst.Count - 1;
+                                            if (idx != last)
+                                            {
+                                                object lastH = lst[last];
+                                                lst[idx] = lastH;
+                                                try
+                                                {
+                                                    FieldInfo lastId = lastH.GetType().GetField("handleId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                                    if (!ReferenceEquals(lastId, null)) lastId.SetValue(lastH, idx);
+                                                }
+                                                catch { }
+                                            }
+                                            lst.RemoveAt(last);
+                                        }
+                                        catch { }
+                                    }
+                                    catch { }
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
                 Type upb = null;
                 try { upb = typeof(UpdateMonoBehaviour); } catch { upb = null; }
                 if (!ReferenceEquals(upb, null))
@@ -603,6 +755,13 @@ namespace YonderMultiplayerMod.Core
                         {
                             FieldInfo hf = upb.GetField(handleNames[hi], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                             if (ReferenceEquals(hf, null)) continue;
+                            UpdateControllerHandle cur = null;
+                            try { cur = hf.GetValue(p2) as UpdateControllerHandle; } catch { cur = null; }
+                            if (!ReferenceEquals(cur, null))
+                            {
+                                try { cur.handleId = -1; } catch { }
+                                try { cur.behaviour = p2; } catch { }
+                            }
                             UpdateControllerHandle newH = new UpdateControllerHandle();
                             newH.behaviour = p2;
                             newH.handleId = -1;
@@ -611,6 +770,42 @@ namespace YonderMultiplayerMod.Core
                         catch { }
                     }
                 }
+                // will be re-added on next OnEnable; ensure not double-added via manual Add here - let OnEnable handle it
+                try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] handles deduped pre-orphan"); } catch { }
+            }
+            catch { }
+
+            // Step A probe fix: snapshot bones BEFORE orphan-destroy (needs pre-destroy names; old post-destroy snap was empty -> boneRemap SKIPPED)
+            try
+            {
+                System.Collections.Hashtable snapPre = new System.Collections.Hashtable();
+                try
+                {
+                    SkinnedMeshRenderer[] smrsPre = cloneGO.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                    if (!ReferenceEquals(smrsPre, null))
+                    {
+                        for (int si = 0; si < smrsPre.Length; si++)
+                        {
+                            try
+                            {
+                                if (ReferenceEquals(smrsPre[si], null)) continue;
+                                Transform[] bonesPre = null;
+                                try { bonesPre = smrsPre[si].bones; } catch { bonesPre = null; }
+                                if (ReferenceEquals(bonesPre, null)) continue;
+                                string[] namesPre = new string[bonesPre.Length];
+                                for (int bi = 0; bi < bonesPre.Length; bi++)
+                                {
+                                    try { namesPre[bi] = ReferenceEquals(bonesPre[bi], null) ? null : bonesPre[bi].name; } catch { namesPre[bi] = null; }
+                                }
+                                try { snapPre[smrsPre[si]] = namesPre; } catch { }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
+                try { _smrBoneSnapshot = snapPre; } catch { }
+                try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] snapPre count={0} smrs", snapPre.Count)); } catch { }
             }
             catch { }
 
@@ -629,6 +824,30 @@ namespace YonderMultiplayerMod.Core
                         FieldInfo fSk = p2.GetType().GetField("skeletonRoot", BindingFlags.NonPublic | BindingFlags.Instance);
                         if (!ReferenceEquals(fSk, null)) skRoot = fSk.GetValue(p2) as GameObject;
                     }
+                    // Task 2-fix: fields are still null this early post-Instantiate; resolve from
+                    // hierarchy so stale renderer-GOs are destroyed BEFORE rebuild (else rebuild appends).
+                    if (ReferenceEquals(skRoot, null))
+                    {
+                        try
+                        {
+                            CharacterSkeletonRefs[] preAll = cloneGO.GetComponentsInChildren<CharacterSkeletonRefs>(true);
+                            if (!ReferenceEquals(preAll, null))
+                            {
+                                for (int pi = 0; pi < preAll.Length; pi++)
+                                {
+                                    try
+                                    {
+                                        if (ReferenceEquals(preAll[pi], null)) continue;
+                                        skRoot = preAll[pi].gameObject;
+                                        if (!ReferenceEquals(skRoot, null)) break;
+                                    }
+                                    catch { }
+                                }
+                            }
+                        }
+                        catch { }
+                        try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] orphan-destroy root={0}", ReferenceEquals(skRoot, null) ? "null" : skRoot.name)); } catch { }
+                    }
                 }
                 catch { skRoot = null; }
                 if (!ReferenceEquals(skRoot, null))
@@ -644,6 +863,14 @@ namespace YonderMultiplayerMod.Core
                                 Renderer r = orphans[oi];
                                 if (ReferenceEquals(r, null)) continue;
                                 GameObject goR = r.gameObject;
+                                // Task A: LanternVis/PFX_ColdBreath are code-driven (never rebuilt) - keep them
+                                bool exempt = false;
+                                try
+                                {
+                                    if (!ReferenceEquals(goR, null) && (goR.name == "LanternVis" || goR.name == "PFX_ColdBreath")) exempt = true;
+                                }
+                                catch { }
+                                if (exempt) continue;
                                 if (!ReferenceEquals(goR, null) && !ReferenceEquals(goR, skRoot))
                                 {
                                     try { UnityEngine.Object.DestroyImmediate(goR); } catch { try { UnityEngine.Object.Destroy(goR); } catch { } }
@@ -786,6 +1013,70 @@ namespace YonderMultiplayerMod.Core
                 catch { }
             }
             catch { }
+
+            // Task 2 root-cause: skeleton fields read null post-Instantiate while the root survives;
+            // re-point them from hierarchy BEFORE doll rebuild so RebuildPaperdoll reuses the cloned
+            // root instead of spawning a duplicate (whose destroy orphans SMR bones = frozen body).
+            try
+            {
+                CharacterSkeletonRefs preSkel = null;
+                try { preSkel = p2.GetSkeletonRef(); } catch { preSkel = null; }
+                if (ReferenceEquals(preSkel, null))
+                {
+                    try
+                    {
+                        CharacterSkeletonRefs[] preAll = cloneGO.GetComponentsInChildren<CharacterSkeletonRefs>(true);
+                        if (!ReferenceEquals(preAll, null))
+                        {
+                            for (int pi = 0; pi < preAll.Length; pi++)
+                            {
+                                try { if (!ReferenceEquals(preAll[pi], null)) { preSkel = preAll[pi]; break; } } catch { }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+                if (!ReferenceEquals(preSkel, null))
+                {
+                    try
+                    {
+                        FieldInfo fSkel = FindFieldUp(p2.GetType(), "skeleton");
+                        if (!ReferenceEquals(fSkel, null)) try { fSkel.SetValue(p2, preSkel); } catch { }
+                    }
+                    catch { }
+                    GameObject preRoot = null;
+                    try { preRoot = preSkel.gameObject; } catch { preRoot = null; }
+                    if (!ReferenceEquals(preRoot, null))
+                    {
+                        try
+                        {
+                            FieldInfo fRoot = FindFieldUp(p2.GetType(), "skeletonRoot");
+                            if (!ReferenceEquals(fRoot, null)) try { fRoot.SetValue(p2, preRoot); } catch { }
+                        }
+                        catch { }
+                        Animation preAnim = null;
+                        try { preAnim = preRoot.GetComponent<Animation>(); } catch { preAnim = null; }
+                        if (!ReferenceEquals(preAnim, null))
+                        {
+                            try
+                            {
+                                FieldInfo fAnim = FindFieldUp(p2.GetType(), "anim");
+                                if (!ReferenceEquals(fAnim, null)) try { fAnim.SetValue(p2, preAnim); } catch { }
+                            }
+                            catch { }
+                        }
+                    }
+                    string preName = "?";
+                    try { if (!ReferenceEquals(preRoot, null)) preName = preRoot.name; } catch { }
+                    try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] skel-preresolve keeper={0}", preName)); } catch { }
+                }
+                else
+                {
+                    try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] skel-preresolve none-found"); } catch { }
+                }
+            }
+            catch { }
+            // (snapshot already taken pre-destroy - Step A - see snapPre count above)
 
             // dollData clone + rebuild paperdoll
             try
@@ -986,6 +1277,35 @@ namespace YonderMultiplayerMod.Core
                         try { if (!ReferenceEquals(anim[StringLibrary.Fishing_ReelingLeft], null)) anim[StringLibrary.Fishing_ReelingLeft].layer = 3; } catch { }
                         try { if (!ReferenceEquals(anim[StringLibrary.Fishing_ReelingRight], null)) anim[StringLibrary.Fishing_ReelingRight].layer = 3; } catch { }
                         try { FieldInfo fBInter = p2.GetType().GetField("bInteraction", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(fBInter, null)) fBInter.SetValue(p2, false); } catch { }
+                        // Step B: force valid play state (P1 does PlayAnimation_Idle in InitActor:579/3445; P2 SaveGuard skips it -> frozen locoAnimPoint)
+                        try
+                        {
+                            try { anim.cullingType = AnimationCullingType.AlwaysAnimate; } catch { }
+                            try { anim.enabled = true; } catch { }
+                            try { anim.animatePhysics = false; } catch { }
+                            try { anim.playAutomatically = true; } catch { }
+                            try { if (!ReferenceEquals(anim[StringLibrary.Idle], null)) { var st = anim[StringLibrary.Idle]; try { st.wrapMode = WrapMode.Loop; } catch { } try { st.enabled = true; } catch { } try { st.weight = 1f; } catch { } } } catch { }
+                            try { if (!ReferenceEquals(anim[StringLibrary.Walk], null)) { var st = anim[StringLibrary.Walk]; try { st.wrapMode = WrapMode.Loop; } catch { } } } catch { }
+                            try { if (!ReferenceEquals(anim[StringLibrary.Run], null)) { var st = anim[StringLibrary.Run]; try { st.wrapMode = WrapMode.Loop; } catch { } } } catch { }
+                            string playDiag = "?";
+                            try
+                            {
+                                try { anim.Play(StringLibrary.Idle); playDiag = "PlayIdle"; } catch (Exception ex) { playDiag = "PlayIdleEx:" + ex.GetType().Name; }
+                                try { anim.Sample(); } catch { }
+                                // mirror P1 InitActor's PlayAnimation_Idle: moveWeight 0 pe_Action IDLE AnimUpdate
+                                try { FieldInfo fMw = p2.GetType().GetField("moveWeight", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(fMw, null)) fMw.SetValue(p2, 0f); } catch { }
+                                try { FieldInfo fPeA = p2.GetType().GetField("pe_Action", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(fPeA, null) && !ReferenceEquals(fPeA.FieldType, null)) { try { object idleVal = Enum.Parse(fPeA.FieldType, "IDLE"); fPeA.SetValue(p2, idleVal); } catch { } } } catch { }
+                                try
+                                {
+                                    System.Reflection.MethodInfo miUpd = p2.GetType().GetMethod("AnimUpdate", BindingFlags.NonPublic | BindingFlags.Instance);
+                                    if (!ReferenceEquals(miUpd, null)) miUpd.Invoke(p2, null);
+                                }
+                                catch { }
+                            }
+                            catch { }
+                            try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] force PlayIdle {0} wrap Loop cull AlwaysAnimate sample", playDiag)); } catch { }
+                        }
+                        catch { }
                         try { if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] anim states rebound for P2 (Yonder PreInit)"); } catch { }
                     }
                     else
@@ -994,6 +1314,97 @@ namespace YonderMultiplayerMod.Core
                     }
                 }
                 catch { }
+            }
+            catch { }
+
+            // Task 2 safety net: remap SMR bones to keeper by name (repairs refs to destroyed dup root).
+            // Safe no-op when all live: rewrites identical refs. fixed=0 leftDead=0 means healthy.
+            try
+            {
+                CharacterSkeletonRefs keeper = null;
+                try { keeper = p2.GetSkeletonRef(); } catch { keeper = null; }
+                GameObject keeperGO = null;
+                try { if (!ReferenceEquals(keeper, null)) keeperGO = keeper.gameObject; } catch { keeperGO = null; }
+                System.Collections.Hashtable snap = null;
+                try { snap = _smrBoneSnapshot; } catch { snap = null; }
+                if (!ReferenceEquals(keeperGO, null) && !ReferenceEquals(snap, null) && snap.Count > 0)
+                {
+                    System.Collections.Hashtable byName = new System.Collections.Hashtable();
+                    try
+                    {
+                        Transform[] allT = keeperGO.GetComponentsInChildren<Transform>(true);
+                        if (!ReferenceEquals(allT, null))
+                        {
+                            for (int ti = 0; ti < allT.Length; ti++)
+                            {
+                                try
+                                {
+                                    if (ReferenceEquals(allT[ti], null)) continue;
+                                    if (byName.ContainsKey(allT[ti].name)) continue;
+                                    byName[allT[ti].name] = allT[ti];
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    catch { }
+                    int fixedCount = 0;
+                    int leftDead = 0;
+                    try
+                    {
+                        foreach (System.Collections.DictionaryEntry de in snap)
+                        {
+                            try
+                            {
+                                SkinnedMeshRenderer smr = de.Key as SkinnedMeshRenderer;
+                                string[] names = de.Value as string[];
+                                if (ReferenceEquals(smr, null) || ReferenceEquals(names, null)) continue;
+                                Transform[] cur = null;
+                                try { cur = smr.bones; } catch { cur = null; }
+                                if (ReferenceEquals(cur, null) || cur.Length != names.Length) continue;
+                                bool changed = false;
+                                bool hasDead = false;
+                                for (int bi = 0; bi < cur.Length; bi++)
+                                {
+                                    bool ok = false;
+                                    try
+                                    {
+                                        if (!ReferenceEquals(cur[bi], null)) { string bn = cur[bi].name; ok = true; }
+                                    }
+                                    catch { ok = false; }
+                                    // Task B: live bones bound OUTSIDE the keeper (e.g. P1's Bip001 via
+                                    // dollData refs) render P1's pose, not P2's -> remap by name like dead ones
+                                    bool needsFix = !ok;
+                                    if (ok && !ReferenceEquals(keeperGO, null))
+                                    {
+                                        try { if (!cur[bi].IsChildOf(keeperGO.transform)) needsFix = true; } catch { needsFix = true; }
+                                    }
+                                    if (needsFix)
+                                    {
+                                        hasDead = true;
+                                        string want = null;
+                                        try { if (bi < names.Length) want = names[bi]; } catch { want = null; }
+                                        if (!ReferenceEquals(want, null) && byName.ContainsKey(want))
+                                        {
+                                            try { cur[bi] = byName[want] as Transform; changed = true; } catch { }
+                                        }
+                                    }
+                                }
+                                if (changed) { try { smr.bones = cur; fixedCount++; } catch { } }
+                                if (hasDead && !changed) leftDead++;
+                            }
+                            catch { }
+                        }
+                    }
+                    catch { }
+                    try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] boneRemap fixed={0} leftDead={1}", fixedCount, leftDead)); } catch { }
+                }
+                else
+                {
+                    int sc = -2;
+                    try { if (!ReferenceEquals(snap, null)) sc = snap.Count; } catch { sc = -3; }
+                    try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] boneRemap SKIPPED keeperNull={0} snapNull={1} snapCount={2}", ReferenceEquals(keeperGO, null), ReferenceEquals(snap, null), sc)); } catch { }
+                }
             }
             catch { }
 
@@ -1292,6 +1703,8 @@ namespace YonderMultiplayerMod.Core
             catch { }
         }
 
+        private static System.Collections.Hashtable _smrBoneSnapshot;
+
         private static FieldInfo FindFieldUp(Type t, string name)
         {
             try
@@ -1383,10 +1796,245 @@ namespace YonderMultiplayerMod.Core
                     if (!ReferenceEquals(s, null) && !ReferenceEquals(s.gameObject, null)) skelGO = s.gameObject.name;
                 }
                 catch { skelGO = "err"; }
-                try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] census {0} skels={1}[{2}] anims={3} rends={4} skeletonRoot={5} p2.anim@{6} p2.skel@{7}", stage, skelCount, skelNames, animCount, rendCount, skRootName, animGO, skelGO)); } catch { }
+                // Task 1: anim owners + renderer grouping vs keeper + PlayerController census
+                string animOwners = "";
+                try
+                {
+                    Animation[] anims = cloneGO.GetComponentsInChildren<Animation>(true);
+                    if (!ReferenceEquals(anims, null))
+                    {
+                        for (int i = 0; i < anims.Length; i++)
+                        {
+                            try
+                            {
+                                if (ReferenceEquals(anims[i], null)) continue;
+                                string path = "?";
+                                try { path = RelPath(anims[i].transform, cloneGO); } catch { path = "?"; }
+                                string aEn = "?";
+                                try { aEn = anims[i].enabled ? "en" : "dis"; } catch { }
+                                string cull = "?";
+                                try { cull = anims[i].cullingType.ToString(); } catch { }
+                                if (animOwners.Length > 0) animOwners = animOwners + "|";
+                                animOwners = animOwners + path + ":" + aEn + ":" + cull;
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
+                int rendsUnderKeeper = -1;
+                string rendOutsiders = "";
+                try
+                {
+                    GameObject keeperGO = null;
+                    try
+                    {
+                        CharacterSkeletonRefs ks = null;
+                        try { ks = p2.GetSkeletonRef(); } catch { ks = null; }
+                        if (!ReferenceEquals(ks, null)) keeperGO = ks.gameObject;
+                    }
+                    catch { }
+                    Renderer[] rends = cloneGO.GetComponentsInChildren<Renderer>(true);
+                    if (!ReferenceEquals(rends, null))
+                    {
+                        rendsUnderKeeper = 0;
+                        for (int i = 0; i < rends.Length; i++)
+                        {
+                            try
+                            {
+                                if (ReferenceEquals(rends[i], null)) continue;
+                                bool under = false;
+                                try { if (!ReferenceEquals(keeperGO, null)) under = rends[i].transform.IsChildOf(keeperGO.transform); } catch { }
+                                if (under) rendsUnderKeeper++;
+                                else
+                                {
+                                    string nm = "?";
+                                    try { nm = rends[i].gameObject.name; } catch { }
+                                    if (rendOutsiders.Length > 0) rendOutsiders = rendOutsiders + "|";
+                                    rendOutsiders = rendOutsiders + nm;
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
+                string pcCensus = "";
+                try
+                {
+                    PlayerController[] pcs = UnityEngine.Object.FindObjectsOfType<PlayerController>();
+                    if (!ReferenceEquals(pcs, null))
+                    {
+                        for (int i = 0; i < pcs.Length; i++)
+                        {
+                            try
+                            {
+                                if (ReferenceEquals(pcs[i], null)) continue;
+                                string nm = "?";
+                                try { nm = pcs[i].gameObject.name; } catch { }
+                                bool act = false;
+                                try { act = pcs[i].gameObject.activeInHierarchy; } catch { }
+                                string tg = "?";
+                                try { tg = pcs[i].gameObject.tag; } catch { }
+                                string which = "?";
+                                try
+                                {
+                                    if (ReferenceEquals(pcs[i], p2)) which = "P2";
+                                    else if (!ReferenceEquals(PlayerController.instance, null) && ReferenceEquals(pcs[i], PlayerController.instance)) which = "P1singleton";
+                                }
+                                catch { }
+                                if (pcCensus.Length > 0) pcCensus = pcCensus + "|";
+                                pcCensus = pcCensus + nm + "[" + which + "]" + (act ? "(on)" : "(off)") + "#" + tg;
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { pcCensus = "err"; }
+                // Task 2 probe: per-SMR bone liveness + root ownership (keeper-bound vs P1-bound)
+                string smrBones = "";
+                try
+                {
+                    GameObject keeperGO2 = null;
+                    try
+                    {
+                        CharacterSkeletonRefs ks2 = null;
+                        try { ks2 = p2.GetSkeletonRef(); } catch { ks2 = null; }
+                        if (!ReferenceEquals(ks2, null)) keeperGO2 = ks2.gameObject;
+                    }
+                    catch { keeperGO2 = null; }
+                    SkinnedMeshRenderer[] smrs = cloneGO.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                    if (!ReferenceEquals(smrs, null))
+                    {
+                        for (int i = 0; i < smrs.Length; i++)
+                        {
+                            try
+                            {
+                                if (ReferenceEquals(smrs[i], null)) continue;
+                                string mn = "?";
+                                try { mn = smrs[i].gameObject.name; } catch { mn = "?"; }
+                                int live = 0, nullc = 0, dead = 0, total = 0, under = 0;
+                                string top = "?";
+                                try
+                                {
+                                    Transform[] bones = smrs[i].bones;
+                                    if (!ReferenceEquals(bones, null))
+                                    {
+                                        total = bones.Length;
+                                        Transform firstLive = null;
+                                        for (int bi = 0; bi < bones.Length; bi++)
+                                        {
+                                            try
+                                            {
+                                                if (ReferenceEquals(bones[bi], null)) { nullc++; continue; }
+                                                string bn = bones[bi].name;
+                                                live++;
+                                                if (ReferenceEquals(firstLive, null)) firstLive = bones[bi];
+                                                try
+                                                {
+                                                    if (!ReferenceEquals(keeperGO2, null) && bones[bi].IsChildOf(keeperGO2.transform)) under++;
+                                                }
+                                                catch { }
+                                            }
+                                            catch { dead++; }
+                                        }
+                                        if (!ReferenceEquals(firstLive, null))
+                                        {
+                                            try
+                                            {
+                                                Transform cur = firstLive;
+                                                int depth = 0;
+                                                try { while (!ReferenceEquals(cur.parent, null) && depth < 24) { cur = cur.parent; depth++; } } catch { }
+                                                try { top = cur.name; } catch { top = "?"; }
+                                            }
+                                            catch { top = "?"; }
+                                        }
+                                        else if (total > 0) top = "all-dead";
+                                    }
+                                }
+                                catch { }
+                                if (smrBones.Length > 0) smrBones = smrBones + "|";
+                                smrBones = smrBones + mn + "=" + live + "/" + total + "/dead" + dead + "/k" + under + "@" + top + (nullc > 0 ? "/null" + nullc : "");
+                            }
+                            catch { }
+                        }
+                    }
+                    if (smrBones.Length == 0) smrBones = "none";
+                }
+                catch { }
+                try { if (!ReferenceEquals(log, null)) log.LogInfo(string.Format("[YonderMultiplayerMod] census {0} skels={1}[{2}] anims={3} rends={4} skeletonRoot={5} p2.anim@{6} p2.skel@{7} animOwn=[{8}] rendsKeeper={9} outsiders=[{10}] pcs=[{11}] smr=[{12}]", stage, skelCount, skelNames, animCount, rendCount, skRootName, animGO, skelGO, animOwners, rendsUnderKeeper, rendOutsiders, pcCensus, smrBones)); } catch { }
                 try { Debug.Log(string.Format("[YonderMultiplayerMod] census {0} skels={1} anims={2} rends={3}", stage, skelCount, animCount, rendCount)); } catch { }
             }
             catch { }
+        }
+
+        private static string RelPath(Transform t, GameObject root)
+        {
+            try
+            {
+                string p = "";
+                int depth = 0;
+                Transform cur = t;
+                while (!ReferenceEquals(cur, null) && depth < 12)
+                {
+                    string nm = "?";
+                    try { nm = cur.name; } catch { }
+                    p = (p.Length == 0) ? nm : (nm + "/" + p);
+                    try
+                    {
+                        if (!ReferenceEquals(root, null) && !ReferenceEquals(cur.gameObject, null) && ReferenceEquals(cur.gameObject, root)) break;
+                        cur = cur.parent;
+                    }
+                    catch { break; }
+                    depth++;
+                }
+                return p;
+            }
+            catch { return "?"; }
+        }
+
+        private static int CountHandlesFor(UpdateController uc, string listField, PlayerController p2, out string idList)
+        {
+            idList = "";
+            int n = 0;
+            try
+            {
+                if (ReferenceEquals(uc, null) || ReferenceEquals(p2, null)) return 0;
+                FieldInfo f = typeof(UpdateController).GetField(listField, BindingFlags.NonPublic | BindingFlags.Instance);
+                if (ReferenceEquals(f, null)) return 0;
+                object lo = f.GetValue(uc);
+                System.Collections.IList ll = lo as System.Collections.IList;
+                if (ReferenceEquals(ll, null)) return 0;
+                for (int i = 0; i < ll.Count; i++)
+                {
+                    try
+                    {
+                        object h = ll[i];
+                        if (ReferenceEquals(h, null)) continue;
+                        FieldInfo bf = h.GetType().GetField("behaviour", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (ReferenceEquals(bf, null)) bf = h.GetType().GetField("behaviour");
+                        if (ReferenceEquals(bf, null)) continue;
+                        if (!ReferenceEquals(bf.GetValue(h), p2)) continue;
+                        n++;
+                        int hid = -999;
+                        try
+                        {
+                            FieldInfo hf = h.GetType().GetField("handleId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(hf, null))
+                            {
+                                object hv = hf.GetValue(h);
+                                if (hv is int) hid = (int)hv;
+                            }
+                        }
+                        catch { }
+                        if (idList.Length > 0) idList = idList + ",";
+                        idList = idList + i + ":h" + hid;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return n;
         }
 
         private static void SetLayerRecursively(GameObject go, int layer)

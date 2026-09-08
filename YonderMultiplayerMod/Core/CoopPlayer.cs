@@ -16,6 +16,14 @@ namespace YonderMultiplayerMod.Core
         private float _nextInteractTime;
         private float _nextToolTime;
         private float _nextLogTime;
+        private float _nextAnimLogTime;
+        private System.Collections.Hashtable _prevBonePos;
+        private System.Collections.Hashtable _prevRelPos;
+        private bool _keeperKidsLogged;
+        private float _prevIdleTime;
+        private bool _hasPrevIdleTime;
+        private float _prevWalkTime;
+        private bool _hasPrevWalkTime;
         private Vector3 _lastPos;
         private bool _hasLastPos;
         private float _lastMx;
@@ -435,6 +443,7 @@ namespace YonderMultiplayerMod.Core
                 }
 
                 try { MaybeLogDrive(mx, my); } catch { }
+                try { MaybeLogAnimState(); } catch { }
             }
             catch (Exception)
             {
@@ -578,6 +587,407 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
                 try { Debug.Log(string.Format("[YonderMultiplayerMod] CoopPlayer paused state={0}", state)); } catch { }
+            }
+            catch { }
+        }
+
+        private static object GetFieldUp(object obj, string name)
+        {
+            try
+            {
+                if (ReferenceEquals(obj, null)) return null;
+                Type t = obj.GetType();
+                while (!ReferenceEquals(t, null))
+                {
+                    System.Reflection.FieldInfo f = null;
+                    try { f = t.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { f = null; }
+                    if (!ReferenceEquals(f, null))
+                    {
+                        try { return f.GetValue(obj); } catch { return null; }
+                    }
+                    try { t = t.BaseType; } catch { return null; }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        // Task 1 diagnostic: samples visual-side anim state every 5s regardless of movement
+        private void MaybeLogAnimState()
+        {
+            try
+            {
+                float now = 0f;
+                bool got = false;
+                try { now = Time.realtimeSinceStartup; got = true; } catch { try { now = Time.time; got = true; } catch { got = false; now = 0f; } }
+                if (got && now < _nextAnimLogTime) return;
+                try { _nextAnimLogTime = now + 5f; } catch { }
+                if (ReferenceEquals(_p2, null)) return;
+                string peA = "?";
+                string peM = "?";
+                string mw = "?";
+                try { object o = GetFieldUp(_p2, "pe_Action"); if (!ReferenceEquals(o, null)) peA = o.ToString(); } catch { peA = "err"; }
+                try { object o = GetFieldUp(_p2, "pe_Movement"); if (!ReferenceEquals(o, null)) peM = o.ToString(); } catch { peM = "err"; }
+                try { object o = GetFieldUp(_p2, "moveWeight"); if (!ReferenceEquals(o, null)) mw = o.ToString(); } catch { mw = "err"; }
+                Animation anim = null;
+                try { anim = _p2.anim; } catch { anim = null; }
+                if (ReferenceEquals(anim, null))
+                {
+                    try { anim = GetFieldUp(_p2, "anim") as Animation; } catch { anim = null; }
+                }
+                string owner = "null";
+                string en = "?";
+                string cull = "?";
+                string states = "";
+                string animClock = "?";
+                try
+                {
+                    if (!ReferenceEquals(anim, null))
+                    {
+                        try { if (!ReferenceEquals(anim.gameObject, null)) owner = anim.gameObject.name; } catch { owner = "?"; }
+                        try { en = anim.enabled ? "en" : "dis"; } catch { }
+                        try { cull = anim.cullingType.ToString(); } catch { }
+                        try
+                        {
+                            int shown = 0;
+                            foreach (AnimationState st in anim)
+                            {
+                                try
+                                {
+                                    if (ReferenceEquals(st, null)) continue;
+                                    if (st.weight < 0.01f && !st.enabled) continue;
+                                    string nm = "?";
+                                    try { nm = st.name; } catch { }
+                                    string w = "?";
+                                    try { w = st.weight.ToString("F2"); } catch { }
+                                    string sEn = "?";
+                                    try { sEn = st.enabled ? "en" : "dis"; } catch { }
+                                    string spd = "?";
+                                    try { spd = st.speed.ToString("F2"); } catch { }
+                                    string ply = "?";
+                                    try { ply = anim.IsPlaying(st.name) ? "PLAY" : "stop"; } catch { }
+                                    if (states.Length > 0) states = states + "|";
+                                    states = states + nm + ":" + w + ":" + sEn + ":sp" + spd + ":" + ply;
+                                    shown++;
+                                    if (shown >= 8) break;
+                                }
+                                catch { }
+                            }
+                            if (states.Length == 0) states = "none-active";
+                        }
+                        catch { states = "enum-err"; }
+                        // AnimClock probe: does the keeper Animation's clock advance? (Step A - Walk+Idle + NaN)
+                        try
+                        {
+                            int cc = -1;
+                            try { cc = anim.GetClipCount(); } catch { }
+                            AnimationState walkSt = null;
+                            AnimationState idleSt = null;
+                            try { walkSt = anim[StringLibrary.Walk]; } catch { walkSt = null; }
+                            try { idleSt = anim[StringLibrary.Idle]; } catch { idleSt = null; }
+                            string walkT = "?", walkLen = "?", walkN = "?", walkSp = "?", walkWt = "?";
+                            string idleT = "?", idleLen = "?", idleN = "?", idleSp = "?", idleWt = "?";
+                            float tWalk = float.NaN, tIdle = float.NaN;
+                            try
+                            {
+                                if (!ReferenceEquals(walkSt, null))
+                                {
+                                    try { tWalk = walkSt.time; walkT = tWalk.ToString("F3"); } catch { }
+                                    try { float l = -1f; try { if (!ReferenceEquals(walkSt.clip, null)) l = walkSt.clip.length; } catch { } walkLen = l.ToString("F3"); } catch { }
+                                    try { walkN = walkSt.normalizedTime.ToString("F3"); } catch { }
+                                    try { walkSp = walkSt.speed.ToString("F2"); } catch { }
+                                    try { walkWt = walkSt.weight.ToString("F2"); } catch { }
+                                }
+                                else walkT = "no-walk";
+                            }
+                            catch { }
+                            try
+                            {
+                                if (!ReferenceEquals(idleSt, null))
+                                {
+                                    try { tIdle = idleSt.time; idleT = tIdle.ToString("F3"); } catch { }
+                                    try { float l = -1f; try { if (!ReferenceEquals(idleSt.clip, null)) l = idleSt.clip.length; } catch { } idleLen = l.ToString("F3"); } catch { }
+                                    try { idleN = idleSt.normalizedTime.ToString("F3"); } catch { }
+                                    try { idleSp = idleSt.speed.ToString("F2"); } catch { }
+                                    try { idleWt = idleSt.weight.ToString("F2"); } catch { }
+                                }
+                                else idleT = "no-idle";
+                            }
+                            catch { }
+                            string dtW = "first", dtI = "first";
+                            try
+                            {
+                                if (_hasPrevWalkTime && !float.IsNaN(tWalk) && !float.IsNaN(_prevWalkTime)) dtW = (tWalk - _prevWalkTime).ToString("F3");
+                                if (!float.IsNaN(tWalk)) { _prevWalkTime = tWalk; _hasPrevWalkTime = true; }
+                            }
+                            catch { dtW = "err"; }
+                            try
+                            {
+                                if (_hasPrevIdleTime && !float.IsNaN(tIdle) && !float.IsNaN(_prevIdleTime)) dtI = (tIdle - _prevIdleTime).ToString("F3");
+                                if (!float.IsNaN(tIdle)) { _prevIdleTime = tIdle; _hasPrevIdleTime = true; }
+                            }
+                            catch { dtI = "err"; }
+                            string locoPt = "?"; string locoNaN = "?";
+                            try
+                            {
+                                object o = GetFieldUp(_p2, "locoAnimPoint");
+                                if (!ReferenceEquals(o, null))
+                                {
+                                    locoPt = o.ToString();
+                                    try { float f = (o is float) ? (float)o : float.Parse(locoPt); locoNaN = float.IsNaN(f) ? "NaN" : "ok"; if (float.IsNaN(f)) locoPt = locoPt + "(NaN)"; } catch { locoNaN = "?"; }
+                                }
+                            }
+                            catch { locoPt = "err"; }
+                            // Step B Sample delta check: can this Animation drive bones at all? (catch curve/path mismatch)
+                            string sampleDelta = "?";
+                            try
+                            {
+                                if (!ReferenceEquals(walkSt, null) && !ReferenceEquals(anim, null))
+                                {
+                                    float beforeW = float.NaN;
+                                    Transform foot = null;
+                                    string footNm = "";
+                                    try
+                                    {
+                                        CharacterSkeletonRefs ksTmp = null;
+                                        try { ksTmp = _p2.GetSkeletonRef(); } catch { ksTmp = null; }
+                                        if (!ReferenceEquals(ksTmp, null))
+                                        {
+                                            try { foot = ksTmp.skel_LeftFoot; } catch { foot = null; }
+                                            if (ReferenceEquals(foot, null)) try { foot = ksTmp.skel_RightFoot; } catch { foot = null; }
+                                        }
+                                        if (!ReferenceEquals(foot, null)) try { footNm = foot.name; } catch { }
+                                    }
+                                    catch { }
+                                    Vector3 beforePos = Vector3.zero;
+                                    try
+                                    {
+                                        beforeW = walkSt.time;
+                                        if (!ReferenceEquals(foot, null)) beforePos = foot.position;
+                                    }
+                                    catch { }
+                                    try { anim.Sample(); } catch { }
+                                    float afterW = float.NaN;
+                                    Vector3 afterPos = Vector3.zero;
+                                    try
+                                    {
+                                        afterW = walkSt.time;
+                                        if (!ReferenceEquals(foot, null)) afterPos = foot.position;
+                                    }
+                                    catch { }
+                                    string footD = "?";
+                                    try
+                                    {
+                                        if (!ReferenceEquals(foot, null)) footD = (afterPos - beforePos).magnitude.ToString("F4");
+                                    }
+                                    catch { footD = "err"; }
+                                    string td = "?";
+                                    try
+                                    {
+                                        if (!float.IsNaN(beforeW) && !float.IsNaN(afterW)) td = (afterW - beforeW).ToString("F4");
+                                    }
+                                    catch { td = "err"; }
+                                    sampleDelta = "sampWdt=" + td + " foot#" + footNm + "=" + footD;
+                                }
+                                else sampleDelta = "no-walk";
+                            }
+                            catch { sampleDelta = "err"; }
+                            animClock = "clips=" + cc + " walkT=" + walkT + "/len" + walkLen + "/n" + walkN + "/sp" + walkSp + "/wt" + walkWt + " dtW=" + dtW + " | idleT=" + idleT + "/len" + idleLen + "/n" + idleN + "/sp" + idleSp + "/wt" + idleWt + " dtI=" + dtI + " locoPt=" + locoPt + ":" + locoNaN + " " + sampleDelta;
+                        }
+                        catch { animClock = "err"; }
+                    }
+                }
+                catch { owner = "err"; }
+                // Task 2-diag: skeleton active flags + keeper structure (dup-Bip001?) + bone motion deltas
+                string skActive = "?";
+                string keeperKids = "";
+                string boneMotion = "";
+                string relMotion = "";
+                string rbAudit = "?";
+                try
+                {
+                    try
+                    {
+                        object rObj = GetFieldUp(_p2, "skeletonRoot");
+                        GameObject rgo = rObj as GameObject;
+                        if (!ReferenceEquals(rgo, null))
+                            skActive = (rgo.activeSelf ? "selfOn" : "selfOff") + "/" + (rgo.activeInHierarchy ? "hierOn" : "hierOff");
+                        else skActive = "null";
+                    }
+                    catch { skActive = "err"; }
+                    object skObj = null;
+                    try { skObj = GetFieldUp(_p2, "skeleton"); } catch { skObj = null; }
+                    CharacterSkeletonRefs kref = null;
+                    try { kref = skObj as CharacterSkeletonRefs; } catch { kref = null; }
+                    if (ReferenceEquals(kref, null)) { try { kref = _p2.GetSkeletonRef(); } catch { kref = null; } }
+                    GameObject kgo = null;
+                    try { if (!ReferenceEquals(kref, null)) kgo = kref.gameObject; } catch { kgo = null; }
+                    if (!ReferenceEquals(kgo, null))
+                    {
+                        Transform[] allT = null;
+                        try { allT = kgo.GetComponentsInChildren<Transform>(true); } catch { allT = null; }
+                        if (!_keeperKidsLogged)
+                        {
+                            _keeperKidsLogged = true;
+                            try
+                            {
+                                string kids = "";
+                                int shown = 0;
+                                try
+                                {
+                                    for (int ki = 0; ki < kgo.transform.childCount && shown < 12; ki++)
+                                    {
+                                        try
+                                        {
+                                            Transform ch = kgo.transform.GetChild(ki);
+                                            if (ReferenceEquals(ch, null)) continue;
+                                            if (kids.Length > 0) kids = kids + "|";
+                                            kids = kids + ch.name;
+                                            shown++;
+                                        }
+                                        catch { }
+                                    }
+                                }
+                                catch { }
+                                int bipRoots = 0;
+                                try
+                                {
+                                    if (!ReferenceEquals(allT, null))
+                                    {
+                                        for (int bi = 0; bi < allT.Length; bi++)
+                                        {
+                                            try { if (!ReferenceEquals(allT[bi], null) && allT[bi].name == "Bip001") bipRoots++; } catch { }
+                                        }
+                                    }
+                                }
+                                catch { }
+                                keeperKids = "kids=[" + kids + "] bipRoots=" + bipRoots;
+                            }
+                            catch { keeperKids = "err"; }
+                        }
+                        try
+                        {
+                            if (_prevBonePos == null) _prevBonePos = new System.Collections.Hashtable();
+                            if (!ReferenceEquals(allT, null))
+                            {
+                                int pelvisIdx = 0, handIdx = 0, footIdx = 0, tracked = 0;
+                                for (int mi = 0; mi < allT.Length && tracked < 4; mi++)
+                                {
+                                    try
+                                    {
+                                        if (ReferenceEquals(allT[mi], null)) continue;
+                                        string tn = "";
+                                        try { tn = allT[mi].name; } catch { continue; }
+                                        bool want = false;
+                                        string tag = "";
+                                        if (tn == "Bip001 Pelvis") { tag = "Pelvis#" + pelvisIdx; pelvisIdx++; want = true; }
+                                        else if (tn == "skel_RightHand" || tn == "Bip001 Right Hand" || tn == "Bip001 R Hand") { tag = "RHand#" + handIdx; handIdx++; want = true; }
+                                        else if (tn.EndsWith("Foot")) { tag = "Foot#" + footIdx; footIdx++; want = true; }
+                                        if (!want) continue;
+                                        Vector3 cp = Vector3.zero;
+                                        try { cp = allT[mi].position; } catch { continue; }
+                                        string d = "first";
+                                        try
+                                        {
+                                            if (_prevBonePos.ContainsKey(tag))
+                                            {
+                                                object po = _prevBonePos[tag];
+                                                if (po is Vector3)
+                                                {
+                                                    Vector3 pp = (Vector3)po;
+                                                    d = ((cp - pp).magnitude).ToString("F3");
+                                                }
+                                            }
+                                            _prevBonePos[tag] = cp;
+                                        }
+                                        catch { d = "err"; }
+                                        if (boneMotion.Length > 0) boneMotion = boneMotion + "|";
+                                        boneMotion = boneMotion + tag + ":" + d;
+                                        // keeper-relative delta: immune to P2 root motion, exposes real limb movement
+                                        string rd = "first";
+                                        try
+                                        {
+                                            if (_prevRelPos == null) _prevRelPos = new System.Collections.Hashtable();
+                                            Vector3 rel = Vector3.zero;
+                                            try { if (!ReferenceEquals(kgo, null)) rel = kgo.transform.InverseTransformPoint(cp); } catch { }
+                                            string rk = tag + "R";
+                                            try
+                                            {
+                                                if (_prevRelPos.ContainsKey(rk))
+                                                {
+                                                    object po2 = _prevRelPos[rk];
+                                                    if (po2 is Vector3)
+                                                    {
+                                                        Vector3 pp2 = (Vector3)po2;
+                                                        rd = ((rel - pp2).magnitude).ToString("F3");
+                                                    }
+                                                }
+                                                _prevRelPos[rk] = rel;
+                                            }
+                                            catch { rd = "err"; }
+                                        }
+                                        catch { rd = "err"; }
+                                        if (relMotion.Length > 0) relMotion = relMotion + "|";
+                                        relMotion = relMotion + tag + "R:" + rd;
+                                        tracked++;
+                                    }
+                                    catch { }
+                                }
+                                if (boneMotion.Length == 0) boneMotion = "none-tracked";
+                                if (relMotion.Length == 0) relMotion = "none-tracked";
+                            }
+                        }
+                        catch { boneMotion = "err"; }
+                    }
+                    // rootBone audit (read-only): stale/destroyed rootBone freezes skinning with green flags
+                    try
+                    {
+                        if (!ReferenceEquals(kgo, null))
+                        {
+                            SkinnedMeshRenderer[] ksmrs = null;
+                            try { ksmrs = kgo.GetComponentsInChildren<SkinnedMeshRenderer>(true); } catch { ksmrs = null; }
+                            if (!ReferenceEquals(ksmrs, null))
+                            {
+                                for (int ri = 0; ri < ksmrs.Length; ri++)
+                                {
+                                    try
+                                    {
+                                        if (ReferenceEquals(ksmrs[ri], null)) continue;
+                                        string mn = "?";
+                                        try { mn = ksmrs[ri].gameObject.name; } catch { }
+                                        string rb = "?";
+                                        try
+                                        {
+                                            Transform rbt = null;
+                                            try { rbt = ksmrs[ri].rootBone; } catch { rbt = null; }
+                                            if (ReferenceEquals(rbt, null)) rb = "null";
+                                            else
+                                            {
+                                                try
+                                                {
+                                                    string rbn = rbt.name;
+                                                    string uk = "?";
+                                                    try { uk = rbt.IsChildOf(kgo.transform) ? "k" : "OUT"; } catch { uk = "err"; }
+                                                    rb = rbn + ":" + uk;
+                                                }
+                                                catch { rb = "dead"; }
+                                            }
+                                        }
+                                        catch { rb = "err"; }
+                                        if (rbAudit.Length > 0) rbAudit = rbAudit + "|";
+                                        rbAudit = rbAudit + mn + "=" + rb;
+                                    }
+                                    catch { }
+                                }
+                            }
+                            if (rbAudit.Length == 0) rbAudit = "none";
+                        }
+                        else rbAudit = "nokeeper";
+                    }
+                    catch { rbAudit = "err"; }
+                }
+                catch { }
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2Anim peA={0} peM={1} moveWeight={2} anim@{3} {4} cull={5} skRoot={6} states=[{7}] bone=[{8}] rel=[{9}] clock=[{10}] rb=[{11}] {12}", peA, peM, mw, owner, en, cull, skActive, states, boneMotion, relMotion, animClock, rbAudit, keeperKids)); } catch { }
             }
             catch { }
         }
