@@ -74,6 +74,9 @@ public class Plugin : BaseUnityPlugin
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] SaveGuard Init falhou: {0}: {1}", ex.GetType().Name, ex.Message));
         }
 
+        try { GlobalUIRenderer.EnsureCreated(); } catch { }
+        try { P2WorldIconManager.EnsureCreated(); } catch { }
+
         try
         {
             _p2JoinHandler = new PlayerRegistry.P2JoinRequestHandler(OnP2JoinRequested);
