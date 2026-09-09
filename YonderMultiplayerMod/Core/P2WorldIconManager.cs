@@ -22,6 +22,25 @@ namespace YonderMultiplayerMod.Core
         private Dictionary<GameObject, UIMenu_InGameHUD.WorldIconType> _worldMarkerTypes = new Dictionary<GameObject, UIMenu_InGameHUD.WorldIconType>();
         private List<GameObject> _worldMarkerToRemove = new List<GameObject>();
         private FieldInfo _usedPoolField;
+        // Per-player context tips - clones for P1 top (300) and P2 bottom (840) simultaneous
+        private UIElement_InputPrompt _p1ContextTip;
+        private UIElement_InputPrompt _p1ContextTipAlt;
+        private UIElement_InputPrompt _p2ContextTip;
+        private UIElement_InputPrompt _p2ContextTipAlt;
+        private UIMenu_InGameHUD.EContextTipType _p1ContextType = UIMenu_InGameHUD.EContextTipType.NONE;
+        private UIMenu_InGameHUD.EContextTipType _p1ContextAltType = UIMenu_InGameHUD.EContextTipType.NONE;
+        private string _p1ContextText = null;
+        private string _p1ContextAltText = null;
+        private UIMenu_InGameHUD.EContextTipType _p2ContextType = UIMenu_InGameHUD.EContextTipType.NONE;
+        private UIMenu_InGameHUD.EContextTipType _p2ContextAltType = UIMenu_InGameHUD.EContextTipType.NONE;
+        private string _p2ContextText = null;
+        private string _p2ContextAltText = null;
+        private static PlayerController _currentInteractionPlayer = null;
+        private FieldInfo _hudContextTipField;
+        private FieldInfo _hudContextTipAltField;
+        private bool _p1ContextRepositioned = false;
+        private Rect _p1ContextOrigRect;
+        private Rect _p1ContextAltOrigRect;
 
         public static void EnsureCreated()
         {
@@ -106,6 +125,289 @@ namespace YonderMultiplayerMod.Core
             catch { return false; }
         }
 
+        private bool EnsureP2ContextTips()
+        {
+            try
+            {
+                if (!ReferenceEquals(_p2ContextTip, null) && !ReferenceEquals(_p2ContextTipAlt, null)) return true;
+                UIMenu_InGameHUD hud = null;
+                try { hud = GameController.instance.menuInGameHUD; } catch { hud = null; }
+                if (ReferenceEquals(hud, null)) return false;
+                if (ReferenceEquals(SC_GUISprite.instance, null)) return false;
+                if (ReferenceEquals(DynamicTextController.instance, null)) return false;
+                // create standalone InputPrompts not added to MenuTemplate tick - we manage rect manually at bottom half
+                float num11 = 20f * Helpers.aspectRatioScaler;
+                // P2 bottom half rect: vanilla at y = yMax - h/4.5 = bottom half middle; P2 should stay there, P1 will be moved to top half
+                Rect rect15 = new Rect(0f, 0f, num11 * 64f, num11);
+                try { rect15.center = Helpers.screenRect.center; rect15.y = Helpers.screenRect.yMax - Helpers.screenRect.height / 4.5f; } catch { rect15 = new Rect(0f, 0f, 200f, 20f); }
+                Rect rect16 = rect15;
+                try { rect16.width = 0f; rect16.center = rect15.center; rect16.y -= rect15.height * 2f; rect15.y -= rect15.height + 4f * Helpers.aspectRatioScaler * 2f; } catch { }
+                if (ReferenceEquals(_p2ContextTipAlt, null))
+                {
+                    try
+                    {
+                        UIElement_InputPrompt.Create(ref _p2ContextTipAlt, null, null, true);
+                        if (!ReferenceEquals(_p2ContextTipAlt, null))
+                        {
+                            TextContainer tc3 = new TextContainer(StringLibrary.SYS_EMPTY, 0, num11, TextAnchor.UpperCenter, false, Sprite.DrawQueue.DPG1_TEXT);
+                            _p2ContextTipAlt.InitMe(rect16, rect15, 0f, tc3, InputEventType.NONE, 32f * Helpers.aspectRatioScaler);
+                            _p2ContextTipAlt.SetAnimationType(UIAnimationType.INSTANT);
+                            _p2ContextTipAlt.TransitionOut();
+                        }
+                    }
+                    catch { _p2ContextTipAlt = null; }
+                }
+                // shift for second tip
+                try { rect16.y += rect15.height * 4f; rect15.y += rect15.height + 4f * Helpers.aspectRatioScaler * 4f; } catch { }
+                if (ReferenceEquals(_p2ContextTip, null))
+                {
+                    try
+                    {
+                        UIElement_InputPrompt.Create(ref _p2ContextTip, null, null, true);
+                        if (!ReferenceEquals(_p2ContextTip, null))
+                        {
+                            TextContainer tc4 = new TextContainer(StringLibrary.SYS_EMPTY, 0, num11, TextAnchor.MiddleCenter, false, Sprite.DrawQueue.DPG1_TEXT);
+                            _p2ContextTip.InitMe(rect16, rect15, 0f, tc4, InputEventType.NONE, 32f * Helpers.aspectRatioScaler);
+                            _p2ContextTip.SetAnimationType(UIAnimationType.INSTANT);
+                            _p2ContextTip.TransitionOut();
+                        }
+                    }
+                    catch { _p2ContextTip = null; }
+                }
+                return !ReferenceEquals(_p2ContextTip, null) && !ReferenceEquals(_p2ContextTipAlt, null);
+            }
+            catch { return false; }
+        }
+
+        private bool EnsureP1ContextTips()
+        {
+            try
+            {
+                if (!ReferenceEquals(_p1ContextTip, null) && !ReferenceEquals(_p1ContextTipAlt, null)) return true;
+                UIMenu_InGameHUD hud = null;
+                try { hud = GameController.instance.menuInGameHUD; } catch { hud = null; }
+                if (ReferenceEquals(hud, null)) return false;
+                if (ReferenceEquals(SC_GUISprite.instance, null)) return false;
+                if (ReferenceEquals(DynamicTextController.instance, null)) return false;
+                float num11 = 20f * Helpers.aspectRatioScaler;
+                float halfH = 0f;
+                try { halfH = Helpers.screenRect.height * 0.5f; } catch { halfH = 540f; }
+                Rect rect15 = new Rect(0f, 0f, num11 * 64f, num11);
+                try { rect15.center = Helpers.screenRect.center; rect15.center = new Vector2(rect15.center.x, rect15.center.y - halfH * 0.5f); rect15.y = Helpers.screenRect.yMax - Helpers.screenRect.height / 4.5f - halfH; } catch { rect15 = new Rect(0f, 0f, 200f, 20f); }
+                Rect rect16 = rect15;
+                try { rect16.width = 0f; rect16.center = rect15.center; rect16.y -= rect15.height * 2f; rect15.y -= rect15.height + 4f * Helpers.aspectRatioScaler * 2f; } catch { }
+                if (ReferenceEquals(_p1ContextTipAlt, null))
+                {
+                    try
+                    {
+                        UIElement_InputPrompt.Create(ref _p1ContextTipAlt, null, null, true);
+                        if (!ReferenceEquals(_p1ContextTipAlt, null))
+                        {
+                            TextContainer tc3 = new TextContainer(StringLibrary.SYS_EMPTY, 0, num11, TextAnchor.UpperCenter, false, Sprite.DrawQueue.DPG1_TEXT);
+                            _p1ContextTipAlt.InitMe(rect16, rect15, 0f, tc3, InputEventType.NONE, 32f * Helpers.aspectRatioScaler);
+                            _p1ContextTipAlt.SetAnimationType(UIAnimationType.INSTANT);
+                            _p1ContextTipAlt.TransitionOut();
+                        }
+                    }
+                    catch { _p1ContextTipAlt = null; }
+                }
+                try { rect16.y += rect15.height * 4f; rect15.y += rect15.height + 4f * Helpers.aspectRatioScaler * 4f; } catch { }
+                if (ReferenceEquals(_p1ContextTip, null))
+                {
+                    try
+                    {
+                        UIElement_InputPrompt.Create(ref _p1ContextTip, null, null, true);
+                        if (!ReferenceEquals(_p1ContextTip, null))
+                        {
+                            TextContainer tc4 = new TextContainer(StringLibrary.SYS_EMPTY, 0, num11, TextAnchor.MiddleCenter, false, Sprite.DrawQueue.DPG1_TEXT);
+                            _p1ContextTip.InitMe(rect16, rect15, 0f, tc4, InputEventType.NONE, 32f * Helpers.aspectRatioScaler);
+                            _p1ContextTip.SetAnimationType(UIAnimationType.INSTANT);
+                            _p1ContextTip.TransitionOut();
+                        }
+                    }
+                    catch { _p1ContextTip = null; }
+                }
+                return !ReferenceEquals(_p1ContextTip, null) && !ReferenceEquals(_p1ContextTipAlt, null);
+            }
+            catch { return false; }
+        }
+
+        public void SetP1ContextTip(UIMenu_InGameHUD.EContextTipType type, UIMenu_InGameHUD.EContextTipType altType, string text, string altText)
+        {
+            try
+            {
+                _p1ContextType = type; _p1ContextAltType = altType; _p1ContextText = text; _p1ContextAltText = altText;
+                if (!EnsureP1ContextTips()) return;
+                UpdateP2ContextTipDrawing(_p1ContextTip, type, text);
+                UpdateP2ContextTipDrawing(_p1ContextTipAlt, altType, altText);
+            }
+            catch { }
+        }
+
+        public void SetP2ContextTip(UIMenu_InGameHUD.EContextTipType type, UIMenu_InGameHUD.EContextTipType altType, string text, string altText)
+        {
+            try
+            {
+                _p2ContextType = type;
+                _p2ContextAltType = altType;
+                _p2ContextText = text;
+                _p2ContextAltText = altText;
+                if (!EnsureP2ContextTips()) return;
+                // update drawing for P2 tips at bottom half (vanilla rect already bottom half)
+                UpdateP2ContextTipDrawing(_p2ContextTip, type, text);
+                UpdateP2ContextTipDrawing(_p2ContextTipAlt, altType, altText);
+            }
+            catch { }
+        }
+
+        private void UpdateP2ContextTipDrawing(UIElement_InputPrompt prompt, UIMenu_InGameHUD.EContextTipType tipType, string text)
+        {
+            try
+            {
+                if (ReferenceEquals(prompt, null)) return;
+                bool flag = false;
+                switch (tipType)
+                {
+                    case UIMenu_InGameHUD.EContextTipType.NONE:
+                        if (prompt.transitionState == GUITransitional.TransitionStates.ACTIVE || prompt.transitionState == GUITransitional.TransitionStates.TRANSITION_IN) prompt.TransitionOut();
+                        break;
+                    case UIMenu_InGameHUD.EContextTipType.INTERACT:
+                        prompt.UpdateInputAction(InputEventType.PLAYER_INTERACT); prompt.UpdateString(string.IsNullOrEmpty(text) ? GetDefaultContextText(tipType) : text); flag = true; break;
+                    case UIMenu_InGameHUD.EContextTipType.INTERACT_ALTERNATIVE:
+                        prompt.UpdateInputAction(InputEventType.PLAYER_INTERACT_ALTERNATIVE); prompt.UpdateString(string.IsNullOrEmpty(text) ? GetDefaultContextText(tipType) : text); flag = true; break;
+                    case UIMenu_InGameHUD.EContextTipType.FISHING_CANCEL:
+                        prompt.UpdateInputAction(InputController.instance.GetCancelEventType()); prompt.UpdateString(string.IsNullOrEmpty(text) ? GetDefaultContextText(tipType) : text); flag = true; break;
+                    case UIMenu_InGameHUD.EContextTipType.FISHING_MOVEBOBBER:
+                        prompt.UpdateInputAction(InputEventType.MENU_MOVEX_LSTICK); prompt.UpdateString(string.IsNullOrEmpty(text) ? GetDefaultContextText(tipType) : text); flag = true; break;
+                    case UIMenu_InGameHUD.EContextTipType.FISHING_REELIN:
+                        prompt.UpdateInputAction(InputEventType.MENU_MOVEX_LSTICK); prompt.UpdateString(string.IsNullOrEmpty(text) ? GetDefaultContextText(tipType) : text); flag = true; break;
+                    case UIMenu_InGameHUD.EContextTipType.COMPASS_CLOSE:
+                        prompt.UpdateInputAction(InputController.instance.GetCancelEventType()); prompt.UpdateString(string.IsNullOrEmpty(text) ? GetDefaultContextText(tipType) : text); flag = true; break;
+                    case UIMenu_InGameHUD.EContextTipType.SELECT_QUEST:
+                        prompt.UpdateInputAction(InputController.instance.GetAcceptEventType()); prompt.UpdateString(string.IsNullOrEmpty(text) ? GetDefaultContextText(tipType) : text); flag = true; break;
+                    default: prompt.UpdateString(string.IsNullOrEmpty(text) ? "" : text); flag = !string.IsNullOrEmpty(text); break;
+                }
+                if (flag) prompt.TransitionIn();
+            }
+            catch { }
+        }
+
+        private string GetDefaultContextText(UIMenu_InGameHUD.EContextTipType t)
+        {
+            try
+            {
+                UIMenu_InGameHUD hud = null;
+                try { hud = GameController.instance.menuInGameHUD; } catch { hud = null; }
+                if (ReferenceEquals(hud, null)) return "";
+                // reflect GetDefaultText private
+                MethodInfo mi = typeof(UIMenu_InGameHUD).GetMethod("GetDefaultText", BindingFlags.NonPublic | BindingFlags.Instance);
+                if (ReferenceEquals(mi, null)) return "";
+                object r = mi.Invoke(hud, new object[] { t });
+                return r as string ?? "";
+            }
+            catch { return ""; }
+        }
+
+        public static void SetCurrentInteractionPlayer(PlayerController pc)
+        {
+            try { _currentInteractionPlayer = pc; } catch { }
+        }
+        public static PlayerController GetCurrentInteractionPlayer()
+        {
+            try { return _currentInteractionPlayer; } catch { return null; }
+        }
+
+        private void RepositionP1ContextForSplit(bool isSplit)
+        {
+            try
+            {
+                if (isSplit)
+                {
+                    try
+                    {
+                        UIMenu_InGameHUD h = null; try { h = GameController.instance.menuInGameHUD; } catch { h = null; }
+                        if (!ReferenceEquals(h, null))
+                        {
+                            FieldInfo f1 = typeof(UIMenu_InGameHUD).GetField("contextTipText", BindingFlags.NonPublic | BindingFlags.Instance);
+                            FieldInfo f2 = typeof(UIMenu_InGameHUD).GetField("contextTipTextAlternative", BindingFlags.NonPublic | BindingFlags.Instance);
+                            UIElement_InputPrompt t1 = null; UIElement_InputPrompt t2 = null;
+                            try { if (!ReferenceEquals(f1, null)) t1 = f1.GetValue(h) as UIElement_InputPrompt; } catch { }
+                            try { if (!ReferenceEquals(f2, null)) t2 = f2.GetValue(h) as UIElement_InputPrompt; } catch { }
+                            try { if (!ReferenceEquals(t1, null) && t1.IsVisible()) t1.TransitionOut(); } catch { }
+                            try { if (!ReferenceEquals(t2, null) && t2.IsVisible()) t2.TransitionOut(); } catch { }
+                        }
+                    }
+                    catch { }
+                    return;
+                }
+                UIMenu_InGameHUD hud = null;
+                try { hud = GameController.instance.menuInGameHUD; } catch { hud = null; }
+                if (ReferenceEquals(hud, null)) return;
+                if (ReferenceEquals(_hudContextTipField, null))
+                    _hudContextTipField = typeof(UIMenu_InGameHUD).GetField("contextTipText", BindingFlags.NonPublic | BindingFlags.Instance);
+                if (ReferenceEquals(_hudContextTipAltField, null))
+                    _hudContextTipAltField = typeof(UIMenu_InGameHUD).GetField("contextTipTextAlternative", BindingFlags.NonPublic | BindingFlags.Instance);
+                UIElement_InputPrompt p1Tip = null; UIElement_InputPrompt p1Alt = null;
+                try { if (!ReferenceEquals(_hudContextTipField, null)) p1Tip = _hudContextTipField.GetValue(hud) as UIElement_InputPrompt; } catch { }
+                try { if (!ReferenceEquals(_hudContextTipAltField, null)) p1Alt = _hudContextTipAltField.GetValue(hud) as UIElement_InputPrompt; } catch { }
+                float halfH = 0f;
+                try { halfH = Helpers.screenRect.height * 0.5f; } catch { halfH = 540f; }
+                if (isSplit)
+                {
+                    // move P1 tips to top half (subtract halfH from y)
+                    if (!ReferenceEquals(p1Tip, null))
+                    {
+                        try
+                        {
+                            if (!_p1ContextRepositioned)
+                            {
+                                try { _p1ContextOrigRect = p1Tip.currentRect; } catch { _p1ContextOrigRect = p1Tip.targetRect; }
+                                try { _p1ContextAltOrigRect = p1Alt.currentRect; } catch { _p1ContextAltOrigRect = p1Alt.targetRect; }
+                            }
+                            Rect r = p1Tip.currentRect;
+                            Rect r2 = p1Tip.targetRect;
+                            // if not yet offset, offset by -halfH (move up to top viewport)
+                            if (Math.Abs(r.center.y - (_p1ContextOrigRect.center.y - halfH)) > 1f)
+                            {
+                                Rect nr = r; nr.center = new Vector2(r.center.x, r.center.y - halfH);
+                                Rect nr2 = r2; nr2.center = new Vector2(r2.center.x, r2.center.y - halfH);
+                                p1Tip.UpdateRectBasis(nr);
+                                // also adjust anim startRect for transition
+                                try { p1Tip.startRect = nr; } catch { }
+                                p1Tip.targetRect = nr2;
+                            }
+                        }
+                        catch { }
+                    }
+                    if (!ReferenceEquals(p1Alt, null))
+                    {
+                        try
+                        {
+                            Rect r = p1Alt.currentRect;
+                            if (Math.Abs(r.center.y - (_p1ContextAltOrigRect.center.y - halfH)) > 1f)
+                            {
+                                Rect nr = r; nr.center = new Vector2(r.center.x, r.center.y - halfH);
+                                p1Alt.UpdateRectBasis(nr);
+                                try { p1Alt.startRect = nr; } catch { }
+                            }
+                        }
+                        catch { }
+                    }
+                    _p1ContextRepositioned = true;
+                }
+                else
+                {
+                    if (_p1ContextRepositioned)
+                    {
+                        try { if (!ReferenceEquals(p1Tip, null)) { p1Tip.UpdateRectBasis(_p1ContextOrigRect); try { p1Tip.startRect = _p1ContextOrigRect; } catch { } } } catch { }
+                        try { if (!ReferenceEquals(p1Alt, null)) { p1Alt.UpdateRectBasis(_p1ContextAltOrigRect); try { p1Alt.startRect = _p1ContextAltOrigRect; } catch { } } } catch { }
+                        _p1ContextRepositioned = false;
+                    }
+                }
+            }
+            catch { }
+        }
+
         public void SetP2Prompt(UIMenu_InGameHUD.WorldIconType newType, GameObject refGO)
         {
             try
@@ -162,6 +464,7 @@ namespace YonderMultiplayerMod.Core
         {
             try { SetP2Prompt(UIMenu_InGameHUD.WorldIconType.NONE, null); } catch { }
             try { SetP2PlayerIcon(UIMenu_InGameHUD.WorldIconType.NONE, null); } catch { }
+            try { SetP2ContextTip(UIMenu_InGameHUD.EContextTipType.NONE, UIMenu_InGameHUD.EContextTipType.NONE, null, null); } catch { }
             try
             {
                 if (_worldMarkerSprites != null)
@@ -176,14 +479,25 @@ namespace YonderMultiplayerMod.Core
                 }
             }
             catch { }
+            try { if (!ReferenceEquals(_p2ContextTip, null)) _p2ContextTip.TransitionOut(); } catch { }
+            try { if (!ReferenceEquals(_p2ContextTipAlt, null)) _p2ContextTipAlt.TransitionOut(); } catch { }
         }
 
         private void Update()
         {
             try
             {
-                if (!PlayerRegistry.IsP2Active) return;
-                if (SplitScreen.IsCinematicNow()) return;
+                bool isSplit = false;
+                try { isSplit = PlayerRegistry.IsP2Active && !SplitScreen.IsCinematicNow(); } catch { isSplit = false; }
+                try { RepositionP1ContextForSplit(isSplit); } catch { }
+                if (!isSplit)
+                {
+                    try { if (!ReferenceEquals(_p1ContextTip, null) && _p1ContextTip.IsVisible()) _p1ContextTip.TransitionOut(); } catch { }
+                    try { if (!ReferenceEquals(_p1ContextTipAlt, null) && _p1ContextTipAlt.IsVisible()) _p1ContextTipAlt.TransitionOut(); } catch { }
+                    try { if (!ReferenceEquals(_p2ContextTip, null) && _p2ContextTip.IsVisible()) _p2ContextTip.TransitionOut(); } catch { }
+                    try { if (!ReferenceEquals(_p2ContextTipAlt, null) && _p2ContextTipAlt.IsVisible()) _p2ContextTipAlt.TransitionOut(); } catch { }
+                    return;
+                }
                 Camera p2cam = null;
                 try { p2cam = SplitScreen.GetP2Camera(); } catch { p2cam = null; }
                 if (ReferenceEquals(p2cam, null)) return;
@@ -194,6 +508,11 @@ namespace YonderMultiplayerMod.Core
                 UpdateSpriteOne(_p2PlayerSprite, _p2PlayerType, _p2PlayerGO, Vector2.zero, p2cam, -1f, false);
                 // world markers like !
                 UpdateWorldMarkers(p2cam);
+                // tick per-player context tips manually (standalone)
+                try { if (!ReferenceEquals(_p1ContextTip, null)) _p1ContextTip.TickMe(); } catch { }
+                try { if (!ReferenceEquals(_p1ContextTipAlt, null)) _p1ContextTipAlt.TickMe(); } catch { }
+                try { if (!ReferenceEquals(_p2ContextTip, null)) _p2ContextTip.TickMe(); } catch { }
+                try { if (!ReferenceEquals(_p2ContextTipAlt, null)) _p2ContextTipAlt.TickMe(); } catch { }
             }
             catch { }
         }
@@ -429,6 +748,46 @@ namespace YonderMultiplayerMod.Core
                 try { P2WorldIconManager mgr = P2WorldIconManager.Instance; if (!ReferenceEquals(mgr, null)) mgr.ClearP2(); } catch { }
             }
             catch { }
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerController), "UpdateInteractionTarget")]
+    internal static class Patch_PlayerController_UpdateInteractionTarget_Current
+    {
+        static void Prefix(PlayerController __instance)
+        {
+            try { P2WorldIconManager.SetCurrentInteractionPlayer(__instance); } catch { }
+        }
+        static void Postfix()
+        {
+            try { P2WorldIconManager.SetCurrentInteractionPlayer(null); } catch { }
+        }
+    }
+
+    [HarmonyPatch(typeof(UIMenu_InGameHUD), "SetContextTipText")]
+    internal static class Patch_UIMenuInGameHUD_SetContextTipText_P2
+    {
+        static bool Prefix(UIMenu_InGameHUD __instance, UIMenu_InGameHUD.EContextTipType type, UIMenu_InGameHUD.EContextTipType alternativeType, string text, string textAlternative)
+        {
+            try
+            {
+                bool isSplit = false;
+                try { isSplit = PlayerRegistry.IsP2Active && !SplitScreen.IsCinematicNow(); } catch { isSplit = false; }
+                if (!isSplit) return true;
+                PlayerController cur = null;
+                try { cur = P2WorldIconManager.GetCurrentInteractionPlayer(); } catch { cur = null; }
+                P2WorldIconManager mgr = P2WorldIconManager.Instance;
+                if (ReferenceEquals(mgr, null)) { try { P2WorldIconManager.EnsureCreated(); mgr = P2WorldIconManager.Instance; } catch { mgr = null; } }
+                if (ReferenceEquals(mgr, null)) return false;
+                bool isP2 = false; bool isP1 = false;
+                try { isP2 = !ReferenceEquals(cur, null) && !ReferenceEquals(PlayerRegistry.P2, null) && ReferenceEquals(cur, PlayerRegistry.P2); } catch { isP2 = false; }
+                try { isP1 = !ReferenceEquals(cur, null) && !ReferenceEquals(PlayerRegistry.P1, null) && ReferenceEquals(cur, PlayerRegistry.P1); } catch { isP1 = false; }
+                if (isP2) { try { mgr.SetP2ContextTip(type, alternativeType, text, textAlternative); } catch { } return false; }
+                if (isP1) { try { mgr.SetP1ContextTip(type, alternativeType, text, textAlternative); } catch { } return false; }
+                // when split and cur is null (e.g., fishing event not via UpdateInteractionTarget), keep vanilla hidden to avoid single global tip at wrong viewport
+                return false;
+            }
+            catch { return true; }
         }
     }
 }
