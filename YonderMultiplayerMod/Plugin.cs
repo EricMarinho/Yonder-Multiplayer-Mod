@@ -168,6 +168,47 @@ public class Plugin : BaseUnityPlugin
         }
         catch { }
 
+        // F6 - diagnostico P2PostMirror sob demanda (sempre loga p1 vs p2 comps/CB/PP)
+        try
+        {
+            if (Input.GetKeyDown(KeyCode.F6))
+            {
+                Camera p1c = null;
+                Camera p2c = null;
+                GameObject p2go = null;
+                try { p1c = Camera.main; } catch { p1c = null; }
+                try { p2c = SplitScreen.GetP2Camera(); } catch { p2c = null; }
+                try
+                {
+                    Transform t = SplitScreen.GetP2CameraTransform();
+                    if (!ReferenceEquals(t, null)) p2go = t.gameObject;
+                    else if (!ReferenceEquals(p2c, null) && !ReferenceEquals(p2c.gameObject, null)) p2go = p2c.gameObject;
+                }
+                catch { p2go = null; }
+                // fallback p1 via CameraController se Camera.main nulo
+                if (ReferenceEquals(p1c, null))
+                {
+                    try
+                    {
+                        CameraController cc = CameraController.instance;
+                        if (!ReferenceEquals(cc, null))
+                        {
+                            System.Reflection.MethodInfo gm = cc.GetType().GetMethod("GetViewCamera", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                            if (!ReferenceEquals(gm, null))
+                            {
+                                object v = gm.Invoke(cc, null);
+                                if (v is Camera) p1c = (Camera)v;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+                try { P2PostMirror.LogNow(p1c, p2c, p2go); } catch { try { P2PostMirror.LogNow(p1c, p2c); } catch { } }
+                try { Logger.LogInfo("[YonderMultiplayerMod] F6 P2PostMirror LogNow triggered"); } catch { }
+            }
+        }
+        catch { }
+
         // Exemplo: Se você apertar a tecla F1 no teclado dentro do jogo, ele avisa no console
         if (Input.GetKeyDown(KeyCode.F1))
         {

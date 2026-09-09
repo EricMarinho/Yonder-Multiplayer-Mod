@@ -98,9 +98,29 @@ namespace YonderMultiplayerMod.Core
             {
                 if (!PlayerRegistry.IsP2Active) return true;
                 if (SplitScreen.IsCinematicNow()) return true;
-                // When P2 active, PP_JDoF's DrawWithCB is skipped, Global handles via CBUpdate+UIcam enabled
-                // Detect if called from PP_JDoF by checking if Global is active - if Global is active, skip PP_JDoF's call
-                // Simple: always skip DrawWithCB when P2 active, Global will have already populated CBUpdate
+                // RTX4060 full PP: se p2 tem PP_JDoF ativo, cada camera faz seu proprio DrawWithCB dentro de OnRenderImage
+                // Nao suprimir nesse caso, senao P2 ficaria sem UI; Global continua como fallback quando P2 sem PP_JDoF
+                try
+                {
+                    Camera p2cam = null;
+                    GameObject p2go = null;
+                    try { p2cam = SplitScreen.GetP2Camera(); } catch { p2cam = null; }
+                    try
+                    {
+                        if (!ReferenceEquals(p2cam, null) && !ReferenceEquals(p2cam.gameObject, null)) p2go = p2cam.gameObject;
+                        else
+                        {
+                            Transform t = SplitScreen.GetP2CameraTransform();
+                            if (!ReferenceEquals(t, null)) p2go = t.gameObject;
+                        }
+                    }
+                    catch { p2go = null; }
+                    bool hasPP = false;
+                    try { hasPP = P2PostMirror.HasP2PostProcess(p2cam, p2go); } catch { hasPP = false; }
+                    if (hasPP) return true;
+                }
+                catch { }
+                // fallback antigo: P2 sem PP_JDoF, Global ja fez CBUpdate+UIcam, suprime duplicata do P1
                 return false;
             }
             catch { return true; }
