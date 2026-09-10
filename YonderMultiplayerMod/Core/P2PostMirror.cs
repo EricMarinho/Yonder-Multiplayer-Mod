@@ -1,14 +1,14 @@
 using System;
 using System.Reflection;
 using UnityEngine;
+using HarmonyLib;
 
 namespace YonderMultiplayerMod.Core
 {
     /// <summary>
-    /// Espelha pipeline visual da p1cam -> p2cam: PP_JDoF (bloom/exposure/tonemap) + PP_PostLighting (fog) + GIProxy_Deferred CB (GI).
-    /// HBAO permanece off por default (CoopConfig.P2PostMirrorHBAO=false) para preservar perf split-screen.
-    /// Nunca desabilita PP_JDoF; ao contrario da versao antiga que removia tudo. net35 Unity 5.6 CLR2 — sem interpolacao, sem ?., sem LINQ.
-    /// Build RTX 4060 full PP (PP_JDoF+PostLighting+GI) com HBAO off, F6 diagnostico.
+    /// Espelha settings baratos da p1cam -> p2cam e desabilita caros (PP_JDoF) mantendo bottom sem rosa/preto.
+    /// Nunca copia HBAO/PP_PostLighting/GIProxy CommandBuffers salvo flag P2PostMirrorHBAO=true. Se shader unsupported, deixa disabled.
+    /// Loga 1x nomes dos Components na p1cam/p2cam + comparativo das duas cameras. net35 Unity 5.6 CLR2 — sem interpolacao string, sem null-conditional, sem delegates genericos/LINQ.
     /// </summary>
     public static class P2PostMirror
     {
@@ -19,16 +19,7 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                if (ReferenceEquals(p1cam, null))
-                {
-                    try { Debug.Log("[YonderMultiplayerMod] P2PostMirror skip p1cam null"); } catch { }
-                    return;
-                }
-                if (ReferenceEquals(p2cam, null))
-                {
-                    try { Debug.Log("[YonderMultiplayerMod] P2PostMirror skip p2cam null"); } catch { }
-                    return;
-                }
+                if (ReferenceEquals(p1cam, null) || ReferenceEquals(p2cam, null)) return;
 
                 bool cheap = true;
                 bool allowHBAO = false;
@@ -50,11 +41,7 @@ namespace YonderMultiplayerMod.Core
                     try { LogComparisonInternal(p1cam, p2cam, p2go); } catch { }
                 }
 
-                if (!cheap)
-                {
-                    try { Debug.Log("[YonderMultiplayerMod] P2PostMirror cheap=false skip"); } catch { }
-                    return;
-                }
+                if (!cheap) return;
 
                 // copiar 1:1 seguro: cullingMask, clearFlags, bg, fov, near/far, ortho/size, renderingPath, hdr, MSAA, occlusion, depthTextureMode, layer; targetTexture=null nos dois
                 try { p2cam.cullingMask = p1cam.cullingMask; } catch { }
@@ -69,6 +56,7 @@ namespace YonderMultiplayerMod.Core
                     if (p1cam.orthographic) p2cam.orthographicSize = p1cam.orthographicSize;
                     else
                     {
+                        // mesmo quando nao ortho, manter size igual para paridade se P1 mudar depois
                         try { p2cam.orthographicSize = p1cam.orthographicSize; } catch { }
                     }
                 }
@@ -76,6 +64,7 @@ namespace YonderMultiplayerMod.Core
                 try { p2cam.renderingPath = p1cam.renderingPath; } catch { }
                 try { p2cam.useOcclusionCulling = p1cam.useOcclusionCulling; } catch { }
                 try { p2cam.depthTextureMode = p1cam.depthTextureMode; } catch { }
+                // HDR - Unity 5.6 Camera.hdr
                 try { p2cam.hdr = p1cam.hdr; } catch { }
                 try
                 {
@@ -99,6 +88,7 @@ namespace YonderMultiplayerMod.Core
                     }
                 }
                 catch { }
+                // layer
                 try
                 {
                     int lyr = 0;
@@ -107,184 +97,67 @@ namespace YonderMultiplayerMod.Core
                     try { p2cam.gameObject.layer = lyr; } catch { }
                 }
                 catch { }
+                // targetTexture=null nos dois
                 try { p1cam.targetTexture = null; } catch { }
                 try { p2cam.targetTexture = null; } catch { }
 
-                // Reset CBs antes de clonar — limpa estado stale, depois re-adiciona os desejados
-                try { p2cam.RemoveAllCommandBuffers(); } catch { }
-                try
-                {
-                    MethodInfo rm = p2cam.GetType().GetMethod("RemoveAllCommandBuffers", BindingFlags.Public | BindingFlags.Instance);
-                    if (!ReferenceEquals(rm, null)) rm.Invoke(p2cam, null);
-                }
-                catch { }
+                // NUNCA copiar HBAO/GIProxy CommandBuffers salvo flag P2PostMirrorHBAO=true — manter RemoveAllCommandBuffers default
+                // Bloom/Fog path: limpa CBs antes de clonar bloom/fog quando P2FullBloomFog=true, mas mantem GlobalUI suprimindo DrawWithCB (UI continua via Global depth10)
+                bool fullBloomFog = true;
+                try { fullBloomFog = CoopConfig.P2FullBloomFog; } catch { fullBloomFog = true; }
 
-                // Clone full PP (RTX 4060): PP_JDoF + PP_PostLighting + GIProxy_Deferred CB. HBAO off por default.
-                try { ClonePPJDoF(p1cam, p2cam, p2go); } catch (Exception ex) { try { Debug.Log(string.Format("[YonderMultiplayerMod] ClonePPJDoF falhou {0}:{1}", ex.GetType().Name, ex.Message)); } catch { } }
-                try { ClonePPPostLighting(p1cam, p2cam, p2go); } catch (Exception ex) { try { Debug.Log(string.Format("[YonderMultiplayerMod] ClonePPPostLighting falhou {0}:{1}", ex.GetType().Name, ex.Message)); } catch { } }
-                try { EnsureGIProxyCB(p2cam); } catch (Exception ex) { try { Debug.Log(string.Format("[YonderMultiplayerMod] EnsureGIProxyCB falhou {0}:{1}", ex.GetType().Name, ex.Message)); } catch { } }
-
-                if (allowHBAO)
+                if (fullBloomFog)
                 {
-                    try { CloneHBAO(p1cam, p2cam, p2go); } catch (Exception ex) { try { Debug.Log(string.Format("[YonderMultiplayerMod] CloneHBAO falhou {0}:{1}", ex.GetType().Name, ex.Message)); } catch { } }
+                    // limpa antes de clonar — evita stale, depois re-adiciona fog CB via Start()
+                    try { p2cam.RemoveAllCommandBuffers(); } catch { }
+                    try
+                    {
+                        MethodInfo rm = p2cam.GetType().GetMethod("RemoveAllCommandBuffers", BindingFlags.Public | BindingFlags.Instance);
+                        if (!ReferenceEquals(rm, null)) rm.Invoke(p2cam, null);
+                    }
+                    catch { }
+
+                    // bloom/fog clones — HBAO permanece off, GI nao clonado (singleton screen-size RT)
+                    try { ClonePPJDoF(p1cam, p2cam, p2go); } catch (Exception ex) { try { Debug.Log(string.Format("[YonderMultiplayerMod] ClonePPJDoF falhou {0}:{1}", ex.GetType().Name, ex.Message)); } catch { } }
+                    try { ClonePPPostLighting(p1cam, p2cam, p2go); } catch (Exception ex) { try { Debug.Log(string.Format("[YonderMultiplayerMod] ClonePPPostLighting falhou {0}:{1}", ex.GetType().Name, ex.Message)); } catch { } }
+
+                    if (!allowHBAO) { try { DisableHBAOOnP2(p2cam, p2go); } catch { } }
+
+                    try { EnsureDepthMode(p2cam, p2go); } catch { }
+                    try { Debug.Log("[YonderMultiplayerMod] P2PostMirror applied bloom+fog HBAO=" + allowHBAO.ToString()); } catch { }
+                    try { LogComparisonInternal(p1cam, p2cam, p2go); } catch { }
                 }
                 else
                 {
-                    try { DisableHBAOOnP2(p2cam, p2go); } catch { }
-                }
-
-                // garante Depth se PP ativo (PP_JDoF e HBAO exigem Depth)
-                try { EnsureDepthMode(p2cam, p2go); } catch { }
-
-                try { Debug.Log("[YonderMultiplayerMod] P2PostMirror applied full PP_JDoF+PostLighting+GI HBAO=" + allowHBAO.ToString()); } catch { }
-
-                // log apos aplicado para diagnostico completo (p2 agora com comps)
-                try { LogComparisonInternal(p1cam, p2cam, p2go); } catch { }
-            }
-            catch { }
-        }
-
-        private static Type FindType(string name)
-        {
-            try
-            {
-                Type t = Type.GetType(name + ", Assembly-CSharp");
-                if (!ReferenceEquals(t, null)) return t;
-            }
-            catch { }
-            try
-            {
-                Type t2 = Type.GetType(name);
-                if (!ReferenceEquals(t2, null)) return t2;
-            }
-            catch { }
-            try
-            {
-                Assembly[] asm = AppDomain.CurrentDomain.GetAssemblies();
-                if (!ReferenceEquals(asm, null))
-                {
-                    for (int i = 0; i < asm.Length; i++)
+                    if (!allowHBAO)
                     {
+                        try { p2cam.RemoveAllCommandBuffers(); } catch { }
                         try
                         {
-                            Assembly a = asm[i];
-                            if (ReferenceEquals(a, null)) continue;
-                            Type tt = null;
-                            try { tt = a.GetType(name); } catch { tt = null; }
-                            if (!ReferenceEquals(tt, null)) return tt;
-                            // search by short name across types (costly but fallback)
+                            MethodInfo rm = p2cam.GetType().GetMethod("RemoveAllCommandBuffers", BindingFlags.Public | BindingFlags.Instance);
+                            if (!ReferenceEquals(rm, null)) rm.Invoke(p2cam, null);
+                        }
+                        catch { }
+                        try
+                        {
+                            MethodInfo getCBCount = p2cam.GetType().GetMethod("GetCommandBuffers", BindingFlags.Public | BindingFlags.Instance);
+                            if (!ReferenceEquals(getCBCount, null)) { }
                         }
                         catch { }
                     }
-                    // second pass short name scan
-                    for (int i = 0; i < asm.Length; i++)
-                    {
-                        try
-                        {
-                            Assembly a = asm[i];
-                            if (ReferenceEquals(a, null)) continue;
-                            Type[] types = null;
-                            try { types = a.GetTypes(); } catch { types = null; }
-                            if (ReferenceEquals(types, null)) continue;
-                            for (int j = 0; j < types.Length; j++)
-                            {
-                                try
-                                {
-                                    Type tj = types[j];
-                                    if (ReferenceEquals(tj, null)) continue;
-                                    string tn = "";
-                                    try { tn = tj.Name; } catch { tn = ""; }
-                                    if (tn == name) return tj;
-                                }
-                                catch { }
-                            }
-                        }
-                        catch { }
-                    }
-                }
-            }
-            catch { }
-            return null;
-        }
 
-        private static Component GetComponentByType(Component camComp, Type t)
-        {
-            try
-            {
-                if (ReferenceEquals(camComp, null) || ReferenceEquals(t, null)) return null;
-                // Try Component.GetComponent(Type) via reflection
-                try
-                {
-                    MethodInfo mi = typeof(Component).GetMethod("GetComponent", new Type[] { typeof(Type) });
-                    if (!ReferenceEquals(mi, null))
-                    {
-                        object v = mi.Invoke(camComp, new object[] { t });
-                        if (v is Component) return (Component)v;
-                    }
-                }
-                catch { }
-                // Fallback via GameObject
-                try
-                {
-                    GameObject go = null;
-                    try { go = camComp.gameObject; } catch { go = null; }
-                    if (!ReferenceEquals(go, null))
-                    {
-                        MethodInfo mi2 = typeof(GameObject).GetMethod("GetComponent", new Type[] { typeof(Type) });
-                        if (!ReferenceEquals(mi2, null))
-                        {
-                            object v2 = mi2.Invoke(go, new object[] { t });
-                            if (v2 is Component) return (Component)v2;
-                        }
-                    }
-                }
-                catch { }
-                // Last resort scan all comps by name
-                try
-                {
-                    Component[] all = null;
-                    try { all = camComp.GetComponents<Component>(); } catch { all = null; }
-                    if (!ReferenceEquals(all, null))
-                    {
-                        for (int i = 0; i < all.Length; i++)
-                        {
-                            try
-                            {
-                                Component c = all[i];
-                                if (ReferenceEquals(c, null)) continue;
-                                string tn = "";
-                                try { tn = c.GetType().Name; } catch { tn = ""; }
-                                if (tn == t.Name) return c;
-                            }
-                            catch { }
-                        }
-                    }
-                }
-                catch { }
-            }
-            catch { }
-            return null;
-        }
+                    try { Debug.Log("[YonderMultiplayerMod] P2PostMirror applied culling/hdr/msaa/dtm"); } catch { }
 
-        private static void ClonePPJDoF(Camera p1cam, Camera p2cam, GameObject p2go)
-        {
-            try
-            {
-                if (ReferenceEquals(p1cam, null) || ReferenceEquals(p2cam, null) || ReferenceEquals(p2go, null)) return;
-                Type t = FindType("PP_JDoF");
-                if (ReferenceEquals(t, null)) { try { Debug.Log("[YonderMultiplayerMod] ClonePPJDoF type not found"); } catch { } return; }
-                Component src = null;
-                try { src = GetComponentByType(p1cam, t); } catch { src = null; }
-                if (ReferenceEquals(src, null))
-                {
-                    try { src = p1cam.gameObject.GetComponent(t) as Component; } catch { src = null; }
-                }
-                if (ReferenceEquals(src, null))
-                {
-                    // try FindObjects path: scan p1cam gameObject components
+                    // whitelist PP barato so PP_JDoF disabled; nunca HBAO salvo flag
                     try
                     {
-                        Component[] comps = p1cam.GetComponents<Component>();
+                        Component[] comps = null;
+                        try
+                        {
+                            if (!ReferenceEquals(p2go, null)) comps = p2go.GetComponentsInChildren<Component>(true);
+                            else comps = p2cam.GetComponents<Component>();
+                        }
+                        catch { comps = null; }
                         if (!ReferenceEquals(comps, null))
                         {
                             for (int i = 0; i < comps.Length; i++)
@@ -293,7 +166,144 @@ namespace YonderMultiplayerMod.Core
                                 {
                                     Component c = comps[i];
                                     if (ReferenceEquals(c, null)) continue;
-                                    if (c.GetType().Name == "PP_JDoF") { src = c; break; }
+                                    string tn = "";
+                                    try { tn = c.GetType().Name; } catch { tn = ""; }
+                                    string full = "";
+                                    try { full = c.GetType().FullName; } catch { full = ""; }
+                                    bool isJDoF = false;
+                                    bool isHBAO = false;
+                                    bool isPostLighting = false;
+                                    bool isGIProxy = false;
+                                    try
+                                    {
+                                        if (tn == "PP_JDoF") isJDoF = true;
+                                        if (tn.IndexOf("JDoF") >= 0) isJDoF = true;
+                                        if (tn.IndexOf("DepthOfField") >= 0) isJDoF = true;
+                                        if (tn.IndexOf("HBAO") >= 0) isHBAO = true;
+                                        if (tn.IndexOf("PostLighting") >= 0) isPostLighting = true;
+                                        if (tn.IndexOf("GIProxy") >= 0) isGIProxy = true;
+                                        if (!isPostLighting && full != null && full.IndexOf("PostLighting") >= 0) isPostLighting = true;
+                                        if (!isGIProxy && full != null && full.IndexOf("GIProxy") >= 0) isGIProxy = true;
+                                    }
+                                    catch { }
+
+                                    if (isJDoF)
+                                    {
+                                        try
+                                        {
+                                            PropertyInfo en = c.GetType().GetProperty("enabled", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                            if (!ReferenceEquals(en, null)) en.SetValue(c, false, null);
+                                        }
+                                        catch { }
+                                        try
+                                        {
+                                            Behaviour b = c as Behaviour;
+                                            if (!ReferenceEquals(b, null)) b.enabled = false;
+                                        }
+                                        catch { }
+                                        try
+                                        {
+                                            PropertyInfo shaderProp = c.GetType().GetProperty("shader", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                            object shaderObj = null;
+                                            if (!ReferenceEquals(shaderProp, null)) shaderObj = shaderProp.GetValue(c, null);
+                                            else
+                                            {
+                                                FieldInfo shaderField = c.GetType().GetField("shader", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                                if (!ReferenceEquals(shaderField, null)) shaderObj = shaderField.GetValue(c);
+                                            }
+                                            if (!ReferenceEquals(shaderObj, null))
+                                            {
+                                                PropertyInfo sup = shaderObj.GetType().GetProperty("isSupported", BindingFlags.Public | BindingFlags.Instance);
+                                                if (!ReferenceEquals(sup, null))
+                                                {
+                                                    object supVal = sup.GetValue(shaderObj, null);
+                                                    if (supVal is bool && !(bool)supVal)
+                                                    {
+                                                        try
+                                                        {
+                                                            PropertyInfo en2 = c.GetType().GetProperty("enabled", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                                            if (!ReferenceEquals(en2, null)) en2.SetValue(c, false, null);
+                                                        }
+                                                        catch { }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        catch { }
+                                    }
+
+                                    if (!allowHBAO && (isHBAO || isPostLighting || isGIProxy))
+                                    {
+                                        try
+                                        {
+                                            PropertyInfo en = c.GetType().GetProperty("enabled", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                            if (!ReferenceEquals(en, null)) en.SetValue(c, false, null);
+                                        }
+                                        catch { }
+                                        try
+                                        {
+                                            Behaviour b = c as Behaviour;
+                                            if (!ReferenceEquals(b, null)) b.enabled = false;
+                                        }
+                                        catch { }
+                                        try
+                                        {
+                                            PropertyInfo shaderProp = c.GetType().GetProperty("shader", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                            object shaderObj = null;
+                                            if (!ReferenceEquals(shaderProp, null)) shaderObj = shaderProp.GetValue(c, null);
+                                            if (!ReferenceEquals(shaderObj, null))
+                                            {
+                                                PropertyInfo sup = shaderObj.GetType().GetProperty("isSupported", BindingFlags.Public | BindingFlags.Instance);
+                                                if (!ReferenceEquals(sup, null))
+                                                {
+                                                    object supVal = sup.GetValue(shaderObj, null);
+                                                    if (supVal is bool && !(bool)supVal)
+                                                    {
+                                                        try
+                                                        {
+                                                            PropertyInfo en2 = c.GetType().GetProperty("enabled", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                                            if (!ReferenceEquals(en2, null)) en2.SetValue(c, false, null);
+                                                        }
+                                                        catch { }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        catch { }
+                                    }
+                                    else if (allowHBAO && (isHBAO || isPostLighting || isGIProxy))
+                                    {
+                                        try
+                                        {
+                                            PropertyInfo shaderProp = c.GetType().GetProperty("shader", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                            object shaderObj = null;
+                                            if (!ReferenceEquals(shaderProp, null)) shaderObj = shaderProp.GetValue(c, null);
+                                            if (!ReferenceEquals(shaderObj, null))
+                                            {
+                                                PropertyInfo sup = shaderObj.GetType().GetProperty("isSupported", BindingFlags.Public | BindingFlags.Instance);
+                                                if (!ReferenceEquals(sup, null))
+                                                {
+                                                    object supVal = sup.GetValue(shaderObj, null);
+                                                    if (supVal is bool && !(bool)supVal)
+                                                    {
+                                                        try
+                                                        {
+                                                            PropertyInfo en2 = c.GetType().GetProperty("enabled", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                                            if (!ReferenceEquals(en2, null)) en2.SetValue(c, false, null);
+                                                        }
+                                                        catch { }
+                                                        try
+                                                        {
+                                                            Behaviour b = c as Behaviour;
+                                                            if (!ReferenceEquals(b, null)) b.enabled = false;
+                                                        }
+                                                        catch { }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        catch { }
+                                    }
                                 }
                                 catch { }
                             }
@@ -301,541 +311,8 @@ namespace YonderMultiplayerMod.Core
                     }
                     catch { }
                 }
-                if (ReferenceEquals(src, null))
-                {
-                    try { Debug.Log("[YonderMultiplayerMod] ClonePPJDoF src null on p1cam"); } catch { }
-                    return;
-                }
-                // check if p2 already has
-                Component existing = null;
-                try { existing = p2go.GetComponent(t) as Component; } catch { existing = null; }
-                if (!ReferenceEquals(existing, null))
-                {
-                    try
-                    {
-                        Behaviour b = existing as Behaviour;
-                        if (!ReferenceEquals(b, null)) b.enabled = true;
-                    }
-                    catch { }
-                    try { Debug.Log("[YonderMultiplayerMod] ClonePPJDoF already exists on p2"); } catch { }
-                    return;
-                }
-                // guard instance singleton
-                object savedInstance = null;
-                FieldInfo fInst = null;
-                try
-                {
-                    fInst = t.GetField("instance", BindingFlags.Public | BindingFlags.Static);
-                    if (!ReferenceEquals(fInst, null)) savedInstance = fInst.GetValue(null);
-                }
-                catch { savedInstance = null; fInst = null; }
-                Component added = null;
-                try
-                {
-                    // GameObject.AddComponent(Type)
-                    MethodInfo addMi = typeof(GameObject).GetMethod("AddComponent", new Type[] { typeof(Type) });
-                    if (!ReferenceEquals(addMi, null)) added = addMi.Invoke(p2go, new object[] { t }) as Component;
-                    else added = p2go.AddComponent(t) as Component;
-                }
-                catch { try { added = p2go.AddComponent(t) as Component; } catch { added = null; } }
-                if (ReferenceEquals(added, null))
-                {
-                    try { Debug.Log("[YonderMultiplayerMod] ClonePPJDoF AddComponent failed"); } catch { }
-                    // restore instance even on fail
-                    try { if (!ReferenceEquals(fInst, null) && !ReferenceEquals(savedInstance, null)) fInst.SetValue(null, savedInstance); } catch { }
-                    return;
-                }
-                // copy CustomShader
-                try
-                {
-                    FieldInfo fShader = t.GetField("CustomShader", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (ReferenceEquals(fShader, null)) fShader = t.GetField("CustomShader", BindingFlags.Public | BindingFlags.Instance);
-                    if (!ReferenceEquals(fShader, null))
-                    {
-                        object shaderVal = null;
-                        try { shaderVal = fShader.GetValue(src); } catch { shaderVal = null; }
-                        try { fShader.SetValue(added, shaderVal); } catch { }
-                    }
-                }
-                catch { }
-                // restore instance
-                try
-                {
-                    if (!ReferenceEquals(fInst, null))
-                    {
-                        if (!ReferenceEquals(savedInstance, null)) fInst.SetValue(null, savedInstance);
-                        else
-                        {
-                            // if saved was null and added overwrote, keep saved null? Actually Awake already set instance to added, we restore to null or saved
-                            // Try to keep p1's instance: if saved was null but src was instance, restore src's owner?
-                            // We use saved; if saved null, we set to src's instance owner via src Type field?
-                            // Simpler: if saved null, set to src's instance? src instance is p1's component, so set to src
-                            try { fInst.SetValue(null, src); } catch { }
-                        }
-                    }
-                }
-                catch { }
-                // ensure enabled and depth
-                try
-                {
-                    Behaviour b = added as Behaviour;
-                    if (!ReferenceEquals(b, null)) b.enabled = true;
-                }
-                catch { }
-                try { p2cam.depthTextureMode |= DepthTextureMode.Depth; } catch { }
-                try { Debug.Log("[YonderMultiplayerMod] ClonePPJDoF added to p2"); } catch { }
-            }
-            catch (Exception ex)
-            {
-                try { Debug.Log(string.Format("[YonderMultiplayerMod] ClonePPJDoF ex {0}:{1}", ex.GetType().Name, ex.Message)); } catch { }
-            }
-        }
-
-        private static void ClonePPPostLighting(Camera p1cam, Camera p2cam, GameObject p2go)
-        {
-            try
-            {
-                if (ReferenceEquals(p1cam, null) || ReferenceEquals(p2cam, null) || ReferenceEquals(p2go, null)) return;
-                Type t = FindType("PP_PostLighting");
-                if (ReferenceEquals(t, null)) { try { Debug.Log("[YonderMultiplayerMod] ClonePPPostLighting type not found"); } catch { } return; }
-                Component src = null;
-                try { src = GetComponentByType(p1cam, t); } catch { src = null; }
-                if (ReferenceEquals(src, null))
-                {
-                    try
-                    {
-                        Component[] comps = p1cam.GetComponents<Component>();
-                        if (!ReferenceEquals(comps, null))
-                        {
-                            for (int i = 0; i < comps.Length; i++)
-                            {
-                                try { if (!ReferenceEquals(comps[i], null) && comps[i].GetType().Name.IndexOf("PostLighting") >= 0) { src = comps[i]; break; } } catch { }
-                            }
-                        }
-                    }
-                    catch { }
-                }
-                if (ReferenceEquals(src, null))
-                {
-                    try { Debug.Log("[YonderMultiplayerMod] ClonePPPostLighting src null"); } catch { }
-                    return;
-                }
-                Component existing = null;
-                try { existing = p2go.GetComponent(t) as Component; } catch { existing = null; }
-                if (!ReferenceEquals(existing, null))
-                {
-                    try { Behaviour b = existing as Behaviour; if (!ReferenceEquals(b, null)) b.enabled = true; } catch { }
-                    try { Debug.Log("[YonderMultiplayerMod] ClonePPPostLighting already exists"); } catch { }
-                    return;
-                }
-                Component added = null;
-                try
-                {
-                    MethodInfo addMi = typeof(GameObject).GetMethod("AddComponent", new Type[] { typeof(Type) });
-                    if (!ReferenceEquals(addMi, null)) added = addMi.Invoke(p2go, new object[] { t }) as Component;
-                    else added = p2go.AddComponent(t) as Component;
-                }
-                catch { try { added = p2go.AddComponent(t) as Component; } catch { added = null; } }
-                if (ReferenceEquals(added, null)) { try { Debug.Log("[YonderMultiplayerMod] ClonePPPostLighting AddComponent failed"); } catch { } return; }
-                // copy fogMaterial
-                try
-                {
-                    FieldInfo fFog = t.GetField("fogMaterial", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (ReferenceEquals(fFog, null)) fFog = t.GetField("fogMaterial", BindingFlags.Public | BindingFlags.Instance);
-                    if (!ReferenceEquals(fFog, null))
-                    {
-                        object mat = null;
-                        try { mat = fFog.GetValue(src); } catch { mat = null; }
-                        try { fFog.SetValue(added, mat); } catch { }
-                    }
-                }
-                catch { }
-                // set cameraRef to p2cam (field private Camera cameraRef)
-                try
-                {
-                    FieldInfo fCam = t.GetField("cameraRef", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (!ReferenceEquals(fCam, null))
-                    {
-                        try { fCam.SetValue(added, p2cam); } catch { }
-                    }
-                }
-                catch { }
-                // check supported: PostEffectsBaseCustom.isSupported?
-                try
-                {
-                    PropertyInfo supProp = t.GetProperty("isSupported", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (!ReferenceEquals(supProp, null))
-                    {
-                        object supVal = supProp.GetValue(added, null);
-                        if (supVal is bool && !(bool)supVal)
-                        {
-                            try { Behaviour b = added as Behaviour; if (!ReferenceEquals(b, null)) b.enabled = false; } catch { }
-                            try { Debug.Log("[YonderMultiplayerMod] ClonePPPostLighting unsupported disabled"); } catch { }
-                            return;
-                        }
-                    }
-                }
-                catch { }
-                try
-                {
-                    Behaviour b = added as Behaviour;
-                    if (!ReferenceEquals(b, null)) b.enabled = true;
-                }
-                catch { }
-                try { p2cam.depthTextureMode |= DepthTextureMode.Depth; } catch { }
-                try { Debug.Log("[YonderMultiplayerMod] ClonePPPostLighting added to p2"); } catch { }
-                // Do not invoke Start manually; Unity will call Start next frame and add CommandBuffer.
-                // Immediate depth already set; GI CB added separately for frame1 lighting.
-            }
-            catch (Exception ex)
-            {
-                try { Debug.Log(string.Format("[YonderMultiplayerMod] ClonePPPostLighting ex {0}:{1}", ex.GetType().Name, ex.Message)); } catch { }
-            }
-        }
-
-        private static void EnsureGIProxyCB(Camera p2cam)
-        {
-            try
-            {
-                if (ReferenceEquals(p2cam, null)) return;
-                Type giDefType = FindType("GIProxy_Deferred");
-                if (ReferenceEquals(giDefType, null)) { try { Debug.Log("[YonderMultiplayerMod] GIProxy_Deferred type not found"); } catch { } return; }
-                // GIProxy_Deferred.instance
-                FieldInfo fInst = giDefType.GetField("instance", BindingFlags.Public | BindingFlags.Static);
-                if (ReferenceEquals(fInst, null)) fInst = giDefType.GetField("instance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-                object inst = null;
-                try { if (!ReferenceEquals(fInst, null)) inst = fInst.GetValue(null); } catch { inst = null; }
-                if (ReferenceEquals(inst, null)) { try { Debug.Log("[YonderMultiplayerMod] GIProxy_Deferred instance null"); } catch { } return; }
-                MethodInfo getCB = giDefType.GetMethod("GetCB", BindingFlags.Public | BindingFlags.Instance);
-                if (ReferenceEquals(getCB, null)) { try { Debug.Log("[YonderMultiplayerMod] GIProxy_Deferred GetCB not found"); } catch { } return; }
-                object cbObj = null;
-                try { cbObj = getCB.Invoke(inst, null); } catch { cbObj = null; }
-                if (ReferenceEquals(cbObj, null)) { try { Debug.Log("[YonderMultiplayerMod] GIProxy_Deferred CB null"); } catch { } return; }
-                // check already added to avoid duplicate
-                try
-                {
-                    int countBefore = GetCommandBufferCount(p2cam);
-                    // attempt to query specific event BeforeLighting presence via reflection to avoid dup
-                    bool already = false;
-                    try
-                    {
-                        Type ceType = null;
-                        try { ceType = Type.GetType("UnityEngine.Rendering.CameraEvent, UnityEngine"); } catch { ceType = null; }
-                        if (ReferenceEquals(ceType, null))
-                        {
-                            try { ceType = typeof(Camera).Assembly.GetType("UnityEngine.Rendering.CameraEvent"); } catch { ceType = null; }
-                        }
-                        if (!ReferenceEquals(ceType, null))
-                        {
-                            object ev = Enum.Parse(ceType, "BeforeLighting");
-                            MethodInfo getCBs = p2cam.GetType().GetMethod("GetCommandBuffers", new Type[] { ceType });
-                            if (!ReferenceEquals(getCBs, null))
-                            {
-                                object arr = getCBs.Invoke(p2cam, new object[] { ev });
-                                Array a = arr as Array;
-                                if (!ReferenceEquals(a, null) && a.Length > 0)
-                                {
-                                    for (int i = 0; i < a.Length; i++)
-                                    {
-                                        try
-                                        {
-                                            object existingCB = a.GetValue(i);
-                                            if (ReferenceEquals(existingCB, cbObj)) { already = true; break; }
-                                            // also compare name
-                                            try
-                                            {
-                                                PropertyInfo nameProp = existingCB.GetType().GetProperty("name");
-                                                PropertyInfo cbNameProp = cbObj.GetType().GetProperty("name");
-                                                if (!ReferenceEquals(nameProp, null) && !ReferenceEquals(cbNameProp, null))
-                                                {
-                                                    string n1 = nameProp.GetValue(existingCB, null) as string;
-                                                    string n2 = cbNameProp.GetValue(cbObj, null) as string;
-                                                    if (n1 == n2 && n1 == "CB_GIPROXY_PostLightDraw") { already = true; break; }
-                                                }
-                                            }
-                                            catch { }
-                                        }
-                                        catch { }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    catch { already = false; }
-                    if (already)
-                    {
-                        try { Debug.Log("[YonderMultiplayerMod] GIProxy_Deferred CB already on p2"); } catch { }
-                        return;
-                    }
-                }
-                catch { }
-                // AddCommandBuffer(CameraEvent.BeforeLighting, cb)
-                try
-                {
-                    Type ceType2 = null;
-                    try { ceType2 = Type.GetType("UnityEngine.Rendering.CameraEvent, UnityEngine"); } catch { ceType2 = null; }
-                    if (ReferenceEquals(ceType2, null))
-                    {
-                        try { ceType2 = typeof(Camera).Assembly.GetType("UnityEngine.Rendering.CameraEvent"); } catch { ceType2 = null; }
-                    }
-                    if (!ReferenceEquals(ceType2, null))
-                    {
-                        object ev2 = Enum.Parse(ceType2, "BeforeLighting");
-                        MethodInfo addCB = p2cam.GetType().GetMethod("AddCommandBuffer", new Type[] { ceType2, cbObj.GetType() });
-                        if (ReferenceEquals(addCB, null))
-                        {
-                            // fallback via base type CommandBuffer
-                            Type cbBaseType = null;
-                            try { cbBaseType = Type.GetType("UnityEngine.Rendering.CommandBuffer, UnityEngine"); } catch { cbBaseType = null; }
-                            if (ReferenceEquals(cbBaseType, null)) cbBaseType = cbObj.GetType().BaseType;
-                            if (!ReferenceEquals(cbBaseType, null)) addCB = p2cam.GetType().GetMethod("AddCommandBuffer", new Type[] { ceType2, cbBaseType });
-                            if (ReferenceEquals(addCB, null)) addCB = typeof(Camera).GetMethod("AddCommandBuffer", new Type[] { ceType2, typeof(UnityEngine.Rendering.CommandBuffer) });
-                        }
-                        if (!ReferenceEquals(addCB, null))
-                        {
-                            addCB.Invoke(p2cam, new object[] { ev2, cbObj });
-                            try { Debug.Log("[YonderMultiplayerMod] GIProxy_Deferred CB added to p2 BeforeLighting"); } catch { }
-                        }
-                        else
-                        {
-                            // last resort: p2cam.AddCommandBuffer with object cast
-                            try
-                            {
-                                MethodInfo addMi2 = typeof(Camera).GetMethod("AddCommandBuffer");
-                                if (!ReferenceEquals(addMi2, null))
-                                {
-                                    // Try via dynamic invoke with enum int + CommandBuffer
-                                    // Use reflection to find overload with int
-                                }
-                            }
-                            catch { }
-                            try { Debug.Log("[YonderMultiplayerMod] GIProxy_Deferred AddCommandBuffer method not found"); } catch { }
-                        }
-                    }
-                    else
-                    {
-                        try { Debug.Log("[YonderMultiplayerMod] CameraEvent type not found for GI"); } catch { }
-                    }
-                }
-                catch (Exception ex2)
-                {
-                    try { Debug.Log(string.Format("[YonderMultiplayerMod] EnsureGIProxyCB add fail {0}:{1}", ex2.GetType().Name, ex2.Message)); } catch { }
-                }
-            }
-            catch (Exception ex)
-            {
-                try { Debug.Log(string.Format("[YonderMultiplayerMod] EnsureGIProxyCB ex {0}:{1}", ex.GetType().Name, ex.Message)); } catch { }
-            }
-        }
-
-        private static void CloneHBAO(Camera p1cam, Camera p2cam, GameObject p2go)
-        {
-            try
-            {
-                if (ReferenceEquals(p1cam, null) || ReferenceEquals(p2cam, null) || ReferenceEquals(p2go, null)) return;
-                Type t = FindType("HBAO");
-                if (ReferenceEquals(t, null)) { try { Debug.Log("[YonderMultiplayerMod] HBAO type not found"); } catch { } return; }
-                Component src = GetComponentByType(p1cam, t);
-                if (ReferenceEquals(src, null)) { try { Debug.Log("[YonderMultiplayerMod] HBAO src null"); } catch { } return; }
-                Component existing = null;
-                try { existing = p2go.GetComponent(t) as Component; } catch { existing = null; }
-                if (!ReferenceEquals(existing, null))
-                {
-                    try { Behaviour b = existing as Behaviour; if (!ReferenceEquals(b, null)) b.enabled = true; } catch { }
-                    return;
-                }
-                // check shader supported before cloning
-                try
-                {
-                    FieldInfo fShader = t.GetField("hbaoShader", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (!ReferenceEquals(fShader, null))
-                    {
-                        object shaderObj = fShader.GetValue(src);
-                        if (!ReferenceEquals(shaderObj, null))
-                        {
-                            PropertyInfo sup = shaderObj.GetType().GetProperty("isSupported", BindingFlags.Public | BindingFlags.Instance);
-                            if (!ReferenceEquals(sup, null))
-                            {
-                                object supVal = sup.GetValue(shaderObj, null);
-                                if (supVal is bool && !(bool)supVal)
-                                {
-                                    try { Debug.Log("[YonderMultiplayerMod] HBAO shader unsupported skip"); } catch { }
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                }
-                catch { }
-                Component added = null;
-                try
-                {
-                    MethodInfo addMi = typeof(GameObject).GetMethod("AddComponent", new Type[] { typeof(Type) });
-                    if (!ReferenceEquals(addMi, null)) added = addMi.Invoke(p2go, new object[] { t }) as Component;
-                    else added = p2go.AddComponent(t) as Component;
-                }
-                catch { try { added = p2go.AddComponent(t) as Component; } catch { added = null; } }
-                if (ReferenceEquals(added, null)) return;
-                // copy settings structs via field copy (4 serialized fields)
-                string[] fields = new string[] { "m_GeneralSettings", "m_AOSettings", "m_ColorBleedingSettings", "m_BlurSettings", "hbaoShader" };
-                for (int i = 0; i < fields.Length; i++)
-                {
-                    try
-                    {
-                        FieldInfo f = t.GetField(fields[i], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                        if (ReferenceEquals(f, null)) continue;
-                        object v = f.GetValue(src);
-                        f.SetValue(added, v);
-                    }
-                    catch { }
-                }
-                try
-                {
-                    Behaviour b = added as Behaviour;
-                    if (!ReferenceEquals(b, null)) b.enabled = true;
-                }
-                catch { }
-                try { p2cam.depthTextureMode |= DepthTextureMode.Depth; } catch { }
-                try { Debug.Log("[YonderMultiplayerMod] CloneHBAO added to p2"); } catch { }
-            }
-            catch (Exception ex)
-            {
-                try { Debug.Log(string.Format("[YonderMultiplayerMod] CloneHBAO ex {0}:{1}", ex.GetType().Name, ex.Message)); } catch { }
-            }
-        }
-
-        private static void DisableHBAOOnP2(Camera p2cam, GameObject p2go)
-        {
-            try
-            {
-                if (ReferenceEquals(p2go, null) && ReferenceEquals(p2cam, null)) return;
-                Type t = FindType("HBAO");
-                if (ReferenceEquals(t, null)) return;
-                Component comp = null;
-                try
-                {
-                    if (!ReferenceEquals(p2go, null)) comp = p2go.GetComponent(t) as Component;
-                    if (ReferenceEquals(comp, null) && !ReferenceEquals(p2cam, null)) comp = GetComponentByType(p2cam, t);
-                }
-                catch { comp = null; }
-                if (ReferenceEquals(comp, null)) return;
-                try
-                {
-                    Behaviour b = comp as Behaviour;
-                    if (!ReferenceEquals(b, null)) b.enabled = false;
-                }
-                catch { }
-                try
-                {
-                    PropertyInfo en = comp.GetType().GetProperty("enabled", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (!ReferenceEquals(en, null)) en.SetValue(comp, false, null);
-                }
-                catch { }
             }
             catch { }
-        }
-
-        private static void EnsureDepthMode(Camera cam, GameObject go)
-        {
-            try
-            {
-                if (ReferenceEquals(cam, null)) return;
-                bool needDepth = false;
-                try
-                {
-                    Type ppType = FindType("PP_JDoF");
-                    if (!ReferenceEquals(ppType, null) && !ReferenceEquals(go, null))
-                    {
-                        Component c = null;
-                        try { c = go.GetComponent(ppType) as Component; } catch { c = null; }
-                        if (!ReferenceEquals(c, null))
-                        {
-                            Behaviour b = c as Behaviour;
-                            if (!ReferenceEquals(b, null) && b.enabled) needDepth = true;
-                        }
-                    }
-                }
-                catch { }
-                try
-                {
-                    Type hbaoType = FindType("HBAO");
-                    if (!ReferenceEquals(hbaoType, null) && !ReferenceEquals(go, null))
-                    {
-                        Component c2 = null;
-                        try { c2 = go.GetComponent(hbaoType) as Component; } catch { c2 = null; }
-                        if (!ReferenceEquals(c2, null))
-                        {
-                            Behaviour b2 = c2 as Behaviour;
-                            if (!ReferenceEquals(b2, null) && b2.enabled) needDepth = true;
-                        }
-                    }
-                }
-                catch { }
-                try
-                {
-                    Type ppPostType = FindType("PP_PostLighting");
-                    if (!ReferenceEquals(ppPostType, null) && !ReferenceEquals(go, null))
-                    {
-                        Component c3 = null;
-                        try { c3 = go.GetComponent(ppPostType) as Component; } catch { c3 = null; }
-                        if (!ReferenceEquals(c3, null))
-                        {
-                            Behaviour b3 = c3 as Behaviour;
-                            if (!ReferenceEquals(b3, null) && b3.enabled) needDepth = true;
-                        }
-                    }
-                }
-                catch { }
-                if (needDepth)
-                {
-                    try { cam.depthTextureMode |= DepthTextureMode.Depth; } catch { }
-                }
-            }
-            catch { }
-        }
-
-        public static bool HasP2PostProcess(Camera p2cam, GameObject p2go)
-        {
-            try
-            {
-                if (ReferenceEquals(p2cam, null) && ReferenceEquals(p2go, null)) return false;
-                Type t = FindType("PP_JDoF");
-                if (ReferenceEquals(t, null)) return false;
-                Component c = null;
-                try
-                {
-                    if (!ReferenceEquals(p2go, null)) c = p2go.GetComponent(t) as Component;
-                    if (ReferenceEquals(c, null) && !ReferenceEquals(p2cam, null)) c = GetComponentByType(p2cam, t);
-                }
-                catch { c = null; }
-                if (ReferenceEquals(c, null)) return false;
-                Behaviour b = c as Behaviour;
-                if (ReferenceEquals(b, null)) return false;
-                try { return b.enabled; } catch { return false; }
-            }
-            catch { return false; }
-        }
-
-        public static bool HasP2PostProcess(Camera p2cam)
-        {
-            try
-            {
-                if (ReferenceEquals(p2cam, null)) return false;
-                GameObject go = null;
-                try { go = p2cam.gameObject; } catch { go = null; }
-                return HasP2PostProcess(p2cam, go);
-            }
-            catch { return false; }
-        }
-
-        public static int GetCommandBufferCountForTest(Camera cam)
-        {
-            try { return GetCommandBufferCount(cam); } catch { return -1; }
-        }
-
-        public static void EnsureGIProxyCBForSync(Camera p2cam)
-        {
-            try { EnsureGIProxyCB(p2cam); } catch { }
         }
 
         /// <summary>
@@ -848,13 +325,7 @@ namespace YonderMultiplayerMod.Core
 
         public static void LogNow(Camera p1cam, Camera p2cam)
         {
-            try
-            {
-                GameObject go = null;
-                try { if (!ReferenceEquals(p2cam, null) && !ReferenceEquals(p2cam.gameObject, null)) go = p2cam.gameObject; } catch { go = null; }
-                LogComparisonInternal(p1cam, p2cam, go);
-            }
-            catch { }
+            try { LogComparisonInternal(p1cam, p2cam, null); } catch { }
         }
 
         private static void LogComparisonInternal(Camera p1cam, Camera p2cam, GameObject p2go)
@@ -865,138 +336,91 @@ namespace YonderMultiplayerMod.Core
                 try
                 {
                     Component[] p1comps = null;
-                    if (ReferenceEquals(p1cam, null))
+                    try { p1comps = p1cam.GetComponents<Component>(); } catch { p1comps = null; }
+                    if (ReferenceEquals(p1comps, null))
                     {
-                        try { Debug.Log("[YonderMultiplayerMod] P2PostMirror p1cam comps: null"); } catch { }
+                        try { p1comps = p1cam.gameObject.GetComponents<Component>(); } catch { p1comps = null; }
                     }
-                    else
+                    string names = "";
+                    if (!ReferenceEquals(p1comps, null))
                     {
-                        try { p1comps = p1cam.GetComponents<Component>(); } catch { p1comps = null; }
-                        if (ReferenceEquals(p1comps, null))
+                        for (int i = 0; i < p1comps.Length; i++)
                         {
-                            try { p1comps = p1cam.gameObject.GetComponents<Component>(); } catch { p1comps = null; }
-                        }
-                        string names = "";
-                        if (!ReferenceEquals(p1comps, null))
-                        {
-                            for (int i = 0; i < p1comps.Length; i++)
+                            try
                             {
-                                try
-                                {
-                                    Component c = p1comps[i];
-                                    if (ReferenceEquals(c, null)) continue;
-                                    string tn = "";
-                                    try { tn = c.GetType().Name; } catch { tn = "unknown"; }
-                                    if (names.Length > 0) names = names + ", ";
-                                    names = names + tn;
-                                }
-                                catch { }
+                                Component c = p1comps[i];
+                                if (ReferenceEquals(c, null)) continue;
+                                string tn = "";
+                                try { tn = c.GetType().Name; } catch { tn = "unknown"; }
+                                if (names.Length > 0) names = names + ", ";
+                                names = names + tn;
                             }
+                            catch { }
                         }
-                        if (names.Length == 0) names = "(none)";
-                        try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PostMirror p1cam comps: {0}", names)); } catch { }
                     }
+                    try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PostMirror p1cam comps: {0}", names)); } catch { }
                 }
                 catch { }
 
                 // p2cam comps
                 try
                 {
-                    if (ReferenceEquals(p2cam, null) && ReferenceEquals(p2go, null))
+                    Component[] p2comps = null;
+                    try
                     {
-                        try { Debug.Log("[YonderMultiplayerMod] P2PostMirror p2cam comps: null"); } catch { }
+                        if (!ReferenceEquals(p2go, null)) p2comps = p2go.GetComponents<Component>();
+                        else if (!ReferenceEquals(p2cam, null)) p2comps = p2cam.GetComponents<Component>();
                     }
-                    else
+                    catch { p2comps = null; }
+                    if (ReferenceEquals(p2comps, null) && !ReferenceEquals(p2cam, null))
                     {
-                        Component[] p2comps = null;
-                        try
+                        try { p2comps = p2cam.gameObject.GetComponents<Component>(); } catch { p2comps = null; }
+                    }
+                    string names2 = "";
+                    if (!ReferenceEquals(p2comps, null))
+                    {
+                        for (int i = 0; i < p2comps.Length; i++)
                         {
-                            if (!ReferenceEquals(p2go, null)) p2comps = p2go.GetComponents<Component>();
-                            else if (!ReferenceEquals(p2cam, null)) p2comps = p2cam.GetComponents<Component>();
-                        }
-                        catch { p2comps = null; }
-                        if (ReferenceEquals(p2comps, null) && !ReferenceEquals(p2cam, null))
-                        {
-                            try { p2comps = p2cam.gameObject.GetComponents<Component>(); } catch { p2comps = null; }
-                        }
-                        string names2 = "";
-                        if (!ReferenceEquals(p2comps, null))
-                        {
-                            for (int i = 0; i < p2comps.Length; i++)
+                            try
                             {
-                                try
-                                {
-                                    Component c = p2comps[i];
-                                    if (ReferenceEquals(c, null)) continue;
-                                    string tn = "";
-                                    try { tn = c.GetType().Name; } catch { tn = "unknown"; }
-                                    if (names2.Length > 0) names2 = names2 + ", ";
-                                    names2 = names2 + tn;
-                                }
-                                catch { }
+                                Component c = p2comps[i];
+                                if (ReferenceEquals(c, null)) continue;
+                                string tn = "";
+                                try { tn = c.GetType().Name; } catch { tn = "unknown"; }
+                                if (names2.Length > 0) names2 = names2 + ", ";
+                                names2 = names2 + tn;
                             }
+                            catch { }
                         }
-                        if (names2.Length == 0) names2 = "(none)";
-                        try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PostMirror p2cam comps: {0}", names2)); } catch { }
                     }
+                    try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PostMirror p2cam comps: {0}", names2)); } catch { }
                 }
                 catch { }
 
                 // comparativo settings + CommandBuffer count + Behaviour list
                 try
                 {
-                    string p1Settings = "null";
-                    string p2Settings = "null";
-                    string p1Behaviours = "null";
-                    string p2Behaviours = "null";
-                    int p1CB = -1;
-                    int p2CB = -1;
-                    try { if (!ReferenceEquals(p1cam, null)) p1Settings = BuildSettingsString(p1cam); } catch { p1Settings = "err"; }
-                    try { if (!ReferenceEquals(p2cam, null)) p2Settings = BuildSettingsString(p2cam); } catch { p2Settings = "err"; }
-                    try { p1Behaviours = BuildBehavioursString(p1cam, null); } catch { p1Behaviours = "err"; }
-                    try { p2Behaviours = BuildBehavioursString(p2cam, p2go); } catch { p2Behaviours = "err"; }
-                    try { p1CB = GetCommandBufferCount(p1cam); } catch { p1CB = -1; }
-                    try { p2CB = GetCommandBufferCount(p2cam); } catch { p2CB = -1; }
+                    string p1Settings = BuildSettingsString(p1cam);
+                    string p2Settings = BuildSettingsString(p2cam);
+                    string p1Behaviours = BuildBehavioursString(p1cam, null);
+                    string p2Behaviours = BuildBehavioursString(p2cam, p2go);
+                    int p1CB = GetCommandBufferCount(p1cam);
+                    int p2CB = GetCommandBufferCount(p2cam);
                     try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PostMirror p1 settings: {0} | CB={1} | Behaviours=[{2}]", p1Settings, p1CB, p1Behaviours)); } catch { }
                     try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PostMirror p2 settings: {0} | CB={1} | Behaviours=[{2}]", p2Settings, p2CB, p2Behaviours)); } catch { }
                     // diff hint
                     try
                     {
                         string diff = "";
-                        if (ReferenceEquals(p1cam, null) || ReferenceEquals(p2cam, null)) diff = "one cam null";
-                        else if (p1Settings == p2Settings) diff = "settings equal except rect/PP";
+                        if (p1Settings == p2Settings) diff = "settings equal except rect/PP";
                         else diff = "settings diff see above";
                         Debug.Log(string.Format("[YonderMultiplayerMod] P2PostMirror compare p1 vs p2: {0}", diff));
-                    }
-                    catch { }
-                    // extra PP presence quick grep
-                    try
-                    {
-                        string pp1 = "PP_JDoF=" + HasPP(p1cam, "PP_JDoF").ToString() + " PP_PostLighting=" + HasPP(p1cam, "PP_PostLighting").ToString() + " HBAO=" + HasPP(p1cam, "HBAO").ToString();
-                        string pp2 = "PP_JDoF=" + HasPP(p2cam, "PP_JDoF").ToString() + " PP_PostLighting=" + HasPP(p2cam, "PP_PostLighting").ToString() + " HBAO=" + HasPP(p2cam, "HBAO").ToString();
-                        Debug.Log(string.Format("[YonderMultiplayerMod] P2PostMirror PP presence p1:[{0}] p2:[{1}]", pp1, pp2));
                     }
                     catch { }
                 }
                 catch { }
             }
             catch { }
-        }
-
-        private static bool HasPP(Camera cam, string typeName)
-        {
-            try
-            {
-                if (ReferenceEquals(cam, null)) return false;
-                Type t = FindType(typeName);
-                if (ReferenceEquals(t, null)) return false;
-                Component c = GetComponentByType(cam, t);
-                if (ReferenceEquals(c, null)) return false;
-                Behaviour b = c as Behaviour;
-                if (ReferenceEquals(b, null)) return true;
-                try { return b.enabled; } catch { return true; }
-            }
-            catch { return false; }
         }
 
         private static string BuildSettingsString(Camera cam)
@@ -1033,6 +457,7 @@ namespace YonderMultiplayerMod.Core
             try { orthoSize = cam.orthographicSize.ToString("F2"); } catch { }
             try { renderingPath = cam.renderingPath.ToString(); } catch { }
             try { hdr = cam.hdr.ToString(); } catch { }
+            // allowHDR extra if exists
             try
             {
                 PropertyInfo pi = cam.GetType().GetProperty("allowHDR");
@@ -1188,6 +613,624 @@ namespace YonderMultiplayerMod.Core
             }
             catch { }
             return total;
+        }
+
+        internal static Type FindType(string name)
+        {
+            try
+            {
+                Type t = Type.GetType(name + ", Assembly-CSharp");
+                if (!ReferenceEquals(t, null)) return t;
+            }
+            catch { }
+            try
+            {
+                Type t2 = Type.GetType(name);
+                if (!ReferenceEquals(t2, null)) return t2;
+            }
+            catch { }
+            try
+            {
+                Assembly[] asm = AppDomain.CurrentDomain.GetAssemblies();
+                if (!ReferenceEquals(asm, null))
+                {
+                    for (int i = 0; i < asm.Length; i++)
+                    {
+                        try
+                        {
+                            Assembly a = asm[i];
+                            if (ReferenceEquals(a, null)) continue;
+                            Type tt = null;
+                            try { tt = a.GetType(name); } catch { tt = null; }
+                            if (!ReferenceEquals(tt, null)) return tt;
+                        }
+                        catch { }
+                    }
+                    for (int i = 0; i < asm.Length; i++)
+                    {
+                        try
+                        {
+                            Assembly a = asm[i];
+                            if (ReferenceEquals(a, null)) continue;
+                            Type[] types = null;
+                            try { types = a.GetTypes(); } catch { types = null; }
+                            if (ReferenceEquals(types, null)) continue;
+                            for (int j = 0; j < types.Length; j++)
+                            {
+                                try
+                                {
+                                    Type tj = types[j];
+                                    if (ReferenceEquals(tj, null)) continue;
+                                    string tn = "";
+                                    try { tn = tj.Name; } catch { tn = ""; }
+                                    if (tn == name) return tj;
+                                }
+                                catch { }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static Component GetComponentByType(Component camComp, Type t)
+        {
+            try
+            {
+                if (ReferenceEquals(camComp, null) || ReferenceEquals(t, null)) return null;
+                try
+                {
+                    MethodInfo mi = typeof(Component).GetMethod("GetComponent", new Type[] { typeof(Type) });
+                    if (!ReferenceEquals(mi, null))
+                    {
+                        object v = mi.Invoke(camComp, new object[] { t });
+                        if (v is Component) return (Component)v;
+                    }
+                }
+                catch { }
+                try
+                {
+                    GameObject go = null;
+                    try { go = camComp.gameObject; } catch { go = null; }
+                    if (!ReferenceEquals(go, null))
+                    {
+                        MethodInfo mi2 = typeof(GameObject).GetMethod("GetComponent", new Type[] { typeof(Type) });
+                        if (!ReferenceEquals(mi2, null))
+                        {
+                            object v2 = mi2.Invoke(go, new object[] { t });
+                            if (v2 is Component) return (Component)v2;
+                        }
+                    }
+                }
+                catch { }
+                try
+                {
+                    Component[] all = null;
+                    try { all = camComp.GetComponents<Component>(); } catch { all = null; }
+                    if (!ReferenceEquals(all, null))
+                    {
+                        for (int i = 0; i < all.Length; i++)
+                        {
+                            try
+                            {
+                                Component c = all[i];
+                                if (ReferenceEquals(c, null)) continue;
+                                string tn = "";
+                                try { tn = c.GetType().Name; } catch { tn = ""; }
+                                if (tn == t.Name) return c;
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
+            }
+            catch { }
+            return null;
+        }
+
+        private static void ClonePPJDoF(Camera p1cam, Camera p2cam, GameObject p2go)
+        {
+            try
+            {
+                if (ReferenceEquals(p1cam, null) || ReferenceEquals(p2cam, null) || ReferenceEquals(p2go, null)) return;
+                Type t = FindType("PP_JDoF");
+                if (ReferenceEquals(t, null)) { try { Debug.Log("[YonderMultiplayerMod] ClonePPJDoF type not found"); } catch { } return; }
+                Component src = null;
+                try { src = GetComponentByType(p1cam, t); } catch { src = null; }
+                if (ReferenceEquals(src, null))
+                {
+                    try { src = p1cam.gameObject.GetComponent(t) as Component; } catch { src = null; }
+                }
+                if (ReferenceEquals(src, null))
+                {
+                    try
+                    {
+                        Component[] comps = p1cam.GetComponents<Component>();
+                        if (!ReferenceEquals(comps, null))
+                        {
+                            for (int i = 0; i < comps.Length; i++)
+                            {
+                                try
+                                {
+                                    Component c = comps[i];
+                                    if (ReferenceEquals(c, null)) continue;
+                                    if (c.GetType().Name == "PP_JDoF") { src = c; break; }
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+                if (ReferenceEquals(src, null))
+                {
+                    try { Debug.Log("[YonderMultiplayerMod] ClonePPJDoF src null on p1cam"); } catch { }
+                    return;
+                }
+                Component existing = null;
+                try { existing = p2go.GetComponent(t) as Component; } catch { existing = null; }
+                if (!ReferenceEquals(existing, null))
+                {
+                    try
+                    {
+                        Behaviour b = existing as Behaviour;
+                        if (!ReferenceEquals(b, null)) b.enabled = true;
+                    }
+                    catch { }
+                    try { Debug.Log("[YonderMultiplayerMod] ClonePPJDoF already exists on p2"); } catch { }
+                    return;
+                }
+                object savedInstance = null;
+                FieldInfo fInst = null;
+                try
+                {
+                    fInst = t.GetField("instance", BindingFlags.Public | BindingFlags.Static);
+                    if (!ReferenceEquals(fInst, null)) savedInstance = fInst.GetValue(null);
+                }
+                catch { savedInstance = null; fInst = null; }
+                Component added = null;
+                try
+                {
+                    MethodInfo addMi = typeof(GameObject).GetMethod("AddComponent", new Type[] { typeof(Type) });
+                    if (!ReferenceEquals(addMi, null)) added = addMi.Invoke(p2go, new object[] { t }) as Component;
+                    else added = p2go.AddComponent(t) as Component;
+                }
+                catch { try { added = p2go.AddComponent(t) as Component; } catch { added = null; } }
+                if (ReferenceEquals(added, null))
+                {
+                    try { Debug.Log("[YonderMultiplayerMod] ClonePPJDoF AddComponent failed"); } catch { }
+                    try { if (!ReferenceEquals(fInst, null) && !ReferenceEquals(savedInstance, null)) fInst.SetValue(null, savedInstance); } catch { }
+                    return;
+                }
+                try
+                {
+                    FieldInfo fShader = t.GetField("CustomShader", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (ReferenceEquals(fShader, null)) fShader = t.GetField("CustomShader", BindingFlags.Public | BindingFlags.Instance);
+                    if (!ReferenceEquals(fShader, null))
+                    {
+                        object shaderVal = null;
+                        try { shaderVal = fShader.GetValue(src); } catch { shaderVal = null; }
+                        try { fShader.SetValue(added, shaderVal); } catch { }
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (!ReferenceEquals(fInst, null))
+                    {
+                        if (!ReferenceEquals(savedInstance, null)) fInst.SetValue(null, savedInstance);
+                        else try { fInst.SetValue(null, src); } catch { }
+                    }
+                }
+                catch { }
+                // Ensure curMaterial is created synchronously to avoid NRE if OnRenderImage fires before Start
+                try
+                {
+                    FieldInfo fMat = t.GetField("curMaterial", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fMat, null))
+                    {
+                        object curMat = null;
+                        try { curMat = fMat.GetValue(added); } catch { curMat = null; }
+                        if (ReferenceEquals(curMat, null))
+                        {
+                            // Try invoke Start to create material (checks supportsImageEffects)
+                            try
+                            {
+                                MethodInfo startMi = t.GetMethod("Start", BindingFlags.NonPublic | BindingFlags.Instance);
+                                if (!ReferenceEquals(startMi, null)) startMi.Invoke(added, null);
+                            }
+                            catch { }
+                            try { curMat = fMat.GetValue(added); } catch { curMat = null; }
+                            if (ReferenceEquals(curMat, null))
+                            {
+                                try
+                                {
+                                    FieldInfo fShader2 = t.GetField("CustomShader", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                    if (!ReferenceEquals(fShader2, null))
+                                    {
+                                        object shaderVal2 = fShader2.GetValue(added);
+                                        Shader s = shaderVal2 as Shader;
+                                        if (!ReferenceEquals(s, null))
+                                        {
+                                            Material m = new Material(s);
+                                            m.hideFlags = HideFlags.HideAndDontSave;
+                                            fMat.SetValue(added, m);
+                                        }
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                }
+                catch { }
+                try
+                {
+                    Behaviour b = added as Behaviour;
+                    if (!ReferenceEquals(b, null)) b.enabled = true;
+                }
+                catch { }
+                try { p2cam.depthTextureMode |= DepthTextureMode.Depth; } catch { }
+                try { Debug.Log("[YonderMultiplayerMod] ClonePPJDoF added to p2 (bloom)"); } catch { }
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] ClonePPJDoF ex {0}:{1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+
+        private static void ClonePPPostLighting(Camera p1cam, Camera p2cam, GameObject p2go)
+        {
+            try
+            {
+                if (ReferenceEquals(p1cam, null) || ReferenceEquals(p2cam, null) || ReferenceEquals(p2go, null)) return;
+                Type t = FindType("PP_PostLighting");
+                if (ReferenceEquals(t, null)) { try { Debug.Log("[YonderMultiplayerMod] ClonePPPostLighting type not found"); } catch { } return; }
+                Component src = null;
+                try { src = GetComponentByType(p1cam, t); } catch { src = null; }
+                if (ReferenceEquals(src, null))
+                {
+                    try
+                    {
+                        Component[] comps = p1cam.GetComponents<Component>();
+                        if (!ReferenceEquals(comps, null))
+                        {
+                            for (int i = 0; i < comps.Length; i++)
+                            {
+                                try { if (!ReferenceEquals(comps[i], null) && comps[i].GetType().Name.IndexOf("PostLighting") >= 0) { src = comps[i]; break; } } catch { }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+                if (ReferenceEquals(src, null))
+                {
+                    try { Debug.Log("[YonderMultiplayerMod] ClonePPPostLighting src null"); } catch { }
+                    return;
+                }
+                Component existing = null;
+                try { existing = p2go.GetComponent(t) as Component; } catch { existing = null; }
+                if (!ReferenceEquals(existing, null))
+                {
+                    try { Behaviour b = existing as Behaviour; if (!ReferenceEquals(b, null)) b.enabled = true; } catch { }
+                    try { Debug.Log("[YonderMultiplayerMod] ClonePPPostLighting already exists"); } catch { }
+                    return;
+                }
+                Component added = null;
+                try
+                {
+                    MethodInfo addMi = typeof(GameObject).GetMethod("AddComponent", new Type[] { typeof(Type) });
+                    if (!ReferenceEquals(addMi, null)) added = addMi.Invoke(p2go, new object[] { t }) as Component;
+                    else added = p2go.AddComponent(t) as Component;
+                }
+                catch { try { added = p2go.AddComponent(t) as Component; } catch { added = null; } }
+                if (ReferenceEquals(added, null)) { try { Debug.Log("[YonderMultiplayerMod] ClonePPPostLighting AddComponent failed"); } catch { } return; }
+                try
+                {
+                    FieldInfo fFog = t.GetField("fogMaterial", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (ReferenceEquals(fFog, null)) fFog = t.GetField("fogMaterial", BindingFlags.Public | BindingFlags.Instance);
+                    if (!ReferenceEquals(fFog, null))
+                    {
+                        object mat = null;
+                        try { mat = fFog.GetValue(src); } catch { mat = null; }
+                        try { fFog.SetValue(added, mat); } catch { }
+                    }
+                }
+                catch { }
+                try
+                {
+                    FieldInfo fCam = t.GetField("cameraRef", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fCam, null)) try { fCam.SetValue(added, p2cam); } catch { }
+                }
+                catch { }
+                try
+                {
+                    PropertyInfo supProp = t.GetProperty("isSupported", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(supProp, null))
+                    {
+                        object supVal = supProp.GetValue(added, null);
+                        if (supVal is bool && !(bool)supVal)
+                        {
+                            try { Behaviour b = added as Behaviour; if (!ReferenceEquals(b, null)) b.enabled = false; } catch { }
+                            try { Debug.Log("[YonderMultiplayerMod] ClonePPPostLighting unsupported disabled"); } catch { }
+                            return;
+                        }
+                    }
+                }
+                catch { }
+                // Force HBAO-related AO keyword off for P2 when HBAO disabled (global keyword would otherwise stay ENABLE_AO and fog samples black AO)
+                try
+                {
+                    FieldInfo fAO = t.GetField("bAOCompSet", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fAO, null)) try { fAO.SetValue(added, false); } catch { }
+                    MethodInfo setAO = t.GetMethod("SetAOComposite", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(setAO, null)) try { setAO.Invoke(added, new object[] { false }); } catch { }
+                    else try { Shader.DisableKeyword("ENABLE_AO"); } catch { }
+                    // Also ensure GI keyword matches singleton state — disable if GIProxy not enabled to avoid sampling black m_LightBuffer
+                    try
+                    {
+                        Type giProxyType = FindType("GIProxy");
+                        bool giEnabled = false;
+                        if (!ReferenceEquals(giProxyType, null))
+                        {
+                            try
+                            {
+                                FieldInfo fInstGI = giProxyType.GetField("instance", BindingFlags.Public | BindingFlags.Static);
+                                if (ReferenceEquals(fInstGI, null)) fInstGI = giProxyType.GetField("instance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                                object giInst = null;
+                                if (!ReferenceEquals(fInstGI, null)) giInst = fInstGI.GetValue(null);
+                                if (!ReferenceEquals(giInst, null))
+                                {
+                                    MethodInfo isEnabled = giProxyType.GetMethod("IsGISystemEnabled", BindingFlags.Public | BindingFlags.Instance);
+                                    if (!ReferenceEquals(isEnabled, null))
+                                    {
+                                        object v = isEnabled.Invoke(giInst, null);
+                                        if (v is bool) giEnabled = (bool)v;
+                                    }
+                                }
+                            }
+                            catch { giEnabled = false; }
+                        }
+                        FieldInfo fGI = t.GetField("bGICompSet", BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fGI, null)) try { fGI.SetValue(added, giEnabled); } catch { }
+                        MethodInfo setGI = t.GetMethod("SetGIComposite", BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(setGI, null)) try { setGI.Invoke(added, new object[] { giEnabled }); } catch { }
+                        if (!giEnabled) try { Shader.DisableKeyword("ENABLE_GI"); } catch { }
+                    }
+                    catch { }
+                    // Ensure fogMaterialInst created via SetResources if fogMaterial was just set
+                    try
+                    {
+                        MethodInfo setRes = t.GetMethod("SetResources", BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(setRes, null)) try { setRes.Invoke(added, null); } catch { }
+                    }
+                    catch { }
+                }
+                catch { }
+                try
+                {
+                    Behaviour b = added as Behaviour;
+                    if (!ReferenceEquals(b, null)) b.enabled = true;
+                }
+                catch { }
+                try { p2cam.depthTextureMode |= DepthTextureMode.Depth; } catch { }
+                try { Debug.Log("[YonderMultiplayerMod] ClonePPPostLighting added to p2 (fog)"); } catch { }
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] ClonePPPostLighting ex {0}:{1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+
+        private static void DisableHBAOOnP2(Camera p2cam, GameObject p2go)
+        {
+            try
+            {
+                if (ReferenceEquals(p2go, null) && ReferenceEquals(p2cam, null)) return;
+                Type t = FindType("HBAO");
+                if (ReferenceEquals(t, null)) return;
+                Component comp = null;
+                try
+                {
+                    if (!ReferenceEquals(p2go, null)) comp = p2go.GetComponent(t) as Component;
+                    if (ReferenceEquals(comp, null) && !ReferenceEquals(p2cam, null)) comp = GetComponentByType(p2cam, t);
+                }
+                catch { comp = null; }
+                if (ReferenceEquals(comp, null)) return;
+                try
+                {
+                    Behaviour b = comp as Behaviour;
+                    if (!ReferenceEquals(b, null)) b.enabled = false;
+                }
+                catch { }
+                try
+                {
+                    PropertyInfo en = comp.GetType().GetProperty("enabled", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(en, null)) en.SetValue(comp, false, null);
+                }
+                catch { }
+            }
+            catch { }
+        }
+
+        private static void EnsureDepthMode(Camera cam, GameObject go)
+        {
+            try
+            {
+                if (ReferenceEquals(cam, null)) return;
+                bool needDepth = false;
+                try
+                {
+                    Type ppType = FindType("PP_JDoF");
+                    if (!ReferenceEquals(ppType, null) && !ReferenceEquals(go, null))
+                    {
+                        Component c = null;
+                        try { c = go.GetComponent(ppType) as Component; } catch { c = null; }
+                        if (!ReferenceEquals(c, null))
+                        {
+                            Behaviour b = c as Behaviour;
+                            if (!ReferenceEquals(b, null) && b.enabled) needDepth = true;
+                        }
+                    }
+                }
+                catch { }
+                try
+                {
+                    Type ppPostType = FindType("PP_PostLighting");
+                    if (!ReferenceEquals(ppPostType, null) && !ReferenceEquals(go, null))
+                    {
+                        Component c3 = null;
+                        try { c3 = go.GetComponent(ppPostType) as Component; } catch { c3 = null; }
+                        if (!ReferenceEquals(c3, null))
+                        {
+                            Behaviour b3 = c3 as Behaviour;
+                            if (!ReferenceEquals(b3, null) && b3.enabled) needDepth = true;
+                        }
+                    }
+                }
+                catch { }
+                if (needDepth)
+                {
+                    try { cam.depthTextureMode |= DepthTextureMode.Depth; } catch { }
+                }
+            }
+            catch { }
+        }
+
+        internal static bool IsP2PostComponent(Component comp)
+        {
+            try
+            {
+                if (ReferenceEquals(comp, null)) return false;
+                GameObject go = null;
+                try { go = comp.gameObject; } catch { go = null; }
+                if (ReferenceEquals(go, null)) return false;
+                try
+                {
+                    GameObject p2go = null;
+                    Transform t = SplitScreen.GetP2CameraTransform();
+                    if (!ReferenceEquals(t, null)) p2go = t.gameObject;
+                    if (ReferenceEquals(p2go, null))
+                    {
+                        Camera p2c = SplitScreen.GetP2Camera();
+                        if (!ReferenceEquals(p2c, null)) p2go = p2c.gameObject;
+                    }
+                    if (!ReferenceEquals(p2go, null) && ReferenceEquals(go, p2go)) return true;
+                }
+                catch { }
+            }
+            catch { }
+            return false;
+        }
+
+        // Suppress ManualDraw when called from PP_JDoF OnRenderImage while Global owns UI — prevents consume-and-clear wipe before UICam depth10 renders
+        internal static bool _suppressManualDraw = false;
+    }
+
+    [HarmonyPatch]
+    internal static class Patch_PP_JDoF_OnRenderImage_SuppressManualDraw
+    {
+        static System.Reflection.MethodBase TargetMethod()
+        {
+            try
+            {
+                Type t = Type.GetType("PP_JDoF, Assembly-CSharp");
+                if (ReferenceEquals(t, null)) t = P2PostMirror.FindType("PP_JDoF");
+                if (!ReferenceEquals(t, null)) return t.GetMethod("OnRenderImage", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Public);
+            }
+            catch { }
+            return null;
+        }
+        static void Prefix()
+        {
+            try
+            {
+                bool shouldSuppress = false;
+                try { shouldSuppress = PlayerRegistry.IsP2Active && !SplitScreen.IsCinematicNow(); } catch { shouldSuppress = false; }
+                if (shouldSuppress) P2PostMirror._suppressManualDraw = true;
+            }
+            catch { }
+        }
+        static void Postfix()
+        {
+            try { P2PostMirror._suppressManualDraw = false; } catch { }
+        }
+    }
+
+    [HarmonyPatch]
+    internal static class Patch_DynamicTextController_ManualDraw_SuppressWhenP2PP
+    {
+        static System.Reflection.MethodBase TargetMethod()
+        {
+            try
+            {
+                Type t = Type.GetType("DynamicTextController, Assembly-CSharp");
+                if (ReferenceEquals(t, null)) t = P2PostMirror.FindType("DynamicTextController");
+                if (!ReferenceEquals(t, null)) return t.GetMethod("ManualDraw", BindingFlags.Public | BindingFlags.Instance);
+            }
+            catch { }
+            return null;
+        }
+        static bool Prefix()
+        {
+            try
+            {
+                if (P2PostMirror._suppressManualDraw) return false;
+            }
+            catch { }
+            return true;
+        }
+    }
+
+    [HarmonyPatch]
+    internal static class Patch_PP_PostLighting_OnPreRender_P2
+    {
+        static System.Reflection.MethodBase TargetMethod()
+        {
+            try
+            {
+                Type t = Type.GetType("PP_PostLighting, Assembly-CSharp");
+                if (ReferenceEquals(t, null)) t = P2PostMirror.FindType("PP_PostLighting");
+                if (!ReferenceEquals(t, null)) return t.GetMethod("OnPreRender", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Public);
+            }
+            catch { }
+            return null;
+        }
+        static void Postfix(object __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return;
+                bool isP2 = false;
+                try
+                {
+                    Component comp = __instance as Component;
+                    if (!ReferenceEquals(comp, null)) isP2 = P2PostMirror.IsP2PostComponent(comp);
+                }
+                catch { isP2 = false; }
+                if (!isP2) return;
+                // Force HBAO off for P2 — global ENABLE_AO would sample black AO when HBAO instance is P1-only
+                bool allowHBAO = false;
+                try { allowHBAO = CoopConfig.P2PostMirrorHBAO; } catch { allowHBAO = false; }
+                if (!allowHBAO)
+                {
+                    try
+                    {
+                        Type t = __instance.GetType();
+                        FieldInfo fAO = t.GetField("bAOCompSet", BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fAO, null)) fAO.SetValue(__instance, false);
+                        MethodInfo setAO = t.GetMethod("SetAOComposite", BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(setAO, null)) setAO.Invoke(__instance, new object[] { false });
+                        else Shader.DisableKeyword("ENABLE_AO");
+                    }
+                    catch { try { Shader.DisableKeyword("ENABLE_AO"); } catch { } }
+                }
+            }
+            catch { }
         }
     }
 }

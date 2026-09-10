@@ -391,61 +391,6 @@ namespace YonderMultiplayerMod.Core
                 try { _p2cam.allowMSAA = _p1cam.allowMSAA; } catch { }
                 // keep depth same as P1 (no Z fight), rect already handled
                 try { _p2cam.depth = _p1cam.depth; } catch { }
-                // RTX4060 full PP: garante DepthTextureMode.Depth se PP_JDoF/PP_PostLighting/HBAO ativo em P2 (OnEnable ja seta mas pode ser stripado)
-                try
-                {
-                    bool needDepth = false;
-                    try { if (P2PostMirror.HasP2PostProcess(_p2cam, _p2camGO)) needDepth = true; } catch { needDepth = false; }
-                    if (!needDepth)
-                    {
-                        try
-                        {
-                            if (!ReferenceEquals(_p2camGO, null))
-                            {
-                                Component[] comps = null;
-                                try { comps = _p2camGO.GetComponents<Component>(); } catch { comps = null; }
-                                if (!ReferenceEquals(comps, null))
-                                {
-                                    for (int i = 0; i < comps.Length; i++)
-                                    {
-                                        try
-                                        {
-                                            Component c = comps[i];
-                                            if (ReferenceEquals(c, null)) continue;
-                                            string tn = "";
-                                            try { tn = c.GetType().Name; } catch { tn = ""; }
-                                            if (tn.IndexOf("PostLighting") >= 0 || tn.IndexOf("HBAO") >= 0)
-                                            {
-                                                Behaviour b = c as Behaviour;
-                                                if (!ReferenceEquals(b, null) && b.enabled) { needDepth = true; break; }
-                                            }
-                                        }
-                                        catch { }
-                                    }
-                                }
-                            }
-                        }
-                        catch { }
-                    }
-                    if (needDepth) { try { _p2cam.depthTextureMode |= DepthTextureMode.Depth; } catch { } }
-                }
-                catch { }
-                // re-garante GI CB se caiu (ex: alguma chamada RemoveAll)
-                try
-                {
-                    bool needGI = true;
-                    try { needGI = CoopConfig.P2PostMirrorCheap; } catch { needGI = true; }
-                    if (needGI)
-                    {
-                        int cb = -1;
-                        try { cb = P2PostMirror.GetCommandBufferCountForTest(_p2cam); } catch { cb = -1; }
-                        if (cb == 0)
-                        {
-                            try { P2PostMirror.EnsureGIProxyCBForSync(_p2cam); } catch { }
-                        }
-                    }
-                }
-                catch { }
             }
             catch { }
         }

@@ -33,6 +33,9 @@ namespace YonderMultiplayerMod.Core
         /// <summary>Se true, permite copiar HBAO/PP_PostLighting/GIProxy CommandBuffers p1->p2. Default false — nunca copiar HBAO (custo ~igual, evita invalid pass com HBAO off).</summary>
         public static bool P2PostMirrorHBAO = false;
 
+        /// <summary>Se true, clona PP_JDoF bloom/exposure + PP_PostLighting fog para P2 (RTX 4060 ~2x blit). Mantem HBAO off e GlobalUI como dono da UI (DrawWithCB suprimido). Default true para testar.</summary>
+        public static bool P2FullBloomFog = true;
+
         /// <summary>Sensibilidade da orbita da camera P2 (graus por segundo por unidade de eixo).
         /// Vanilla cadeia: 1.5*8*86*33*0.8 ~= 27244 de ganho bruto (rotateSumRate 0.8 * rotateMaxRateX 86 * 33fps * 1.5 * 8 do Input),
         /// com dt 1/33 resulta ~825°/s bruto mas com dampen 6.5 + clamp resulta ~400°/s percebido; P2 usa base 30 * ganho x8 = 240°/s
