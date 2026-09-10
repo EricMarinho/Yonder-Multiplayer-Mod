@@ -62,6 +62,8 @@
     <Compile Include="Core\P2InputGuard.cs" />
     <Compile Include="Core\CoopSpawner.cs" />
     <Compile Include="Core\GameplayGate.cs" />
+    <Compile Include="Core\P2GlobalFix.cs" />
+    <Compile Include="Core\P2BloomFix.cs" />
     <Compile Include="Core\P2PostMirror.cs" />
     <Compile Include="Core\GlobalUIRenderer.cs" />
     <Compile Include="Core\P2WorldIconManager.cs" />

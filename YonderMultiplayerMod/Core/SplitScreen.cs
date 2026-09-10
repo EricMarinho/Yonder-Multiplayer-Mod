@@ -634,6 +634,7 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
 
+                try { P2GlobalFix.Hook(p1cam, _p2cam); } catch { }
                 _splitActive = true;
             }
             catch { try { _splitActive = false; } catch { } }
@@ -641,6 +642,7 @@ namespace YonderMultiplayerMod.Core
 
         public static void DisableSplit()
         {
+            try { P2GlobalFix.Unhook(); } catch { }
             try
             {
                 if (!ReferenceEquals(_p2camGO, null))

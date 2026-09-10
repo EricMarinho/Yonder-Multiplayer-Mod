@@ -419,6 +419,33 @@ namespace YonderMultiplayerMod.Core
                     catch { }
                 }
                 catch { }
+
+                // TASK 1 baseline: global keywords + matrices + RT sizes (proves screen-size vs viewport leak)
+                try
+                {
+                    string kw = BuildGlobalKeywordString();
+                    try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PostMirror globals keywords: {0}", kw)); } catch { }
+                }
+                catch { }
+                try
+                {
+                    string gm = BuildGlobalMatrixInfo(p1cam, p2cam);
+                    try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PostMirror globals matrices: {0}", gm)); } catch { }
+                }
+                catch { }
+                try
+                {
+                    string rt = BuildRenderTextureInfo(p1cam, p2cam, p2go);
+                    try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PostMirror RT info: {0}", rt)); } catch { }
+                }
+                catch { }
+                try
+                {
+                    string hs = "";
+                    try { hs = P2GlobalFix.GetHookState(); } catch { hs = "err"; }
+                    try { Debug.Log(string.Format("[YonderMultiplayerMod] P2GlobalFix state: {0}", hs)); } catch { }
+                }
+                catch { }
             }
             catch { }
         }
@@ -1125,6 +1152,281 @@ namespace YonderMultiplayerMod.Core
             }
             catch { }
             return false;
+        }
+
+        // TASK 1 helpers: global leak baseline
+
+        private static string BuildGlobalKeywordString()
+        {
+            string list = "";
+            try
+            {
+                string[] keys = new string[] { "ENABLE_GI", "ENABLE_AO", "GI_HALFRES", "GI_SAMPLE_LOW", "GI_SAMPLE_MED", "GI_SAMPLE_HIGH", "GI_SAMPLE_ULTRA" };
+                for (int i = 0; i < keys.Length; i++)
+                {
+                    string k = keys[i];
+                    string v = "err";
+                    try
+                    {
+                        bool en = false;
+                        try { en = Shader.IsKeywordEnabled(k); } catch { en = false; }
+                        v = en ? "ON" : "OFF";
+                    }
+                    catch { v = "err"; }
+                    string entry = string.Format("{0}={1}", k, v);
+                    if (list.Length > 0) list = list + " ";
+                    list = list + entry;
+                }
+            }
+            catch { }
+            if (list == null || list.Length == 0) list = "none";
+            return list;
+        }
+
+        private static string BuildGlobalMatrixInfo(Camera p1cam, Camera p2cam)
+        {
+            string info = "";
+            try
+            {
+                // p1 vs p2 worldToCamera diff
+                string p1w2c = "err";
+                string p2w2c = "err";
+                string p1pos = "err";
+                string p2pos = "err";
+                string gViewProj = "err";
+                string gViewProjInv = "err";
+                string viewProjInv2 = "err";
+                try
+                {
+                    if (!ReferenceEquals(p1cam, null))
+                    {
+                        Matrix4x4 m = p1cam.worldToCameraMatrix;
+                        p1w2c = string.Format("{0:F2},{1:F2},{2:F2}", m.m03, m.m13, m.m23);
+                        try { Vector3 p = p1cam.transform.position; p1pos = string.Format("{0:F1},{1:F1},{2:F1}", p.x, p.y, p.z); } catch { }
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (!ReferenceEquals(p2cam, null))
+                    {
+                        Matrix4x4 m2 = p2cam.worldToCameraMatrix;
+                        p2w2c = string.Format("{0:F2},{1:F2},{2:F2}", m2.m03, m2.m13, m2.m23);
+                        try { Vector3 p = p2cam.transform.position; p2pos = string.Format("{0:F1},{1:F1},{2:F1}", p.x, p.y, p.z); } catch { }
+                    }
+                }
+                catch { }
+                try
+                {
+                    Matrix4x4 gv = Shader.GetGlobalMatrix("gViewProj");
+                    gViewProj = string.Format("{0:F2},{1:F2},{2:F2}", gv.m03, gv.m13, gv.m23);
+                }
+                catch { try { Matrix4x4 gv2 = Shader.GetGlobalMatrix("_ViewProjInv"); gViewProj = gViewProj + "/_VPI_err"; } catch { } }
+                try
+                {
+                    Matrix4x4 inv = Shader.GetGlobalMatrix("gViewProjInv");
+                    gViewProjInv = string.Format("{0:F2},{1:F2}", inv.m03, inv.m23);
+                }
+                catch { }
+                try
+                {
+                    Matrix4x4 vpi = Shader.GetGlobalMatrix("_ViewProjInv");
+                    viewProjInv2 = string.Format("{0:F2},{1:F2}", vpi.m03, vpi.m23);
+                }
+                catch { }
+                string same = "unknown";
+                try
+                {
+                    if (!ReferenceEquals(p1cam, null) && !ReferenceEquals(p2cam, null))
+                    {
+                        Matrix4x4 a = p1cam.worldToCameraMatrix;
+                        Matrix4x4 b = p2cam.worldToCameraMatrix;
+                        bool eq = (a.m03 == b.m03 && a.m13 == b.m13 && a.m23 == b.m23);
+                        same = eq ? "cam w2c SAME (leak!)" : "cam w2c DIFF";
+                    }
+                }
+                catch { }
+                info = string.Format("p1pos={0} p2pos={1} p1w2c={2} p2w2c={3} gViewProj={4} gViewProjInv={5} _ViewProjInv={6} [{7}] screen={8}x{9} rectP1={10} rectP2={11}",
+                    p1pos, p2pos, p1w2c, p2w2c, gViewProj, gViewProjInv, viewProjInv2, same, Screen.width, Screen.height,
+                    !ReferenceEquals(p1cam, null) ? p1cam.rect.ToString() : "null",
+                    !ReferenceEquals(p2cam, null) ? p2cam.rect.ToString() : "null");
+            }
+            catch { info = "err"; }
+            return info;
+        }
+
+        private static string BuildRenderTextureInfo(Camera p1cam, Camera p2cam, GameObject p2go)
+        {
+            string info = "";
+            try
+            {
+                string giBuf = "none";
+                try
+                {
+                    Type t = FindType("GIProxy_Deferred");
+                    if (!ReferenceEquals(t, null))
+                    {
+                        FieldInfo fInst = t.GetField("instance", BindingFlags.Public | BindingFlags.Static);
+                        if (!ReferenceEquals(fInst, null))
+                        {
+                            object inst = fInst.GetValue(null);
+                            if (!ReferenceEquals(inst, null))
+                            {
+                                FieldInfo fBuf = t.GetField("m_LightBuffer", BindingFlags.NonPublic | BindingFlags.Instance);
+                                if (!ReferenceEquals(fBuf, null))
+                                {
+                                    object buf = fBuf.GetValue(inst);
+                                    RenderTexture rt = buf as RenderTexture;
+                                    if (!ReferenceEquals(rt, null))
+                                    {
+                                        giBuf = string.Format("GI lightBuf {0}x{1} fmt={2}", rt.width, rt.height, rt.format);
+                                    }
+                                    else giBuf = "GI lightBuf null";
+                                }
+                                // halfRes flag
+                                try
+                                {
+                                    FieldInfo fHalf = t.GetField("m_halfRes", BindingFlags.NonPublic | BindingFlags.Instance);
+                                    if (!ReferenceEquals(fHalf, null))
+                                    {
+                                        object hv = fHalf.GetValue(inst);
+                                        giBuf = giBuf + string.Format(" halfRes={0}", hv);
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                }
+                catch { giBuf = "GI err"; }
+
+                string jDoF1 = "p1 JDoF none";
+                string jDoF2 = "p2 JDoF none";
+                try
+                {
+                    Type tj = FindType("PP_JDoF");
+                    if (!ReferenceEquals(tj, null) && !ReferenceEquals(p1cam, null))
+                    {
+                        Component c1 = GetComponentByType(p1cam, tj);
+                        if (ReferenceEquals(c1, null)) try { c1 = p1cam.gameObject.GetComponent(tj) as Component; } catch { }
+                        if (!ReferenceEquals(c1, null))
+                        {
+                            FieldInfo fChain = tj.GetField("downsampleChain", BindingFlags.NonPublic | BindingFlags.Instance);
+                            FieldInfo fActive = tj.GetField("activeBloomChainNum", BindingFlags.NonPublic | BindingFlags.Instance);
+                            FieldInfo fPrevX = tj.GetField("prevScreenSizeX", BindingFlags.NonPublic | BindingFlags.Instance);
+                            FieldInfo fPrevY = tj.GetField("prevScreenSizeY", BindingFlags.NonPublic | BindingFlags.Instance);
+                            string chainInfo = "";
+                            try
+                            {
+                                object chainObj = null;
+                                if (!ReferenceEquals(fChain, null)) chainObj = fChain.GetValue(c1);
+                                Array arr = chainObj as Array;
+                                if (!ReferenceEquals(arr, null))
+                                {
+                                    chainInfo = string.Format("len={0}", arr.Length);
+                                    // try read first element size
+                                    try
+                                    {
+                                        object first = arr.GetValue(0);
+                                        if (!ReferenceEquals(first, null))
+                                        {
+                                            Type ppt = first.GetType();
+                                            MethodInfo mRead = ppt.GetMethod("ReadTexture");
+                                            if (!ReferenceEquals(mRead, null))
+                                            {
+                                                object rtObj = mRead.Invoke(first, null);
+                                                RenderTexture rt2 = rtObj as RenderTexture;
+                                                if (!ReferenceEquals(rt2, null)) chainInfo = chainInfo + string.Format(" [0]={0}x{1}", rt2.width, rt2.height);
+                                            }
+                                        }
+                                    }
+                                    catch { }
+                                }
+                                else chainInfo = "null";
+                            }
+                            catch { chainInfo = "err"; }
+                            string active = "?";
+                            string prev = "?";
+                            try { if (!ReferenceEquals(fActive, null)) active = fActive.GetValue(c1).ToString(); } catch { }
+                            try { if (!ReferenceEquals(fPrevX, null) && !ReferenceEquals(fPrevY, null)) prev = string.Format("{0}x{1}", fPrevX.GetValue(c1), fPrevY.GetValue(c1)); } catch { }
+                            jDoF1 = string.Format("p1 JDoF chain {0} active={1} prev={2}", chainInfo, active, prev);
+                        }
+                    }
+                }
+                catch { jDoF1 = "p1 JDoF err"; }
+                try
+                {
+                    Type tj2 = FindType("PP_JDoF");
+                    if (!ReferenceEquals(tj2, null))
+                    {
+                        Component c2 = null;
+                        if (!ReferenceEquals(p2go, null)) try { c2 = p2go.GetComponent(tj2) as Component; } catch { }
+                        if (ReferenceEquals(c2, null) && !ReferenceEquals(p2cam, null)) try { c2 = GetComponentByType(p2cam, tj2); } catch { }
+                        if (!ReferenceEquals(c2, null))
+                        {
+                            FieldInfo fChain2 = tj2.GetField("downsampleChain", BindingFlags.NonPublic | BindingFlags.Instance);
+                            FieldInfo fActive2 = tj2.GetField("activeBloomChainNum", BindingFlags.NonPublic | BindingFlags.Instance);
+                            FieldInfo fPrevX2 = tj2.GetField("prevScreenSizeX", BindingFlags.NonPublic | BindingFlags.Instance);
+                            FieldInfo fPrevY2 = tj2.GetField("prevScreenSizeY", BindingFlags.NonPublic | BindingFlags.Instance);
+                            string chainInfo2 = "";
+                            try
+                            {
+                                object chainObj2 = null;
+                                if (!ReferenceEquals(fChain2, null)) chainObj2 = fChain2.GetValue(c2);
+                                Array arr2 = chainObj2 as Array;
+                                if (!ReferenceEquals(arr2, null))
+                                {
+                                    chainInfo2 = string.Format("len={0}", arr2.Length);
+                                    try
+                                    {
+                                        object first2 = arr2.GetValue(0);
+                                        if (!ReferenceEquals(first2, null))
+                                        {
+                                            Type ppt2 = first2.GetType();
+                                            MethodInfo mRead2 = ppt2.GetMethod("ReadTexture");
+                                            if (!ReferenceEquals(mRead2, null))
+                                            {
+                                                object rtObj2 = mRead2.Invoke(first2, null);
+                                                RenderTexture rt2b = rtObj2 as RenderTexture;
+                                                if (!ReferenceEquals(rt2b, null)) chainInfo2 = chainInfo2 + string.Format(" [0]={0}x{1}", rt2b.width, rt2b.height);
+                                            }
+                                        }
+                                    }
+                                    catch { }
+                                }
+                                else chainInfo2 = "null";
+                            }
+                            catch { chainInfo2 = "err"; }
+                            string active2 = "?";
+                            string prev2 = "?";
+                            try { if (!ReferenceEquals(fActive2, null)) active2 = fActive2.GetValue(c2).ToString(); } catch { }
+                            try { if (!ReferenceEquals(fPrevX2, null) && !ReferenceEquals(fPrevY2, null)) prev2 = string.Format("{0}x{1}", fPrevX2.GetValue(c2), fPrevY2.GetValue(c2)); } catch { }
+                            jDoF2 = string.Format("p2 JDoF chain {0} active={1} prev={2}", chainInfo2, active2, prev2);
+                        }
+                    }
+                }
+                catch { jDoF2 = "p2 JDoF err"; }
+
+                string globalBlur = "no global";
+                try
+                {
+                    // try peek Shader.GetGlobalTexture for Prev blur (if any)
+                    try
+                    {
+                        Texture t1 = Shader.GetGlobalTexture("_PrevPrimBlurTexture");
+                        Texture t2 = Shader.GetGlobalTexture("_PrevSubBlurTexture");
+                        string s1 = ReferenceEquals(t1, null) ? "null" : string.Format("{0}x{1}", t1.width, t1.height);
+                        string s2 = ReferenceEquals(t2, null) ? "null" : string.Format("{0}x{1}", t2.width, t2.height);
+                        globalBlur = string.Format("global PrevPrim={0} PrevSub={1}", s1, s2);
+                    }
+                    catch { globalBlur = "global blur err"; }
+                }
+                catch { }
+
+                info = string.Format("{0} | {1} | {2} | {3}", giBuf, jDoF1, jDoF2, globalBlur);
+            }
+            catch { info = "err"; }
+            return info;
         }
 
         // Suppress ManualDraw when called from PP_JDoF OnRenderImage while Global owns UI — prevents consume-and-clear wipe before UICam depth10 renders

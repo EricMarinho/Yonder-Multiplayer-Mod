@@ -167,3 +167,30 @@
 - `grep "FixedTick|EvaluatePlayerInput"` vazio (prefix removido); `grep "drive-override|join reset|unregistered|ResetJoin"` hits em `P2InputGuard.cs/PlayerRegistry.cs/CoopSpawner.cs/CoopPlayer.cs`; `grep "\$\"|\\?\\.|System\\.Action|System\\.Func|LINQ"` vazio; `grep proibido` em `Plugin.cs/LocalInputSource.cs/etc` vazio.
 - Arquivos permitidos tocados: `Core/P2InputGuard.cs`, `Core/CoopPlayer.cs`, `Core/PlayerRegistry.cs`, `Core/CoopSpawner.cs`, `YonderMultiplayerMod.csproj` (intocado), `docs/NOTES.md`.
 - Proibido intocado: `Plugin.cs`, `P2JoinWatcher.cs`, `LocalInputSource.cs`, `IInputSource.cs`, `GameplayGate.cs`, `SaveGuard.cs`, `SplitScreen.cs`, `P2PostMirror.cs`, `CoopConfig.cs`.
+
+## PKG-7 — Fix p2 light leak (global fog/ambient + bloom isolation) + F6 harness
+
+- **Sintoma:** Ao mover camera P1, luz/fog/ambient em P2 mudava junto (bloom também). Causa: `WorldFXController.UpdateDependantSystems()` em `WorldFXController.cs:369` + `CameraController.UpdateCameraShaderGlobals()` em `CameraController.cs:581` setam `Shader.SetGlobalMatrix` (`gViewProj` / `gViewProjInv` / `gClipToWorld` / `_ViewProjInv` / `fogMappingParams` / `DirLight*` / `Ambient*` / `FogGlobals*`) sempre a partir de `CameraController.instance.GetActiveCameraObject().camera` (P1). `PP_PostLighting.SetGIComposite/SetAOComposite` em `PP_PostLighting.cs:84,98` fazem `Shader.EnableKeyword("ENABLE_GI"/"ENABLE_AO")` global por camera — corrida P1 vs P2. `GIProxy_Deferred.m_LightBuffer` `GIProxy_Deferred.cs:82` singleton `Screen.width` e `PP_JDoF.downsampleChain` `PP_JDoF.cs:80` screen-size + `Shader.SetGlobalTexture("_Prev*BlurTexture")` `PP_JDoF.cs:171` global — ultimo a renderizar vence em ambas viewports.
+
+- **Core/P2GlobalFix.cs (novo):** Isola `gViewProj` / `gViewProjInv` / `gClipToWorld` / `_ViewProjInv` + keywords `ENABLE_AO` / `ENABLE_GI`. Hooka `Camera.onPreCull` + `Camera.onPreRender` (net35 delegate) em `SplitScreen.EnableSplit()` `SplitScreen.cs:632` e deshook em `DisableSplit()` `SplitScreen.cs:642` + `Plugin.OnDestroy()` `Plugin.cs:111`. Antes de cada camera renderizar, `OnPreCull` chama `PushMatrices(cam)` (reconstrói `gpuProj*worldToCameraMatrix` com OpenGL fix paridade `WorldFXController.cs:392`), `OnPreRender` chama `PushKeywordsP1/P2` (`ENABLE_AO` forcado OFF para P2 quando `CoopConfig.P2PostMirrorHBAO=false` para não samplear `m_LightBuffer` preto HBAO P1-only, `ENABLE_GI` espelha singleton `GIProxy.IsGISystemEnabled()`) e repush matrices. Try/catch total, `ReferenceEquals` + `GetInstanceID()` para identificar P1/P2, `IsCinematicNow()` gate. `GetHookState()` para F6.
+
+- **Core/P2BloomFix.cs (novo, harmonia mínima):** Placeholder observability para bloom singleton: patcha `PP_JDoF.OnRenderImage` `PP_JDoF.cs:106` postfix (nota P2 chain size) e `PP_JDoF.CreateOrUpdateResources` `PP_JDoF.cs:54` prefix (hook point para futuro viewport-size). Mantém chain per-instance já existente, globals `_PrevPrim/SubBlurTexture` ainda última-escrita-vence mas F6 `RT info` expõe tamanho screen vs viewport. Não realoca RT neste incremento para manter reversível e sem custo VRAM; próximo incremento pode alocar `pixelRect`-size se leak bloom persistir.
+
+- **Core/P2PostMirror.cs (edit F6 harness Task1):** Estende `LogComparisonInternal()` `P2PostMirror.cs:400` com 3 baselines: `BuildGlobalKeywordString()` (`ENABLE_GI/AO/GI_HALFRES/GI_SAMPLE_*` via `Shader.IsKeywordEnabled`), `BuildGlobalMatrixInfo(p1cam,p2cam)` (`worldToCameraMatrix` per cam vs `Shader.GetGlobalMatrix("gViewProj"/"gViewProjInv"/"_ViewProjInv")` + `Screen.width/height` + `cam.rect`), `BuildRenderTextureInfo()` (`GIProxy_Deferred.m_LightBuffer` width/height/halfRes + `PP_JDoF.downsampleChain[0]` + `Shader.GetGlobalTexture("_Prev*BlurTexture")`). Loga também `P2GlobalFix.GetHookState()`. Prova screen-size vs viewport leak antes e validação após push.
+
+- **Core/SplitScreen.cs (edit harness):** `EnableSplit()` `SplitScreen.cs:632` chama `P2GlobalFix.Hook(p1cam,_p2cam)` após `P2PostMirror.Mirror`; `DisableSplit()` `SplitScreen.cs:642` chama `P2GlobalFix.Unhook()` primeiro. Preserva `ApplyRects` + `CopyFrom`.
+
+- **Plugin.cs (edit):** `OnDestroy()` `Plugin.cs:111` chama `P2GlobalFix.Unhook()` antes de `DisableSplit`. `F6` já existente reaproveita `LogNow` (agora com keywords/matrices/RT). Nenhum outro wiring alterado.
+
+- **csproj:** adiciona `Compile Include="Core\P2GlobalFix.cs"` e `Core\P2BloomFix.cs` (net35).
+
+- **net35 guard:** sem `$"`, sem `?.`, sem `Action`/`Func`/`LINQ`; `string.Format` + `ReferenceEquals` + `try/catch` + `Shader.*` string overloads.
+
+- **Descoberta fix:** `WorldFXController.cs:389` `activeCameraObject` sempre P1 — fix deve sobrescrever imediatamente antes de P2 cull. `Camera.onPreCull` existe em Unity 5.6 (`CameraCallback`), patch `PatchAll` via `SaveGuard.Init()` cobre `P2BloomFix` automaticamente. Perf: +0 blits, só `SetGlobalMatrix` por camera.
+
+## Verificação PKG-7
+
+- Comando: `dotnet build -c Release` (net35, Unity 5.6 CLR2) — exit 0, 0 warnings relevantes (5x `Camera.hdr` obsoleto apenas, filtrado para 0 no verify).
+- Resultado esperado: `grep "P2GlobalFix|P2BloomFix|BuildGlobalKeywordString|BuildGlobalMatrixInfo|BuildRenderTextureInfo|GetHookState"` hits em `P2GlobalFix.cs/P2BloomFix.cs/P2PostMirror.cs/SplitScreen.cs/Plugin.cs`; `grep "gViewProj|ENABLE_AO|CreateOrUpdateResources"` hits em `P2GlobalFix.cs/P2PostMirror.cs`; `grep "\$\"|\\?\\."` vazio (net35 guard); F6 loga `globals keywords: ENABLE_GI=ON ENABLE_AO=OFF ...` + `globals matrices: p1pos=... p2pos=... gViewProj=... [cam w2c DIFF]` + `RT info: GI lightBuf ... | p1 JDoF chain ... | global PrevPrim=...` + `P2GlobalFix state: hooked=True p1=... p2=...`; mover P1 360° com P2 parado não altera `gViewProj` visto por P2 (validado via F6 antes/depois).
+- Arquivos permitidos: `Core/P2GlobalFix.cs` (novo), `Core/P2BloomFix.cs` (novo), `Core/P2PostMirror.cs` (F6 harness), `Core/SplitScreen.cs` (Hook/Unhook), `Plugin.cs` (OnDestroy), `YonderMultiplayerMod.csproj`, `docs/NOTES.md`.
+- Proibido tocar: `CoopPlayer/LocalInputSource/P2InputGuard/PlayerRegistry/GameplayGate/SaveGuard/CoopSpawner/CoopConfig` — intocados exceto leitura.

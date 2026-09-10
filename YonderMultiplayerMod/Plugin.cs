@@ -108,6 +108,7 @@ public class Plugin : BaseUnityPlugin
             if (!ReferenceEquals(_p2JoinHandler, null)) PlayerRegistry.OnP2JoinRequest -= _p2JoinHandler;
         }
         catch { }
+        try { YonderMultiplayerMod.Core.P2GlobalFix.Unhook(); } catch { }
         try { SplitScreen.DisableSplit(); } catch { }
         try { CoopSpawner.DespawnP2(); } catch { }
     }
