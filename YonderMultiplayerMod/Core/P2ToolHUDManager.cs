@@ -201,13 +201,13 @@ namespace YonderMultiplayerMod.Core
                 try { if (!ReferenceEquals(fRight, null)) right = fRight.GetValue(hud) as UIElement_InputPrompt; } catch { }
                 if (hide)
                 {
-                    try { if (!ReferenceEquals(backing, null) && backing.IsVisible()) backing.TransitionOut(); } catch { }
-                    try { if (!ReferenceEquals(main, null) && main.IsVisible()) main.TransitionOut(); } catch { }
-                    try { if (!ReferenceEquals(left, null) && left.IsVisible()) left.TransitionOut(); } catch { }
-                    try { if (!ReferenceEquals(right, null) && right.IsVisible()) right.TransitionOut(); } catch { }
-                    try { if (!ReferenceEquals(cl, null) && cl.IsVisible()) cl.TransitionOut(); } catch { }
-                    try { if (!ReferenceEquals(cr, null) && cr.IsVisible()) cr.TransitionOut(); } catch { }
-                    if (!ReferenceEquals(subs, null)) for (int i = 0; i < subs.Length; i++) try { if (!ReferenceEquals(subs[i], null) && subs[i].IsVisible()) subs[i].TransitionOut(); } catch { }
+                    try { if (!ReferenceEquals(backing, null) && backing.IsVisible() && (int)backing.transitionState != 1) backing.TransitionOut(); } catch { }
+                    try { if (!ReferenceEquals(main, null) && main.IsVisible() && (int)main.transitionState != 1) main.TransitionOut(); } catch { }
+                    try { if (!ReferenceEquals(left, null) && left.IsVisible() && (int)left.transitionState != 1) left.TransitionOut(); } catch { }
+                    try { if (!ReferenceEquals(right, null) && right.IsVisible() && (int)right.transitionState != 1) right.TransitionOut(); } catch { }
+                    try { if (!ReferenceEquals(cl, null) && cl.IsVisible() && (int)cl.transitionState != 1) cl.TransitionOut(); } catch { }
+                    try { if (!ReferenceEquals(cr, null) && cr.IsVisible() && (int)cr.transitionState != 1) cr.TransitionOut(); } catch { }
+                    if (!ReferenceEquals(subs, null)) for (int i = 0; i < subs.Length; i++) try { if (!ReferenceEquals(subs[i], null) && subs[i].IsVisible() && (int)subs[i].transitionState != 1) subs[i].TransitionOut(); } catch { }
                 }
                 else
                 {
@@ -239,13 +239,13 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (ReferenceEquals(set.backing, null) || !set.backing.IsVisible()) return;
-                try { set.backing.TransitionOut(); } catch { }
-                try { set.mainIcon.TransitionOut(); } catch { }
-                try { set.left.TransitionOut(); } catch { }
-                try { set.right.TransitionOut(); } catch { }
-                try { set.chevronL.TransitionOut(); } catch { }
-                try { set.chevronR.TransitionOut(); } catch { }
-                for (int i = 0; i < ToolIconNum; i++) try { if (!ReferenceEquals(set.subIcons[i], null)) set.subIcons[i].TransitionOut(); } catch { }
+                try { if ((int)set.backing.transitionState != 1) set.backing.TransitionOut(); } catch { }
+                try { if (!ReferenceEquals(set.mainIcon, null) && (int)set.mainIcon.transitionState != 1) set.mainIcon.TransitionOut(); } catch { }
+                try { if (!ReferenceEquals(set.left, null) && (int)set.left.transitionState != 1) set.left.TransitionOut(); } catch { }
+                try { if (!ReferenceEquals(set.right, null) && (int)set.right.transitionState != 1) set.right.TransitionOut(); } catch { }
+                try { if (!ReferenceEquals(set.chevronL, null) && (int)set.chevronL.transitionState != 1) set.chevronL.TransitionOut(); } catch { }
+                try { if (!ReferenceEquals(set.chevronR, null) && (int)set.chevronR.transitionState != 1) set.chevronR.TransitionOut(); } catch { }
+                for (int i = 0; i < ToolIconNum; i++) try { if (!ReferenceEquals(set.subIcons[i], null) && (int)set.subIcons[i].transitionState != 1) set.subIcons[i].TransitionOut(); } catch { }
             }
             catch { }
         }
