@@ -47,7 +47,7 @@ namespace YonderMultiplayerMod.Core
     [HarmonyPatch(typeof(PlayerController), "Action_Interaction")]
     internal static class Patch_PlayerController_ActionInteraction_AnimFix
     {
-        static void Postfix(PlayerController __instance, string animName, Actor.InteractionType interactionType, bool bUseTargetActor, ref bool __result)
+        static void Postfix(PlayerController __instance, string animName, Actor.InteractionType interactionType, ref bool __result)
         {
             try
             {
@@ -56,70 +56,14 @@ namespace YonderMultiplayerMod.Core
                 bool isP2 = false;
                 try { isP2 = !ReferenceEquals(PlayerRegistry.P2, null) && ReferenceEquals(__instance, PlayerRegistry.P2); } catch { isP2 = false; }
                 if (!isP2) return;
-                // T2: ensure animation will tick
                 try
                 {
                     Animation anim = null;
                     try { anim = __instance.GetComponentInChildren<Animation>(); } catch { anim = null; }
-                    if (ReferenceEquals(anim, null))
-                    {
-                        try
-                        {
-                            FieldInfo fAnim = typeof(PlayerController).GetField("anim", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                            if (!ReferenceEquals(fAnim, null)) anim = fAnim.GetValue(__instance) as Animation;
-                        }
-                        catch { }
-                        if (ReferenceEquals(anim, null))
-                        {
-                            try { anim = __instance.transform.GetComponentInChildren<Animation>(); } catch { }
-                        }
-                    }
                     if (!ReferenceEquals(anim, null))
                     {
                         try { anim.enabled = true; } catch { }
                         try { anim.cullingType = AnimationCullingType.AlwaysAnimate; } catch { }
-                        // ensure skeletonRoot anim as well
-                        try
-                        {
-                            FieldInfo fSkel = typeof(PlayerController).GetField("skeletonRoot", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                            if (!ReferenceEquals(fSkel, null))
-                            {
-                                GameObject skel = fSkel.GetValue(__instance) as GameObject;
-                                if (!ReferenceEquals(skel, null))
-                                {
-                                    Animation skelAnim = skel.GetComponent<Animation>();
-                                    if (!ReferenceEquals(skelAnim, null))
-                                    {
-                                        try { skelAnim.enabled = true; } catch { }
-                                        try { skelAnim.cullingType = AnimationCullingType.AlwaysAnimate; } catch { }
-                                    }
-                                }
-                            }
-                        }
-                        catch { }
-                        // ensure interactionAnim state is valid
-                        try
-                        {
-                            FieldInfo fInter = typeof(PlayerController).GetField("interactionAnim", BindingFlags.NonPublic | BindingFlags.Instance);
-                            AnimationState st = null;
-                            if (!ReferenceEquals(fInter, null)) st = fInter.GetValue(__instance) as AnimationState;
-                            if (!ReferenceEquals(st, null))
-                            {
-                                try { st.enabled = true; } catch { }
-                                try { if (st.speed == 0f) st.speed = 1f; } catch { }
-                                try { if (st.weight == 0f) st.weight = 1f; } catch { }
-                                // force sample once to kick off
-                                try { st.normalizedTime = 0f; } catch { }
-                            }
-                            else
-                            {
-                                // fallback: try to play directly if CrossFadeQueued returned null
-                                try { anim.Play(animName); } catch { }
-                                try { anim.Sample(); } catch { }
-                            }
-                        }
-                        catch { }
-                        try { anim.Sample(); } catch { }
                     }
                 }
                 catch { }

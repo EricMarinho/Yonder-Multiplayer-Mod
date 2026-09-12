@@ -58,6 +58,36 @@ namespace YonderMultiplayerMod.Core
             try { _nextGroundedRecoveryTime = Time.realtimeSinceStartup + 1.5f; } catch { _nextGroundedRecoveryTime = 1.5f; }
             try { P2InputGuard.EnsurePatched(); } catch { }
             try { if (!ReferenceEquals(_p2, null)) P2InputGuard.RegisterP2(_p2); } catch { }
+            try { WakeP2Animation(); } catch { }
+        }
+
+        private void WakeP2Animation()
+        {
+            try
+            {
+                if (ReferenceEquals(_p2, null)) return;
+                Animation anim = null;
+                try { anim = _p2.GetComponentInChildren<Animation>(); } catch { anim = null; }
+                if (ReferenceEquals(anim, null)) try { anim = GetFieldUp(_p2, "anim") as Animation; } catch { anim = null; }
+                if (ReferenceEquals(anim, null)) return;
+                try { anim.enabled = true; } catch { }
+                try { anim.cullingType = AnimationCullingType.AlwaysAnimate; } catch { }
+                try
+                {
+                    foreach (AnimationState state in anim)
+                    {
+                        if (ReferenceEquals(state, null)) continue;
+                        string n = "";
+                        try { n = state.name; } catch { n = ""; }
+                        if (!string.IsNullOrEmpty(n) && (n.Contains("Pose_") || n.Contains("Additive"))) continue;
+                        try { state.enabled = true; } catch { }
+                        try { state.speed = 1f; } catch { }
+                    }
+                }
+                catch { }
+                try { anim.Sample(); } catch { }
+            }
+            catch { }
         }
 
         private void Awake()
@@ -73,6 +103,7 @@ namespace YonderMultiplayerMod.Core
             try { P2InputGuard.EnsurePatched(); } catch { }
             try { if (!ReferenceEquals(_p2, null)) P2InputGuard.RegisterP2(_p2); } catch { }
             try { if (!_hasLastDrive) { _hasLastDrive = false; _lastMx = 0f; _lastMy = 0f; } } catch { }
+            try { WakeP2Animation(); } catch { }
         }
 
         private void FixedUpdate()
@@ -530,12 +561,15 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
 
-                // Best practice: advance P2 animation at 60Hz Update rate (smooth) not FixedUpdate 15Hz (choppy)
+                // Native AlwaysAnimate only — manual advance disabled to prevent 2x post-interaction
                 try
                 {
                     Animation a = null;
                     try { a = _p2.anim; } catch { a = null; }
-                    if (!ReferenceEquals(a, null)) TryManualAdvanceP2Anim(a);
+                    if (!ReferenceEquals(a, null))
+                    {
+                        try { if (a.cullingType != AnimationCullingType.AlwaysAnimate) a.cullingType = AnimationCullingType.AlwaysAnimate; } catch { }
+                    }
                 }
                 catch { }
             }
@@ -1048,8 +1082,6 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
                 try { Debug.Log(string.Format("[YonderMultiplayerMod] P2Anim peA={0} peM={1} moveWeight={2} anim@{3} {4} cull={5} skRoot={6} states=[{7}] bone=[{8}] rel=[{9}] clock=[{10}] rb=[{11}] {12}", peA, peM, mw, owner, en, cull, skActive, states, boneMotion, relMotion, animClock, rbAudit, keeperKids)); } catch { }
-                // Best practice vanilla: manual time advance fallback only if Unity stalled (P2 idleT 0 vs P1 advancing). Mirrors P1's delta * speed, then Sample.
-                try { TryManualAdvanceP2Anim(anim); } catch { }
                 // C1 P1 baseline: same clock for P1 to compare wrapMode/animatePhysics/isPlaying
                 try
                 {
@@ -1086,73 +1118,10 @@ namespace YonderMultiplayerMod.Core
             catch { }
         }
 
-        // Best practice: vanilla-faithful manual advance only when Unity stalls (P2 idleT frozen). Advances enabled states by delta*speed and syncs locoAnimPoint so Walk loop continues.
+        // Disabled — manual advance caused 2x post-interaction (native AlwaysAnimate now handles it). Keep stub to avoid call sites breaking.
         private void TryManualAdvanceP2Anim(Animation anim)
         {
-            try
-            {
-                if (ReferenceEquals(anim, null) || ReferenceEquals(_p2, null)) return;
-                if (!anim.enabled) return;
-                if (!anim.gameObject.activeInHierarchy) return;
-                float dt = 0f;
-                try { dt = Time.deltaTime; } catch { try { dt = Time.fixedDeltaTime; } catch { dt = 0.016f; } }
-                if (dt <= 0.0001f) return;
-                try { if (Time.timeScale == 0f) return; } catch { }
-                // only advance if P2 time is stalled vs P1 (cheap check: idleT not advancing)
-                // but for best practice we advance all enabled weighted states with speed !=0
-                bool did = false;
-                try
-                {
-                    foreach (AnimationState st in anim)
-                    {
-                        try
-                        {
-                            if (ReferenceEquals(st, null) || !st.enabled) continue;
-                            if (st.weight < 0.01f) continue;
-                            float sp = 0f;
-                            try { sp = st.speed; } catch { sp = 0f; }
-                            if (Mathf.Abs(sp) < 0.001f) continue;
-                            // skip additive pose states (Pose_Man etc speed 0 already filtered)
-                            try { st.time += dt * sp; did = true; } catch { }
-                        }
-                        catch { }
-                    }
-                }
-                catch { }
-                if (did)
-                {
-                    try { anim.Sample(); } catch { }
-                    // sync locoAnimPoint so Walk's normalizedTime feedback uses advanced time (vanilla AnimUpdate reads Walk.normalizedTime)
-                    try
-                    {
-                        AnimationState w = null;
-                        try { w = anim[StringLibrary.Walk]; } catch { w = null; }
-                        if (!ReferenceEquals(w, null) && w.enabled)
-                        {
-                            float norm = 0f;
-                            try { norm = w.normalizedTime; } catch { norm = 0f; }
-                            if (float.IsNaN(norm)) norm = 0f;
-                            norm = norm % 1f;
-                            if (norm < 0f) norm += 1f;
-                            try
-                            {
-                                Type t = _p2.GetType();
-                                FieldInfo f = null;
-                                while (!ReferenceEquals(t, null) && ReferenceEquals(f, null))
-                                {
-                                    try { f = t.GetField("locoAnimPoint", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { f = null; }
-                                    if (!ReferenceEquals(f, null)) break;
-                                    try { t = t.BaseType; } catch { break; }
-                                }
-                                if (!ReferenceEquals(f, null)) f.SetValue(_p2, norm);
-                            }
-                            catch { }
-                        }
-                    }
-                    catch { }
-                }
-            }
-            catch { }
+            return;
         }
 
         private void MaybeLogDrive(float mx, float my)
