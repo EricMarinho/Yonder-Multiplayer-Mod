@@ -67,6 +67,7 @@
     <Compile Include="Core\P2PostMirror.cs" />
     <Compile Include="Core\GlobalUIRenderer.cs" />
     <Compile Include="Core\P2WorldIconManager.cs" />
+    <Compile Include="Core\P2ToolHUDManager.cs" />
     <Compile Include="Core\SplitScreen.cs" />
     <Compile Include="Core\IInputSource.cs" />
     <Compile Include="Core\LocalInputSource.cs" />

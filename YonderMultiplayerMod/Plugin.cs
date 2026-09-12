@@ -76,6 +76,7 @@ public class Plugin : BaseUnityPlugin
 
         try { GlobalUIRenderer.EnsureCreated(); } catch { }
         try { P2WorldIconManager.EnsureCreated(); } catch { }
+        try { P2ToolHUDManager.EnsureCreated(); } catch { }
 
         try
         {
