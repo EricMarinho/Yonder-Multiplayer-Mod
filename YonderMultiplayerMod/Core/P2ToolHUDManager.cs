@@ -362,13 +362,13 @@ namespace YonderMultiplayerMod.Core
                 // split: hide vanilla, ensure clones
                 HideVanilla(true);
                 bool ok1 = false, ok2 = false;
-                try { ok1 = EnsureSet(_p1, true); } catch { ok1 = false; }
-                try { ok2 = EnsureSet(_p2, false); } catch { ok2 = false; }
-                // update rect if screen changed (aspect res)
+                try { ok1 = EnsureSet(_p1, false); } catch { ok1 = false; }
+                try { ok2 = EnsureSet(_p2, true); } catch { ok2 = false; }
+                // update rect if screen changed (aspect res) — P1 bottom, P2 top
                 try
                 {
-                    Rect cur1 = GetVanillaBackingRect(); cur1.y += Helpers.screenRect.height * 0.5f;
-                    Rect cur2 = GetVanillaBackingRect();
+                    Rect cur1 = GetVanillaBackingRect();
+                    Rect cur2 = GetVanillaBackingRect(); cur2.y += Helpers.screenRect.height * 0.5f;
                     if (ok1 && (Math.Abs(_p1.backingRect.x - cur1.x) > 1f || Math.Abs(_p1.backingRect.y - cur1.y) > 1f))
                     {
                         _p1.backingRect = cur1;
