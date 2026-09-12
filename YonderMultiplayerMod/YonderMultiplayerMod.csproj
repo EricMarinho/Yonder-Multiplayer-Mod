@@ -70,6 +70,7 @@
     <Compile Include="Core\P2ToolHUDManager.cs" />
     <Compile Include="Core\P2ToolRequirementPatch.cs" />
     <Compile Include="Core\P2AnimFix.cs" />
+    <Compile Include="Core\P2PickupPatch.cs" />
     <Compile Include="Core\SplitScreen.cs" />
     <Compile Include="Core\IInputSource.cs" />
     <Compile Include="Core\LocalInputSource.cs" />
