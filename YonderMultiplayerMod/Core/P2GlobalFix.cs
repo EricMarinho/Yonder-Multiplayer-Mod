@@ -15,12 +15,26 @@ namespace YonderMultiplayerMod.Core
         private static Camera _p1;
         private static Camera _p2;
         private static readonly object _lock = new object();
+        // Snapshot do estado P1 para restaurar apos P2 renderizar (evita state leak 1-frame jitter P1)
+        private static Matrix4x4 _p1ViewProj = Matrix4x4.identity;
+        private static Matrix4x4 _p1ViewProjInv = Matrix4x4.identity;
+        private static Matrix4x4 _p1ViewProjInvAlt = Matrix4x4.identity;
+        private static Matrix4x4 _p1ClipToWorld = Matrix4x4.identity;
+        private static bool _hasSnapshot = false;
+        private static bool _snapshotKeywordsAO = true;
+        private static bool _snapshotKeywordsGI = false;
+
+        internal static bool IsEnabled()
+        {
+            try { return CoopConfig.P2GlobalFixEnabled; } catch { return true; }
+        }
 
         // Hook when split active
         public static void Hook(Camera p1cam, Camera p2cam)
         {
             try
             {
+                if (!IsEnabled()) return;
                 if (ReferenceEquals(p1cam, null) || ReferenceEquals(p2cam, null)) return;
                 lock (_lock)
                 {
@@ -39,6 +53,11 @@ namespace YonderMultiplayerMod.Core
                         Camera.onPreRender += OnPreRender;
                     }
                     catch (Exception ex2) { try { Debug.Log(string.Format("[YonderMultiplayerMod] P2GlobalFix onPreRender hook fail {0}:{1}", ex2.GetType().Name, ex2.Message)); } catch { } }
+                    try
+                    {
+                        Camera.onPostRender += OnPostRender;
+                    }
+                    catch (Exception ex3) { try { Debug.Log(string.Format("[YonderMultiplayerMod] P2GlobalFix onPostRender hook fail {0}:{1}", ex3.GetType().Name, ex3.Message)); } catch { } }
                     _hooked = true;
                     try { Debug.Log(string.Format("[YonderMultiplayerMod] P2GlobalFix hooked p1={0} p2={1}", p1cam.GetInstanceID(), p2cam.GetInstanceID())); } catch { }
                 }
@@ -66,19 +85,63 @@ namespace YonderMultiplayerMod.Core
                 {
                     try { Camera.onPreCull -= OnPreCull; } catch { }
                     try { Camera.onPreRender -= OnPreRender; } catch { }
+                    try { Camera.onPostRender -= OnPostRender; } catch { }
                     try { Debug.Log("[YonderMultiplayerMod] P2GlobalFix unhooked"); } catch { }
                 }
             }
             catch { }
             _hooked = false;
+            _hasSnapshot = false;
             _p1 = null;
             _p2 = null;
+        }
+
+        private static void SaveSnapshot()
+        {
+            try
+            {
+                try { _p1ViewProj = Shader.GetGlobalMatrix("gViewProj"); } catch { _p1ViewProj = Matrix4x4.identity; }
+                try { _p1ViewProjInv = Shader.GetGlobalMatrix("gViewProjInv"); } catch { _p1ViewProjInv = Matrix4x4.identity; }
+                try { _p1ViewProjInvAlt = Shader.GetGlobalMatrix("_ViewProjInv"); } catch { _p1ViewProjInvAlt = Matrix4x4.identity; }
+                try { _p1ClipToWorld = Shader.GetGlobalMatrix("gClipToWorld"); } catch { _p1ClipToWorld = Matrix4x4.identity; }
+                try { _snapshotKeywordsAO = Shader.IsKeywordEnabled("ENABLE_AO"); } catch { _snapshotKeywordsAO = true; }
+                try { _snapshotKeywordsGI = Shader.IsKeywordEnabled("ENABLE_GI"); } catch { _snapshotKeywordsGI = false; }
+                _hasSnapshot = true;
+            }
+            catch { _hasSnapshot = false; }
+        }
+
+        private static void RestoreSnapshot()
+        {
+            try
+            {
+                if (!_hasSnapshot) return;
+                try { Shader.SetGlobalMatrix("gViewProj", _p1ViewProj); } catch { }
+                try { Shader.SetGlobalMatrix("gViewProjInv", _p1ViewProjInv); } catch { }
+                try { Shader.SetGlobalMatrix("_ViewProjInv", _p1ViewProjInvAlt); } catch { }
+                try { Shader.SetGlobalMatrix("gClipToWorld", _p1ClipToWorld); } catch { }
+                try
+                {
+                    if (_snapshotKeywordsAO) Shader.EnableKeyword("ENABLE_AO");
+                    else Shader.DisableKeyword("ENABLE_AO");
+                }
+                catch { }
+                try
+                {
+                    if (_snapshotKeywordsGI) Shader.EnableKeyword("ENABLE_GI");
+                    else Shader.DisableKeyword("ENABLE_GI");
+                }
+                catch { }
+                _hasSnapshot = false;
+            }
+            catch { }
         }
 
         private static void OnPreCull(Camera cam)
         {
             try
             {
+                if (!IsEnabled()) return;
                 if (ReferenceEquals(cam, null) || cam == null) return;
                 try { if (ReferenceEquals(_p1, null) && _p1 == null && ReferenceEquals(_p2, null) && _p2 == null) return; } catch { }
                 bool isP2 = false;
@@ -86,12 +149,16 @@ namespace YonderMultiplayerMod.Core
                 try { isP2 = ReferenceEquals(cam, _p2) || (!ReferenceEquals(_p2, null) && cam.GetInstanceID() == _p2.GetInstanceID()); } catch { }
                 try { isP1 = ReferenceEquals(cam, _p1) || (!ReferenceEquals(_p1, null) && cam.GetInstanceID() == _p1.GetInstanceID()); } catch { }
                 if (!isP1 && !isP2) return;
-                // don't push during cinematic (P2 hidden) — but still keep P1 push
                 try
                 {
                     if (isP2 && SplitScreen.IsCinematicNow()) return;
                 }
                 catch { }
+                if (isP2)
+                {
+                    // Salva estado P1 antes de sujar com P2
+                    SaveSnapshot();
+                }
                 PushMatrices(cam);
             }
             catch { }
@@ -101,6 +168,7 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                if (!IsEnabled()) return;
                 if (ReferenceEquals(cam, null) || cam == null) return;
                 try { if (ReferenceEquals(_p1, null) && _p1 == null && ReferenceEquals(_p2, null) && _p2 == null) return; } catch { }
                 bool isP2 = false;
@@ -113,11 +181,36 @@ namespace YonderMultiplayerMod.Core
                     if (isP2 && SplitScreen.IsCinematicNow()) return;
                 }
                 catch { }
+                if (isP2 && !_hasSnapshot)
+                {
+                    SaveSnapshot();
+                }
                 // keywords are global — set per-camera before its opaque
                 if (isP2) PushKeywordsP2();
                 else PushKeywordsP1();
                 // also push matrices again (OnPreRender fires after cull, ensures correct for image effects)
                 PushMatrices(cam);
+            }
+            catch { }
+        }
+
+        private static void OnPostRender(Camera cam)
+        {
+            try
+            {
+                if (!IsEnabled()) return;
+                if (ReferenceEquals(cam, null) || cam == null) return;
+                try { if (ReferenceEquals(_p1, null) && _p1 == null && ReferenceEquals(_p2, null) && _p2 == null) return; } catch { }
+                bool isP2 = false;
+                try { isP2 = ReferenceEquals(cam, _p2) || (!ReferenceEquals(_p2, null) && cam.GetInstanceID() == _p2.GetInstanceID()); } catch { isP2 = false; }
+                if (!isP2) return;
+                try
+                {
+                    if (SplitScreen.IsCinematicNow()) return;
+                }
+                catch { }
+                // Restaura P1 imediatamente apos P2 desenhar — evita state leak no proximo LateTick de P1
+                RestoreSnapshot();
             }
             catch { }
         }

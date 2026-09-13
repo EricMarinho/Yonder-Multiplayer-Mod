@@ -26,6 +26,58 @@ namespace YonderMultiplayerMod.Core
         private static float _p2yaw = 0f;
         private static float _p2pitch = 0f;
         private static IInputSource _p2CamSource = null;
+        // PKG-C throttle: change-triggered or max 1-2 Hz heartbeat for AudioListener / rect / sync
+        private static float _nextAudioCheckTime = 0f;
+        private static float _nextApplyRectsTime = 0f;
+        private static float _nextSyncTime = 0f;
+        private static bool _audioDirty = true;
+        private static Rect _lastP1Rect = new Rect(0f, 0f, 0f, 0f);
+        private static Rect _lastP2Rect = new Rect(0f, 0f, 0f, 0f);
+        private static int _lastCullingMask = -1;
+        private static bool _rectsInitialized = false;
+
+        // PKG-C cached reflection (lazy, null-check + re-resolve on scene reload)
+        private static Type s_gcType = null;
+        private static FieldInfo s_gcInstField = null;
+        private static PropertyInfo s_gcInstProp = null;
+        private static MethodInfo s_gcGetState = null;
+
+        private static Type s_ccType = null;
+        private static FieldInfo s_ccInstField = null;
+        private static PropertyInfo s_ccInstProp = null;
+        private static MethodInfo s_ccGetActiveCameraType = null;
+        private static FieldInfo s_ccDefaultDistField = null;
+        private static FieldInfo s_ccMinHideDistField = null;
+        private static MethodInfo s_ccGetViewCamera = null;
+        private static FieldInfo s_ccViewCameraField = null;
+        private static FieldInfo s_ccViewCameraGOField = null;
+        private static FieldInfo[] s_ccCinematicFields = null;
+        private static PropertyInfo[] s_ccCinematicProps = null;
+
+        private static Type s_tcType = null;
+        private static PropertyInfo s_tcInstProp = null;
+        private static MethodInfo s_tcGetAppDelta = null;
+        private static MethodInfo s_tcIsPaused = null;
+
+        private static Type s_p2TypeCache = null;
+        private static MethodInfo s_p2GetBodyPos = null;
+        private static MethodInfo s_p2GetPos = null;
+        private static MethodInfo s_p2GetVelocity = null;
+
+        private static Type s_helpersType = null;
+        private static MethodInfo s_helpersQuadVec = null;
+        private static MethodInfo s_helpersQuadFloat = null;
+
+        private static Type s_chType = null;
+        private static MethodInfo s_chUpd = null;
+        private static MethodInfo s_chGad = null;
+
+        private static Type s_wfxType = null;
+        private static PropertyInfo s_wfxInstProp = null;
+        private static MethodInfo s_wfxGetFov = null;
+
+        private static Type s_locoTypeCache = null;
+        private static FieldInfo s_locoHeightField = null;
 
         // PKG-1 estado proprio P2 espelhado de CameraController (EvaluateOrbitCamera)
         private static float _p2VertAngle = 0f;
@@ -39,6 +91,313 @@ namespace YonderMultiplayerMod.Core
         // alias smoothed para grep e compat vanilla (smoothedLookAhead/smoothedMoveAhead)
         private static Vector3 smoothedLookAhead = Vector3.zero;
         private static Vector3 smoothedMoveAhead = Vector3.zero;
+
+        // PKG-C helpers: throttle + cached reflection resolvers
+        private static bool ShouldCheckAudioListeners()
+        {
+            try
+            {
+                float now = 0f;
+                try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
+                if (_audioDirty)
+                {
+                    _audioDirty = false;
+                    _nextAudioCheckTime = now + 1f;
+                    return true;
+                }
+                if (now >= _nextAudioCheckTime)
+                {
+                    _nextAudioCheckTime = now + 1f;
+                    return true;
+                }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        private static void MarkAudioDirty()
+        {
+            try { _audioDirty = true; } catch { }
+        }
+
+        private static bool ShouldApplyRects()
+        {
+            try
+            {
+                float now = 0f;
+                try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
+                if (now >= _nextApplyRectsTime) return true;
+                if (!_rectsInitialized) return true;
+                if (ReferenceEquals(_p1cam, null) || ReferenceEquals(_p2cam, null)) return false;
+                try
+                {
+                    Rect cur1 = _p1cam.rect;
+                    Rect cur2 = _p2cam.rect;
+                    if (cur1.x != _lastP1Rect.x || cur1.y != _lastP1Rect.y || cur1.width != _lastP1Rect.width || cur1.height != _lastP1Rect.height) return true;
+                    if (cur2.x != _lastP2Rect.x || cur2.y != _lastP2Rect.y || cur2.width != _lastP2Rect.width || cur2.height != _lastP2Rect.height) return true;
+                }
+                catch { }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        private static bool ShouldSyncCamera()
+        {
+            try
+            {
+                float now = 0f;
+                try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
+                if (now >= _nextSyncTime) return true;
+                if (ReferenceEquals(_p1cam, null) || ReferenceEquals(_p2cam, null)) return false;
+                try
+                {
+                    int curMask = 0;
+                    try { curMask = _p1cam.cullingMask; } catch { curMask = _lastCullingMask; }
+                    if (curMask != _lastCullingMask) return true;
+                }
+                catch { }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        private static void EnsureGcCache()
+        {
+            try
+            {
+                if (ReferenceEquals(s_gcType, null))
+                {
+                    try { s_gcType = Type.GetType("GameController, Assembly-CSharp"); } catch { s_gcType = null; }
+                }
+                if (ReferenceEquals(s_gcType, null)) return;
+                if (ReferenceEquals(s_gcInstField, null) && ReferenceEquals(s_gcInstProp, null))
+                {
+                    try { s_gcInstField = s_gcType.GetField("instance", BindingFlags.Public | BindingFlags.Static); } catch { s_gcInstField = null; }
+                    try { if (ReferenceEquals(s_gcInstField, null)) s_gcInstProp = s_gcType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); } catch { s_gcInstProp = null; }
+                }
+                if (ReferenceEquals(s_gcGetState, null))
+                {
+                    try { s_gcGetState = s_gcType.GetMethod("GetGameState", BindingFlags.Public | BindingFlags.Instance); } catch { s_gcGetState = null; }
+                }
+            }
+            catch { }
+        }
+
+        private static void EnsureCcCache()
+        {
+            try
+            {
+                if (ReferenceEquals(s_ccType, null))
+                {
+                    try { s_ccType = Type.GetType("CameraController, Assembly-CSharp"); } catch { s_ccType = null; }
+                }
+                if (ReferenceEquals(s_ccType, null)) return;
+                if (ReferenceEquals(s_ccInstField, null) && ReferenceEquals(s_ccInstProp, null))
+                {
+                    try { s_ccInstField = s_ccType.GetField("instance", BindingFlags.Public | BindingFlags.Static); } catch { s_ccInstField = null; }
+                    try { if (ReferenceEquals(s_ccInstField, null)) s_ccInstProp = s_ccType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); } catch { s_ccInstProp = null; }
+                }
+                if (ReferenceEquals(s_ccGetActiveCameraType, null))
+                {
+                    try { s_ccGetActiveCameraType = s_ccType.GetMethod("GetActiveCameraType", BindingFlags.Public | BindingFlags.Instance); } catch { s_ccGetActiveCameraType = null; }
+                }
+                if (ReferenceEquals(s_ccDefaultDistField, null))
+                {
+                    try { s_ccDefaultDistField = s_ccType.GetField("defaultGameCameraDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static); } catch { s_ccDefaultDistField = null; }
+                }
+                if (ReferenceEquals(s_ccMinHideDistField, null))
+                {
+                    try { s_ccMinHideDistField = s_ccType.GetField("minCameraPlayerHideDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static); } catch { s_ccMinHideDistField = null; }
+                }
+                if (ReferenceEquals(s_ccGetViewCamera, null))
+                {
+                    try { s_ccGetViewCamera = s_ccType.GetMethod("GetViewCamera", BindingFlags.Public | BindingFlags.Instance); } catch { s_ccGetViewCamera = null; }
+                }
+                if (ReferenceEquals(s_ccViewCameraField, null))
+                {
+                    try { s_ccViewCameraField = s_ccType.GetField("viewCamera", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance); } catch { s_ccViewCameraField = null; }
+                }
+                if (ReferenceEquals(s_ccViewCameraGOField, null))
+                {
+                    try { s_ccViewCameraGOField = s_ccType.GetField("viewCameraGO", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { s_ccViewCameraGOField = null; }
+                }
+                if (ReferenceEquals(s_ccCinematicFields, null) || ReferenceEquals(s_ccCinematicProps, null))
+                {
+                    try
+                    {
+                        string[] fieldNames = new string[] { "cinematicCameraRig", "cinematicRig", "cinematicCamera", "cutsceneRig", "cutsceneCameraRig", "CinematicCameraRig" };
+                        if (ReferenceEquals(s_ccCinematicFields, null))
+                        {
+                            FieldInfo[] arr = new FieldInfo[fieldNames.Length];
+                            for (int i = 0; i < fieldNames.Length; i++)
+                            {
+                                try { arr[i] = s_ccType.GetField(fieldNames[i], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { arr[i] = null; }
+                            }
+                            s_ccCinematicFields = arr;
+                        }
+                        if (ReferenceEquals(s_ccCinematicProps, null))
+                        {
+                            PropertyInfo[] parr = new PropertyInfo[fieldNames.Length];
+                            for (int i = 0; i < fieldNames.Length; i++)
+                            {
+                                try { parr[i] = s_ccType.GetProperty(fieldNames[i], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { parr[i] = null; }
+                            }
+                            s_ccCinematicProps = parr;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        private static void EnsureTcCache()
+        {
+            try
+            {
+                if (ReferenceEquals(s_tcType, null))
+                {
+                    try { s_tcType = Type.GetType("TimeController, Assembly-CSharp"); } catch { s_tcType = null; }
+                }
+                if (ReferenceEquals(s_tcType, null)) return;
+                if (ReferenceEquals(s_tcInstProp, null))
+                {
+                    try { s_tcInstProp = s_tcType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); } catch { s_tcInstProp = null; }
+                }
+                if (ReferenceEquals(s_tcGetAppDelta, null))
+                {
+                    try { s_tcGetAppDelta = s_tcType.GetMethod("GetAppTimeDelta", BindingFlags.Public | BindingFlags.Instance); } catch { s_tcGetAppDelta = null; }
+                }
+                if (ReferenceEquals(s_tcIsPaused, null))
+                {
+                    try { s_tcIsPaused = s_tcType.GetMethod("IsGamePaused", BindingFlags.Public | BindingFlags.Instance); } catch { s_tcIsPaused = null; }
+                }
+            }
+            catch { }
+        }
+
+        private static void EnsureHelpersCache()
+        {
+            try
+            {
+                if (ReferenceEquals(s_helpersType, null))
+                {
+                    try { s_helpersType = Type.GetType("Helpers, Assembly-CSharp"); } catch { s_helpersType = null; }
+                }
+                if (ReferenceEquals(s_helpersType, null)) return;
+                if (ReferenceEquals(s_helpersQuadVec, null))
+                {
+                    try { s_helpersQuadVec = s_helpersType.GetMethod("GetQuadraticCoordinates", new Type[] { typeof(Vector3), typeof(Vector3), typeof(Vector3), typeof(float) }); } catch { s_helpersQuadVec = null; }
+                }
+                if (ReferenceEquals(s_helpersQuadFloat, null))
+                {
+                    try { s_helpersQuadFloat = s_helpersType.GetMethod("GetQuadraticCoordinates", new Type[] { typeof(float), typeof(float), typeof(float), typeof(float) }); } catch { s_helpersQuadFloat = null; }
+                }
+            }
+            catch { }
+        }
+
+        private static void EnsureChCache()
+        {
+            try
+            {
+                if (ReferenceEquals(s_chType, null))
+                {
+                    try { s_chType = Type.GetType("CameraController+CameraCollisionHandler, Assembly-CSharp"); } catch { s_chType = null; }
+                    if (ReferenceEquals(s_chType, null))
+                    {
+                        try
+                        {
+                            if (ReferenceEquals(s_ccType, null)) EnsureCcCache();
+                            if (!ReferenceEquals(s_ccType, null))
+                            {
+                                Type[] nested = s_ccType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic);
+                                for (int i = 0; i < nested.Length; i++)
+                                {
+                                    if (nested[i].Name == "CameraCollisionHandler") { s_chType = nested[i]; break; }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                if (ReferenceEquals(s_chType, null)) return;
+                if (ReferenceEquals(s_chUpd, null))
+                {
+                    try { s_chUpd = s_chType.GetMethod("UpdateCameraClipsPoints", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static); } catch { s_chUpd = null; }
+                }
+                if (ReferenceEquals(s_chGad, null))
+                {
+                    try { s_chGad = s_chType.GetMethod("GetAdjustedDistance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static); } catch { s_chGad = null; }
+                }
+            }
+            catch { }
+        }
+
+        private static void EnsureWfxCache()
+        {
+            try
+            {
+                if (ReferenceEquals(s_wfxType, null))
+                {
+                    try { s_wfxType = Type.GetType("WorldFXController, Assembly-CSharp"); } catch { s_wfxType = null; }
+                }
+                if (ReferenceEquals(s_wfxType, null)) return;
+                if (ReferenceEquals(s_wfxInstProp, null))
+                {
+                    try { s_wfxInstProp = s_wfxType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); } catch { s_wfxInstProp = null; }
+                }
+                if (ReferenceEquals(s_wfxGetFov, null))
+                {
+                    try { s_wfxGetFov = s_wfxType.GetMethod("GetVisual_FOV", BindingFlags.Public | BindingFlags.Instance); } catch { s_wfxGetFov = null; }
+                }
+            }
+            catch { }
+        }
+
+        private static void EnsureP2Cache(Type p2Type)
+        {
+            try
+            {
+                if (ReferenceEquals(p2Type, null)) return;
+                if (!ReferenceEquals(s_p2TypeCache, p2Type))
+                {
+                    s_p2TypeCache = p2Type;
+                    s_p2GetBodyPos = null;
+                    s_p2GetPos = null;
+                    s_p2GetVelocity = null;
+                }
+                if (ReferenceEquals(s_p2GetBodyPos, null) && ReferenceEquals(s_p2GetPos, null))
+                {
+                    try { s_p2GetBodyPos = p2Type.GetMethod("GetBodyPos", BindingFlags.Public | BindingFlags.Instance); } catch { s_p2GetBodyPos = null; }
+                    try { s_p2GetPos = p2Type.GetMethod("GetPos", BindingFlags.Public | BindingFlags.Instance); } catch { s_p2GetPos = null; }
+                }
+                if (ReferenceEquals(s_p2GetVelocity, null))
+                {
+                    try { s_p2GetVelocity = p2Type.GetMethod("GetPlayerVelocity", BindingFlags.Public | BindingFlags.Instance); } catch { s_p2GetVelocity = null; }
+                }
+            }
+            catch { }
+        }
+
+        private static void EnsureLocoCache(Type locoType)
+        {
+            try
+            {
+                if (ReferenceEquals(locoType, null)) return;
+                if (!ReferenceEquals(s_locoTypeCache, locoType))
+                {
+                    s_locoTypeCache = locoType;
+                    s_locoHeightField = null;
+                }
+                if (ReferenceEquals(s_locoHeightField, null))
+                {
+                    try { s_locoHeightField = locoType.GetField("actorHeight", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { s_locoHeightField = null; }
+                }
+            }
+            catch { }
+        }
 
         public static void SetP2CamSource(IInputSource src)
         {
@@ -71,12 +430,17 @@ namespace YonderMultiplayerMod.Core
             Camera cam = null;
             try
             {
+                EnsureCcCache();
                 CameraController cc = CameraController.instance;
                 if (!ReferenceEquals(cc, null))
                 {
                     try
                     {
-                        MethodInfo gm = cc.GetType().GetMethod("GetViewCamera", BindingFlags.Public | BindingFlags.Instance);
+                        MethodInfo gm = s_ccGetViewCamera;
+                        if (ReferenceEquals(gm, null))
+                        {
+                            try { gm = cc.GetType().GetMethod("GetViewCamera", BindingFlags.Public | BindingFlags.Instance); s_ccGetViewCamera = gm; } catch { gm = null; }
+                        }
                         if (!ReferenceEquals(gm, null))
                         {
                             object v = gm.Invoke(cc, null);
@@ -88,7 +452,11 @@ namespace YonderMultiplayerMod.Core
                     {
                         try
                         {
-                            FieldInfo f = cc.GetType().GetField("viewCamera", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+                            FieldInfo f = s_ccViewCameraField;
+                            if (ReferenceEquals(f, null))
+                            {
+                                try { f = cc.GetType().GetField("viewCamera", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance); s_ccViewCameraField = f; } catch { f = null; }
+                            }
                             if (!ReferenceEquals(f, null))
                             {
                                 object v = f.GetValue(cc);
@@ -101,7 +469,11 @@ namespace YonderMultiplayerMod.Core
                     {
                         try
                         {
-                            FieldInfo f2 = cc.GetType().GetField("viewCameraGO", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            FieldInfo f2 = s_ccViewCameraGOField;
+                            if (ReferenceEquals(f2, null))
+                            {
+                                try { f2 = cc.GetType().GetField("viewCameraGO", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); s_ccViewCameraGOField = f2; } catch { f2 = null; }
+                            }
                             if (!ReferenceEquals(f2, null))
                             {
                                 object goObj = f2.GetValue(cc);
@@ -173,16 +545,29 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                Type gcType = Type.GetType("GameController, Assembly-CSharp");
+                EnsureGcCache();
+                Type gcType = s_gcType;
+                if (ReferenceEquals(gcType, null))
+                {
+                    try { gcType = Type.GetType("GameController, Assembly-CSharp"); s_gcType = gcType; } catch { gcType = null; }
+                }
                 if (ReferenceEquals(gcType, null)) return true;
                 object inst = null;
                 try
                 {
-                    FieldInfo instField = gcType.GetField("instance", BindingFlags.Public | BindingFlags.Static);
+                    FieldInfo instField = s_gcInstField;
+                    if (ReferenceEquals(instField, null) && ReferenceEquals(s_gcInstProp, null))
+                    {
+                        try { instField = gcType.GetField("instance", BindingFlags.Public | BindingFlags.Static); s_gcInstField = instField; } catch { instField = null; }
+                    }
                     if (!ReferenceEquals(instField, null)) inst = instField.GetValue(null);
                     else
                     {
-                        PropertyInfo instProp = gcType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static);
+                        PropertyInfo instProp = s_gcInstProp;
+                        if (ReferenceEquals(instProp, null))
+                        {
+                            try { instProp = gcType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); s_gcInstProp = instProp; } catch { instProp = null; }
+                        }
                         if (!ReferenceEquals(instProp, null)) inst = instProp.GetValue(null, null);
                     }
                 }
@@ -192,7 +577,11 @@ namespace YonderMultiplayerMod.Core
                     try { inst = GameController.instance; } catch { inst = null; }
                 }
                 if (ReferenceEquals(inst, null)) return true;
-                MethodInfo getState = gcType.GetMethod("GetGameState", BindingFlags.Public | BindingFlags.Instance);
+                MethodInfo getState = s_gcGetState;
+                if (ReferenceEquals(getState, null))
+                {
+                    try { getState = gcType.GetMethod("GetGameState", BindingFlags.Public | BindingFlags.Instance); s_gcGetState = getState; } catch { getState = null; }
+                }
                 if (ReferenceEquals(getState, null)) return true;
                 object state = null;
                 try { state = getState.Invoke(inst, null); } catch { state = null; }
@@ -212,16 +601,29 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                Type ccType = Type.GetType("CameraController, Assembly-CSharp");
+                EnsureCcCache();
+                Type ccType = s_ccType;
+                if (ReferenceEquals(ccType, null))
+                {
+                    try { ccType = Type.GetType("CameraController, Assembly-CSharp"); s_ccType = ccType; } catch { ccType = null; }
+                }
                 if (ReferenceEquals(ccType, null)) return false;
                 object ccInst = null;
                 try
                 {
-                    FieldInfo fInst = ccType.GetField("instance", BindingFlags.Public | BindingFlags.Static);
+                    FieldInfo fInst = s_ccInstField;
+                    if (ReferenceEquals(fInst, null) && ReferenceEquals(s_ccInstProp, null))
+                    {
+                        try { fInst = ccType.GetField("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstField = fInst; } catch { fInst = null; }
+                    }
                     if (!ReferenceEquals(fInst, null)) ccInst = fInst.GetValue(null);
                     else
                     {
-                        PropertyInfo instProp = ccType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static);
+                        PropertyInfo instProp = s_ccInstProp;
+                        if (ReferenceEquals(instProp, null))
+                        {
+                            try { instProp = ccType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstProp = instProp; } catch { instProp = null; }
+                        }
                         if (!ReferenceEquals(instProp, null)) ccInst = instProp.GetValue(null, null);
                     }
                 }
@@ -235,7 +637,11 @@ namespace YonderMultiplayerMod.Core
                 // PKG-3: amplia checando GetActiveCameraType()!=GAME_CAMERA via reflection alem dos GOs; mantem DisableSplit; nao copiar dialogo/fishing/teleport/compass/photo/driver/clip/shader-globals
                 try
                 {
-                    MethodInfo getType = ccType.GetMethod("GetActiveCameraType", BindingFlags.Public | BindingFlags.Instance);
+                    MethodInfo getType = s_ccGetActiveCameraType;
+                    if (ReferenceEquals(getType, null))
+                    {
+                        try { getType = ccType.GetMethod("GetActiveCameraType", BindingFlags.Public | BindingFlags.Instance); s_ccGetActiveCameraType = getType; } catch { getType = null; }
+                    }
                     if (!ReferenceEquals(getType, null))
                     {
                         object val = null;
@@ -253,78 +659,97 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
 
-                string[] fieldNames = new string[] { "cinematicCameraRig", "cinematicRig", "cinematicCamera", "cutsceneRig", "cutsceneCameraRig", "CinematicCameraRig" };
-                for (int i = 0; i < fieldNames.Length; i++)
+                // PKG-C: use cached FieldInfo/PropertyInfo arrays to avoid per-frame GetField/GetProperty scans
+                try
                 {
-                    try
+                    if (ReferenceEquals(s_ccCinematicFields, null) || ReferenceEquals(s_ccCinematicProps, null)) EnsureCcCache();
+                }
+                catch { }
+                try
+                {
+                    if (!ReferenceEquals(s_ccCinematicFields, null))
                     {
-                        FieldInfo f = ccType.GetField(fieldNames[i], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                        if (ReferenceEquals(f, null)) continue;
-                        object rig = f.GetValue(ccInst);
-                        if (ReferenceEquals(rig, null)) continue;
-                        GameObject go = null;
-                        if (rig is GameObject)
+                        for (int i = 0; i < s_ccCinematicFields.Length; i++)
                         {
-                            go = (GameObject)rig;
-                        }
-                        else if (rig is Component)
-                        {
-                            Component c = (Component)rig;
-                            try { go = c.gameObject; } catch { go = null; }
                             try
                             {
-                                PropertyInfo enProp = c.GetType().GetProperty("enabled");
-                                if (!ReferenceEquals(enProp, null))
+                                FieldInfo f = s_ccCinematicFields[i];
+                                if (ReferenceEquals(f, null)) continue;
+                                object rig = f.GetValue(ccInst);
+                                if (ReferenceEquals(rig, null)) continue;
+                                GameObject go = null;
+                                if (rig is GameObject)
                                 {
-                                    object v = enProp.GetValue(c, null);
-                                    if (v is bool)
+                                    go = (GameObject)rig;
+                                }
+                                else if (rig is Component)
+                                {
+                                    Component c = (Component)rig;
+                                    try { go = c.gameObject; } catch { go = null; }
+                                    try
                                     {
-                                        bool en = (bool)v;
-                                        if (!en) continue;
+                                        PropertyInfo enProp = c.GetType().GetProperty("enabled");
+                                        if (!ReferenceEquals(enProp, null))
+                                        {
+                                            object v = enProp.GetValue(c, null);
+                                            if (v is bool)
+                                            {
+                                                bool en = (bool)v;
+                                                if (!en) continue;
+                                            }
+                                        }
                                     }
+                                    catch { }
+                                }
+                                else if (rig is Transform)
+                                {
+                                    Transform t = (Transform)rig;
+                                    try { go = t.gameObject; } catch { go = null; }
+                                }
+                                else if (rig is GameObject)
+                                {
+                                    go = (GameObject)rig;
+                                }
+                                if (!ReferenceEquals(go, null))
+                                {
+                                    bool active = false;
+                                    try { active = go.activeInHierarchy; } catch { active = false; }
+                                    if (active) return true;
                                 }
                             }
                             catch { }
                         }
-                        else if (rig is Transform)
-                        {
-                            Transform t = (Transform)rig;
-                            try { go = t.gameObject; } catch { go = null; }
-                        }
-                        else if (rig is GameObject)
-                        {
-                            go = (GameObject)rig;
-                        }
-                        if (!ReferenceEquals(go, null))
-                        {
-                            bool active = false;
-                            try { active = go.activeInHierarchy; } catch { active = false; }
-                            if (active) return true;
-                        }
                     }
-                    catch { }
                 }
-                for (int i = 0; i < fieldNames.Length; i++)
+                catch { }
+                try
                 {
-                    try
+                    if (!ReferenceEquals(s_ccCinematicProps, null))
                     {
-                        PropertyInfo p = ccType.GetProperty(fieldNames[i], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                        if (ReferenceEquals(p, null)) continue;
-                        object rig = p.GetValue(ccInst, null);
-                        if (ReferenceEquals(rig, null)) continue;
-                        GameObject go = null;
-                        if (rig is GameObject) go = (GameObject)rig;
-                        else if (rig is Component) { Component c = (Component)rig; try { go = c.gameObject; } catch { go = null; } }
-                        else if (rig is Transform) { Transform t = (Transform)rig; try { go = t.gameObject; } catch { go = null; } }
-                        if (!ReferenceEquals(go, null))
+                        for (int i = 0; i < s_ccCinematicProps.Length; i++)
                         {
-                            bool active = false;
-                            try { active = go.activeInHierarchy; } catch { active = false; }
-                            if (active) return true;
+                            try
+                            {
+                                PropertyInfo p = s_ccCinematicProps[i];
+                                if (ReferenceEquals(p, null)) continue;
+                                object rig = p.GetValue(ccInst, null);
+                                if (ReferenceEquals(rig, null)) continue;
+                                GameObject go = null;
+                                if (rig is GameObject) go = (GameObject)rig;
+                                else if (rig is Component) { Component c = (Component)rig; try { go = c.gameObject; } catch { go = null; } }
+                                else if (rig is Transform) { Transform t = (Transform)rig; try { go = t.gameObject; } catch { go = null; } }
+                                if (!ReferenceEquals(go, null))
+                                {
+                                    bool active = false;
+                                    try { active = go.activeInHierarchy; } catch { active = false; }
+                                    if (active) return true;
+                                }
+                            }
+                            catch { }
                         }
                     }
-                    catch { }
                 }
+                catch { }
             }
             catch { }
             return false;
@@ -365,11 +790,14 @@ namespace YonderMultiplayerMod.Core
                 try { _p2cam.rect = r2; } catch { }
                 try { _p1cam.targetTexture = null; } catch { }
                 try { _p2cam.targetTexture = null; } catch { }
+                // PKG-C: track last rects for change detection
+                try { _lastP1Rect = r1; _lastP2Rect = r2; _rectsInitialized = true; } catch { }
             }
             catch { }
         }
 
         // Best practice vanilla per-frame mirror: keep P2 camera in sync with P1 for settings that can change at runtime
+        // PKG-C: now throttled (1-2 Hz) via ShouldSyncCamera + heartbeat, not every frame
         private static void SyncP2CameraPerFrame()
         {
             try
@@ -391,6 +819,7 @@ namespace YonderMultiplayerMod.Core
                 try { _p2cam.allowMSAA = _p1cam.allowMSAA; } catch { }
                 // keep depth same as P1 (no Z fight), rect already handled
                 try { _p2cam.depth = _p1cam.depth; } catch { }
+                try { _lastCullingMask = _p1cam.cullingMask; } catch { }
             }
             catch { }
         }
@@ -483,15 +912,25 @@ namespace YonderMultiplayerMod.Core
                         Vector3 gd = new Vector3(0f, 0f, -3f);
                         try
                         {
-                            Type ccT = Type.GetType("CameraController, Assembly-CSharp");
-                            if (!ReferenceEquals(ccT, null))
+                            EnsureCcCache();
+                            FieldInfo ff = s_ccDefaultDistField;
+                            if (ReferenceEquals(ff, null))
                             {
-                                FieldInfo ff = ccT.GetField("defaultGameCameraDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-                                if (!ReferenceEquals(ff, null))
+                                try
                                 {
-                                    object vv = ff.GetValue(null);
-                                    if (vv is Vector3) gd = (Vector3)vv;
+                                    Type ccT = Type.GetType("CameraController, Assembly-CSharp");
+                                    if (!ReferenceEquals(ccT, null))
+                                    {
+                                        ff = ccT.GetField("defaultGameCameraDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                                        s_ccDefaultDistField = ff;
+                                    }
                                 }
+                                catch { ff = null; }
+                            }
+                            if (!ReferenceEquals(ff, null))
+                            {
+                                object vv = ff.GetValue(null);
+                                if (vv is Vector3) gd = (Vector3)vv;
                             }
                         }
                         catch { }
@@ -636,6 +1075,10 @@ namespace YonderMultiplayerMod.Core
 
                 try { P2GlobalFix.Hook(p1cam, _p2cam); } catch { }
                 _splitActive = true;
+                try { MarkAudioDirty(); } catch { }
+                try { _nextApplyRectsTime = Time.realtimeSinceStartup; } catch { try { _nextApplyRectsTime = Time.time; } catch { } }
+                try { _nextSyncTime = Time.realtimeSinceStartup; } catch { try { _nextSyncTime = Time.time; } catch { } }
+                try { _nextAudioCheckTime = Time.realtimeSinceStartup; } catch { try { _nextAudioCheckTime = Time.time; } catch { } }
             }
             catch { try { _splitActive = false; } catch { } }
         }
@@ -701,6 +1144,7 @@ namespace YonderMultiplayerMod.Core
                     catch { }
                 }
                 _splitActive = false;
+                try { MarkAudioDirty(); } catch { }
             }
             catch { try { _splitActive = false; } catch { } }
         }
@@ -732,6 +1176,7 @@ namespace YonderMultiplayerMod.Core
                     try { _p2cam.enabled = true; } catch { }
                 }
                 try { ApplyRects(); } catch { }
+                try { MarkAudioDirty(); } catch { }
             }
             catch { }
         }
@@ -789,71 +1234,90 @@ namespace YonderMultiplayerMod.Core
                     return;
                 }
 
-                try { ApplyRects(); } catch { }
-                // Best practice vanilla: per-frame mirror of P1 camera settings that can change at runtime (cullingMask, layerCullDistances, HDR, renderingPath, occlusion)
-                try { SyncP2CameraPerFrame(); } catch { }
-
-                // garantir só 1 AudioListener enabled (manter rect/AudioListener)
+                // PKG-C: throttled ApplyRects + Sync (1-2 Hz heartbeat or change-triggered), not every Tick
                 try
                 {
-                    AudioListener[] all = UnityEngine.Object.FindObjectsOfType(typeof(AudioListener)) as AudioListener[];
-                    int enabledCount = 0;
-                    if (!ReferenceEquals(all, null))
+                    if (ShouldApplyRects())
                     {
-                        for (int i = 0; i < all.Length; i++) if (!ReferenceEquals(all[i], null) && all[i].enabled) enabledCount++;
+                        try { ApplyRects(); } catch { }
+                        try { _nextApplyRectsTime = Time.realtimeSinceStartup + 0.5f; } catch { try { _nextApplyRectsTime = Time.time + 0.5f; } catch { } }
                     }
-                    if (enabledCount != 1)
+                }
+                catch { try { ApplyRects(); } catch { } }
+                try
+                {
+                    if (ShouldSyncCamera())
                     {
+                        try { SyncP2CameraPerFrame(); } catch { }
+                        try { _nextSyncTime = Time.realtimeSinceStartup + 0.5f; } catch { try { _nextSyncTime = Time.time + 0.5f; } catch { } }
+                    }
+                }
+                catch { }
+
+                // PKG-C: garantir só 1 AudioListener enabled — throttled 1 Hz heartbeat or dirty flag, not per-frame scan
+                try
+                {
+                    if (ShouldCheckAudioListeners())
+                    {
+                        AudioListener[] all = UnityEngine.Object.FindObjectsOfType(typeof(AudioListener)) as AudioListener[];
+                        int enabledCount = 0;
                         if (!ReferenceEquals(all, null))
                         {
-                            for (int i = 0; i < all.Length; i++)
-                            {
-                                try
-                                {
-                                    AudioListener al = all[i];
-                                    if (ReferenceEquals(al, null)) continue;
-                                    bool isP1 = false;
-                                    try { isP1 = (!ReferenceEquals(_p1cam, null) && al.gameObject == _p1cam.gameObject); } catch { isP1 = false; }
-                                    if (isP1) { try { al.enabled = true; } catch { } }
-                                    else if (al.enabled) { try { al.enabled = false; } catch { } }
-                                }
-                                catch { }
-                            }
+                            for (int i = 0; i < all.Length; i++) if (!ReferenceEquals(all[i], null) && all[i].enabled) enabledCount++;
                         }
-                        try
+                        if (enabledCount != 1)
                         {
-                            if (!ReferenceEquals(_p1cam, null))
+                            if (!ReferenceEquals(all, null))
                             {
-                                AudioListener p1al = _p1cam.GetComponent<AudioListener>();
-                                if (!ReferenceEquals(p1al, null)) { try { p1al.enabled = true; } catch { } }
-                                else
+                                for (int i = 0; i < all.Length; i++)
                                 {
-                                    AudioListener[] after = UnityEngine.Object.FindObjectsOfType(typeof(AudioListener)) as AudioListener[];
-                                    bool hasEnabled = false;
-                                    if (!ReferenceEquals(after, null))
+                                    try
                                     {
-                                        for (int i = 0; i < after.Length; i++) if (!ReferenceEquals(after[i], null) && after[i].enabled) hasEnabled = true;
+                                        AudioListener al = all[i];
+                                        if (ReferenceEquals(al, null)) continue;
+                                        bool isP1 = false;
+                                        try { isP1 = (!ReferenceEquals(_p1cam, null) && al.gameObject == _p1cam.gameObject); } catch { isP1 = false; }
+                                        if (isP1) { try { al.enabled = true; } catch { } }
+                                        else if (al.enabled) { try { al.enabled = false; } catch { } }
                                     }
-                                    if (!hasEnabled)
+                                    catch { }
+                                }
+                            }
+                            try
+                            {
+                                if (!ReferenceEquals(_p1cam, null))
+                                {
+                                    AudioListener p1al = _p1cam.GetComponent<AudioListener>();
+                                    if (!ReferenceEquals(p1al, null)) { try { p1al.enabled = true; } catch { } }
+                                    else
                                     {
-                                        try { AudioListener n = _p1cam.gameObject.AddComponent<AudioListener>(); if (!ReferenceEquals(n, null)) n.enabled = true; } catch { }
+                                        AudioListener[] after = UnityEngine.Object.FindObjectsOfType(typeof(AudioListener)) as AudioListener[];
+                                        bool hasEnabled = false;
+                                        if (!ReferenceEquals(after, null))
+                                        {
+                                            for (int i = 0; i < after.Length; i++) if (!ReferenceEquals(after[i], null) && after[i].enabled) hasEnabled = true;
+                                        }
+                                        if (!hasEnabled)
+                                        {
+                                            try { AudioListener n = _p1cam.gameObject.AddComponent<AudioListener>(); if (!ReferenceEquals(n, null)) n.enabled = true; } catch { }
+                                        }
                                     }
                                 }
                             }
-                        }
-                        catch { }
-                        try
-                        {
-                            if (!ReferenceEquals(_p2camGO, null))
+                            catch { }
+                            try
                             {
-                                AudioListener[] p2als = _p2camGO.GetComponentsInChildren<AudioListener>(true);
-                                if (!ReferenceEquals(p2als, null))
+                                if (!ReferenceEquals(_p2camGO, null))
                                 {
-                                    for (int i = 0; i < p2als.Length; i++) try { if (!ReferenceEquals(p2als[i], null)) UnityEngine.Object.Destroy(p2als[i]); } catch { }
+                                    AudioListener[] p2als = _p2camGO.GetComponentsInChildren<AudioListener>(true);
+                                    if (!ReferenceEquals(p2als, null))
+                                    {
+                                        for (int i = 0; i < p2als.Length; i++) try { if (!ReferenceEquals(p2als[i], null)) UnityEngine.Object.Destroy(p2als[i]); } catch { }
+                                    }
                                 }
                             }
+                            catch { }
                         }
-                        catch { }
                     }
                 }
                 catch { }
@@ -910,7 +1374,16 @@ namespace YonderMultiplayerMod.Core
                 {
                     return;
                 }
-                try { ApplyRects(); } catch { }
+                // PKG-C: throttled ApplyRects in LateTickP2 (shared heartbeat, ~2 Hz)
+                try
+                {
+                    if (ShouldApplyRects())
+                    {
+                        try { ApplyRects(); } catch { }
+                        try { _nextApplyRectsTime = Time.realtimeSinceStartup + 0.5f; } catch { try { _nextApplyRectsTime = Time.time + 0.5f; } catch { } }
+                    }
+                }
+                catch { }
 
                 PlayerController p2 = null;
                 try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
@@ -923,7 +1396,14 @@ namespace YonderMultiplayerMod.Core
                 Vector3 p2pos = Vector3.zero;
                 try
                 {
-                    MethodInfo mb = p2.GetType().GetMethod("GetBodyPos", BindingFlags.Public | BindingFlags.Instance);
+                    Type pt = null;
+                    try { pt = p2.GetType(); } catch { pt = null; }
+                    if (!ReferenceEquals(pt, null)) EnsureP2Cache(pt);
+                    MethodInfo mb = s_p2GetBodyPos;
+                    if (ReferenceEquals(mb, null) && !ReferenceEquals(pt, null))
+                    {
+                        try { mb = pt.GetMethod("GetBodyPos", BindingFlags.Public | BindingFlags.Instance); s_p2GetBodyPos = mb; } catch { mb = null; }
+                    }
                     if (!ReferenceEquals(mb, null))
                     {
                         object v = mb.Invoke(p2, null);
@@ -932,7 +1412,11 @@ namespace YonderMultiplayerMod.Core
                     }
                     else
                     {
-                        MethodInfo gp = p2.GetType().GetMethod("GetPos", BindingFlags.Public | BindingFlags.Instance);
+                        MethodInfo gp = s_p2GetPos;
+                        if (ReferenceEquals(gp, null) && !ReferenceEquals(pt, null))
+                        {
+                            try { gp = pt.GetMethod("GetPos", BindingFlags.Public | BindingFlags.Instance); s_p2GetPos = gp; } catch { gp = null; }
+                        }
                         if (!ReferenceEquals(gp, null))
                         {
                             object v = gp.Invoke(p2, null);
@@ -948,23 +1432,36 @@ namespace YonderMultiplayerMod.Core
                 Vector3 playerFollowTarget = Vector3.zero;
                 try { playerFollowTarget = p2pos + new Vector3(0f, 1.5f, 0f); } catch { playerFollowTarget = p2pos; }
 
-                // dt - tenta TimeController.GetAppTimeDelta com clamp 1/33 e pausa, fallback Time.deltaTime
+                // dt - tenta TimeController.GetAppTimeDelta com clamp 1/33 e pausa, fallback Time.deltaTime (PKG-C: cached)
                 float dt = 0f;
                 try
                 {
                     bool gotApp = false;
                     try
                     {
-                        Type tcType = Type.GetType("TimeController, Assembly-CSharp");
+                        EnsureTcCache();
+                        Type tcType = s_tcType;
+                        if (ReferenceEquals(tcType, null))
+                        {
+                            try { tcType = Type.GetType("TimeController, Assembly-CSharp"); s_tcType = tcType; } catch { tcType = null; }
+                        }
                         if (!ReferenceEquals(tcType, null))
                         {
-                            PropertyInfo pi = tcType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static);
+                            PropertyInfo pi = s_tcInstProp;
+                            if (ReferenceEquals(pi, null))
+                            {
+                                try { pi = tcType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); s_tcInstProp = pi; } catch { pi = null; }
+                            }
                             if (!ReferenceEquals(pi, null))
                             {
                                 object tcInst = pi.GetValue(null, null);
                                 if (!ReferenceEquals(tcInst, null))
                                 {
-                                    MethodInfo gApp = tcType.GetMethod("GetAppTimeDelta", BindingFlags.Public | BindingFlags.Instance);
+                                    MethodInfo gApp = s_tcGetAppDelta;
+                                    if (ReferenceEquals(gApp, null))
+                                    {
+                                        try { gApp = tcType.GetMethod("GetAppTimeDelta", BindingFlags.Public | BindingFlags.Instance); s_tcGetAppDelta = gApp; } catch { gApp = null; }
+                                    }
                                     if (!ReferenceEquals(gApp, null))
                                     {
                                         object v = gApp.Invoke(tcInst, null);
@@ -973,7 +1470,11 @@ namespace YonderMultiplayerMod.Core
                                             dt = (float)v;
                                             gotApp = true;
                                             dt = Mathf.Min(dt, 1f / 33f);
-                                            MethodInfo isPaused = tcType.GetMethod("IsGamePaused", BindingFlags.Public | BindingFlags.Instance);
+                                            MethodInfo isPaused = s_tcIsPaused;
+                                            if (ReferenceEquals(isPaused, null))
+                                            {
+                                                try { isPaused = tcType.GetMethod("IsGamePaused", BindingFlags.Public | BindingFlags.Instance); s_tcIsPaused = isPaused; } catch { isPaused = null; }
+                                            }
                                             if (!ReferenceEquals(isPaused, null))
                                             {
                                                 object pv = isPaused.Invoke(tcInst, null);
@@ -1153,11 +1654,18 @@ namespace YonderMultiplayerMod.Core
                     catch { }
                 }
 
-                // look-ahead velP2*0.25 com Lerp(num*0.5) (vel via reflection GetPlayerVelocity, fallback zero)
+                // look-ahead velP2*0.25 com Lerp(num*0.5) (vel via reflection GetPlayerVelocity, fallback zero) PKG-C cached
                 Vector3 velP2 = Vector3.zero;
                 try
                 {
-                    MethodInfo gv = p2.GetType().GetMethod("GetPlayerVelocity", BindingFlags.Public | BindingFlags.Instance);
+                    Type pt2 = null;
+                    try { pt2 = p2.GetType(); } catch { pt2 = null; }
+                    if (!ReferenceEquals(pt2, null)) EnsureP2Cache(pt2);
+                    MethodInfo gv = s_p2GetVelocity;
+                    if (ReferenceEquals(gv, null) && !ReferenceEquals(pt2, null))
+                    {
+                        try { gv = pt2.GetMethod("GetPlayerVelocity", BindingFlags.Public | BindingFlags.Instance); s_p2GetVelocity = gv; } catch { gv = null; }
+                    }
                     if (!ReferenceEquals(gv, null))
                     {
                         object vv = gv.Invoke(p2, null);
@@ -1218,15 +1726,23 @@ namespace YonderMultiplayerMod.Core
                     bool ok = false;
                     try
                     {
-                        Type hType = Type.GetType("Helpers, Assembly-CSharp");
-                        if (!ReferenceEquals(hType, null))
+                        EnsureHelpersCache();
+                        MethodInfo mi = s_helpersQuadVec;
+                        if (ReferenceEquals(mi, null))
                         {
-                            MethodInfo mi = hType.GetMethod("GetQuadraticCoordinates", new Type[] { typeof(Vector3), typeof(Vector3), typeof(Vector3), typeof(float) });
-                            if (!ReferenceEquals(mi, null))
+                            try
                             {
-                                object res = mi.Invoke(null, new object[] { Vector3.up * 1.8f, Vector3.zero, Vector3.up * 2f, t });
-                                if (res is Vector3) { lookAtOffset = (Vector3)res; ok = true; }
+                                Type hTypeTmp = Type.GetType("Helpers, Assembly-CSharp");
+                                s_helpersType = hTypeTmp;
+                                if (!ReferenceEquals(hTypeTmp, null)) mi = hTypeTmp.GetMethod("GetQuadraticCoordinates", new Type[] { typeof(Vector3), typeof(Vector3), typeof(Vector3), typeof(float) });
+                                s_helpersQuadVec = mi;
                             }
+                            catch { mi = null; }
+                        }
+                        if (!ReferenceEquals(mi, null))
+                        {
+                            object res = mi.Invoke(null, new object[] { Vector3.up * 1.8f, Vector3.zero, Vector3.up * 2f, t });
+                            if (res is Vector3) { lookAtOffset = (Vector3)res; ok = true; }
                         }
                     }
                     catch { ok = false; }
@@ -1248,15 +1764,23 @@ namespace YonderMultiplayerMod.Core
                     bool ok = false;
                     try
                     {
-                        Type hType = Type.GetType("Helpers, Assembly-CSharp");
-                        if (!ReferenceEquals(hType, null))
+                        EnsureHelpersCache();
+                        MethodInfo mi = s_helpersQuadVec;
+                        if (ReferenceEquals(mi, null))
                         {
-                            MethodInfo mi = hType.GetMethod("GetQuadraticCoordinates", new Type[] { typeof(Vector3), typeof(Vector3), typeof(Vector3), typeof(float) });
-                            if (!ReferenceEquals(mi, null))
+                            try
                             {
-                                object res = mi.Invoke(null, new object[] { Vector3.up * 3f, Vector3.zero, Vector3.up * -0.9375f, t });
-                                if (res is Vector3) { heightOffset = (Vector3)res; ok = true; }
+                                Type hTypeTmp = Type.GetType("Helpers, Assembly-CSharp");
+                                s_helpersType = hTypeTmp;
+                                if (!ReferenceEquals(hTypeTmp, null)) mi = hTypeTmp.GetMethod("GetQuadraticCoordinates", new Type[] { typeof(Vector3), typeof(Vector3), typeof(Vector3), typeof(float) });
+                                s_helpersQuadVec = mi;
                             }
+                            catch { mi = null; }
+                        }
+                        if (!ReferenceEquals(mi, null))
+                        {
+                            object res = mi.Invoke(null, new object[] { Vector3.up * 3f, Vector3.zero, Vector3.up * -0.9375f, t });
+                            if (res is Vector3) { heightOffset = (Vector3)res; ok = true; }
                         }
                     }
                     catch { ok = false; }
@@ -1278,15 +1802,23 @@ namespace YonderMultiplayerMod.Core
                     bool ok = false;
                     try
                     {
-                        Type hType = Type.GetType("Helpers, Assembly-CSharp");
-                        if (!ReferenceEquals(hType, null))
+                        EnsureHelpersCache();
+                        MethodInfo mi = s_helpersQuadFloat;
+                        if (ReferenceEquals(mi, null))
                         {
-                            MethodInfo mi = hType.GetMethod("GetQuadraticCoordinates", new Type[] { typeof(float), typeof(float), typeof(float), typeof(float) });
-                            if (!ReferenceEquals(mi, null))
+                            try
                             {
-                                object res = mi.Invoke(null, new object[] { 60f, 65f, 80f, t });
-                                if (res is float) { fovVal = (float)res; ok = true; }
+                                Type hTypeTmp = Type.GetType("Helpers, Assembly-CSharp");
+                                s_helpersType = hTypeTmp;
+                                if (!ReferenceEquals(hTypeTmp, null)) mi = hTypeTmp.GetMethod("GetQuadraticCoordinates", new Type[] { typeof(float), typeof(float), typeof(float), typeof(float) });
+                                s_helpersQuadFloat = mi;
                             }
+                            catch { mi = null; }
+                        }
+                        if (!ReferenceEquals(mi, null))
+                        {
+                            object res = mi.Invoke(null, new object[] { 60f, 65f, 80f, t });
+                            if (res is float) { fovVal = (float)res; ok = true; }
                         }
                     }
                     catch { ok = false; }
@@ -1327,15 +1859,25 @@ namespace YonderMultiplayerMod.Core
                 Vector3 gameCameraDist = new Vector3(0f, 0f, -3f);
                 try
                 {
-                    Type ccType2 = Type.GetType("CameraController, Assembly-CSharp");
-                    if (!ReferenceEquals(ccType2, null))
+                    EnsureCcCache();
+                    FieldInfo ff = s_ccDefaultDistField;
+                    if (ReferenceEquals(ff, null))
                     {
-                        FieldInfo ff = ccType2.GetField("defaultGameCameraDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-                        if (!ReferenceEquals(ff, null))
+                        try
                         {
-                            object vv = ff.GetValue(null);
-                            if (vv is Vector3) gameCameraDist = (Vector3)vv;
+                            Type ccType2Tmp = Type.GetType("CameraController, Assembly-CSharp");
+                            if (!ReferenceEquals(ccType2Tmp, null))
+                            {
+                                ff = ccType2Tmp.GetField("defaultGameCameraDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                                s_ccDefaultDistField = ff;
+                            }
                         }
+                        catch { ff = null; }
+                    }
+                    if (!ReferenceEquals(ff, null))
+                    {
+                        object vv = ff.GetValue(null);
+                        if (vv is Vector3) gameCameraDist = (Vector3)vv;
                     }
                 }
                 catch { gameCameraDist = new Vector3(0f, 0f, -3f); }
@@ -1343,14 +1885,21 @@ namespace YonderMultiplayerMod.Core
                 Vector3 desiredPos = Vector3.zero;
                 try { desiredPos = playerFollowTarget + heightOffset + _p2RotQ * gameCameraDist; } catch { desiredPos = playerFollowTarget + heightOffset; }
 
-                // virtualHeadPos para colisao - instancia-local (GetVirtualHeadPos usa PlayerController.instance=P1, nao serve p/ P2)
+                // virtualHeadPos para colisao - instancia-local (GetVirtualHeadPos usa PlayerController.instance=P1, nao serve p/ P2) PKG-C cached
                 Vector3 virtualHeadPos = playerFollowTarget;
                 try
                 {
                     Vector3 bodyPos = p2pos;
                     try
                     {
-                        MethodInfo mbBody = p2.GetType().GetMethod("GetBodyPos", BindingFlags.Public | BindingFlags.Instance);
+                        Type ptBody = null;
+                        try { ptBody = p2.GetType(); } catch { ptBody = null; }
+                        if (!ReferenceEquals(ptBody, null)) EnsureP2Cache(ptBody);
+                        MethodInfo mbBody = s_p2GetBodyPos;
+                        if (ReferenceEquals(mbBody, null) && !ReferenceEquals(ptBody, null))
+                        {
+                            try { mbBody = ptBody.GetMethod("GetBodyPos", BindingFlags.Public | BindingFlags.Instance); s_p2GetBodyPos = mbBody; } catch { mbBody = null; }
+                        }
                         if (!ReferenceEquals(mbBody, null))
                         {
                             object vb = mbBody.Invoke(p2, null);
@@ -1369,7 +1918,14 @@ namespace YonderMultiplayerMod.Core
                         try { locoObj = p2.loco; } catch { locoObj = null; }
                         if (!ReferenceEquals(locoObj, null))
                         {
-                            FieldInfo fH = locoObj.GetType().GetField("actorHeight", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            Type lt = null;
+                            try { lt = locoObj.GetType(); } catch { lt = null; }
+                            if (!ReferenceEquals(lt, null)) EnsureLocoCache(lt);
+                            FieldInfo fH = s_locoHeightField;
+                            if (ReferenceEquals(fH, null) && !ReferenceEquals(lt, null))
+                            {
+                                try { fH = lt.GetField("actorHeight", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); s_locoHeightField = fH; } catch { fH = null; }
+                            }
                             if (!ReferenceEquals(fH, null))
                             {
                                 object hv = fH.GetValue(locoObj);
@@ -1391,27 +1947,40 @@ namespace YonderMultiplayerMod.Core
 
                 try
                 {
-                    Type chType = Type.GetType("CameraController+CameraCollisionHandler, Assembly-CSharp");
+                    EnsureChCache();
+                    Type chType = s_chType;
                     if (ReferenceEquals(chType, null))
                     {
-                        try
+                        try { chType = Type.GetType("CameraController+CameraCollisionHandler, Assembly-CSharp"); s_chType = chType; } catch { chType = null; }
+                        if (ReferenceEquals(chType, null))
                         {
-                            Type ccType3 = Type.GetType("CameraController, Assembly-CSharp");
-                            if (!ReferenceEquals(ccType3, null))
+                            try
                             {
-                                Type[] nested = ccType3.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic);
-                                for (int i = 0; i < nested.Length; i++)
+                                EnsureCcCache();
+                                if (!ReferenceEquals(s_ccType, null))
                                 {
-                                    if (nested[i].Name == "CameraCollisionHandler") { chType = nested[i]; break; }
+                                    Type[] nested = s_ccType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic);
+                                    for (int i = 0; i < nested.Length; i++)
+                                    {
+                                        if (nested[i].Name == "CameraCollisionHandler") { chType = nested[i]; s_chType = chType; break; }
+                                    }
                                 }
                             }
+                            catch { }
                         }
-                        catch { }
                     }
                     if (!ReferenceEquals(chType, null) && !ReferenceEquals(_p2cam, null))
                     {
-                        MethodInfo upd = chType.GetMethod("UpdateCameraClipsPoints", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-                        MethodInfo gad = chType.GetMethod("GetAdjustedDistance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                        MethodInfo upd = s_chUpd;
+                        if (ReferenceEquals(upd, null))
+                        {
+                            try { upd = chType.GetMethod("UpdateCameraClipsPoints", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static); s_chUpd = upd; } catch { upd = null; }
+                        }
+                        MethodInfo gad = s_chGad;
+                        if (ReferenceEquals(gad, null))
+                        {
+                            try { gad = chType.GetMethod("GetAdjustedDistance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static); s_chGad = gad; } catch { gad = null; }
+                        }
                         if (!ReferenceEquals(upd, null) && !ReferenceEquals(gad, null))
                         {
                             // atomica: Update + GetAdjustedDistance sem intercalar
@@ -1469,22 +2038,32 @@ namespace YonderMultiplayerMod.Core
                 catch { }
 
                 try { _p2cam.transform.position = finalPos; } catch { }
-                // vanilla hidden-by-clip for P2 (PlayerController.SetPlayerHiddenByCameraClip uses distanceOffset vs minCameraPlayerHideDist 0.65)
+                // vanilla hidden-by-clip for P2 (PlayerController.SetPlayerHiddenByCameraClip uses distanceOffset vs minCameraPlayerHideDist 0.65) PKG-C cached
                 try
                 {
                     float minHide = 0.65f;
                     try
                     {
-                        Type ccTypeH = Type.GetType("CameraController, Assembly-CSharp");
-                        if (!ReferenceEquals(ccTypeH, null))
+                        EnsureCcCache();
+                        FieldInfo fMin = s_ccMinHideDistField;
+                        if (ReferenceEquals(fMin, null))
                         {
-                            FieldInfo fMin = ccTypeH.GetField("minCameraPlayerHideDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
-                            if (!ReferenceEquals(fMin, null))
+                            try
                             {
-                                object v = null;
-                                try { v = fMin.GetValue(null); } catch { try { v = fMin.GetValue(CameraController.instance); } catch { v = null; } }
-                                if (v is float) minHide = (float)v;
+                                Type ccTypeHTmp = Type.GetType("CameraController, Assembly-CSharp");
+                                if (!ReferenceEquals(ccTypeHTmp, null))
+                                {
+                                    fMin = ccTypeHTmp.GetField("minCameraPlayerHideDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
+                                    s_ccMinHideDistField = fMin;
+                                }
                             }
+                            catch { fMin = null; }
+                        }
+                        if (!ReferenceEquals(fMin, null))
+                        {
+                            object v = null;
+                            try { v = fMin.GetValue(null); } catch { try { v = fMin.GetValue(CameraController.instance); } catch { v = null; } }
+                            if (v is float) minHide = (float)v;
                         }
                     }
                     catch { minHide = 0.65f; }
@@ -1509,23 +2088,36 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { try { _p2cam.transform.LookAt(lookAtTarget); } catch { } }
 
-                // Best practice per-frame FOV via ApplyFOV*(Visual_FOV+0.5) mirror vanilla CameraController.ApplyFOV 20-23
+                // Best practice per-frame FOV via ApplyFOV*(Visual_FOV+0.5) mirror vanilla CameraController.ApplyFOV 20-23 PKG-C cached
                 float finalFov = fovVal;
                 try
                 {
                     float fovMirrored = fovVal;
                     try
                     {
-                        Type wfxType = Type.GetType("WorldFXController, Assembly-CSharp");
+                        EnsureWfxCache();
+                        Type wfxType = s_wfxType;
+                        if (ReferenceEquals(wfxType, null))
+                        {
+                            try { wfxType = Type.GetType("WorldFXController, Assembly-CSharp"); s_wfxType = wfxType; } catch { wfxType = null; }
+                        }
                         if (!ReferenceEquals(wfxType, null))
                         {
-                            PropertyInfo instProp = wfxType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static);
+                            PropertyInfo instProp = s_wfxInstProp;
+                            if (ReferenceEquals(instProp, null))
+                            {
+                                try { instProp = wfxType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); s_wfxInstProp = instProp; } catch { instProp = null; }
+                            }
                             if (!ReferenceEquals(instProp, null))
                             {
                                 object wfxInst = instProp.GetValue(null, null);
                                 if (!ReferenceEquals(wfxInst, null))
                                 {
-                                    MethodInfo getFov = wfxType.GetMethod("GetVisual_FOV", BindingFlags.Public | BindingFlags.Instance);
+                                    MethodInfo getFov = s_wfxGetFov;
+                                    if (ReferenceEquals(getFov, null))
+                                    {
+                                        try { getFov = wfxType.GetMethod("GetVisual_FOV", BindingFlags.Public | BindingFlags.Instance); s_wfxGetFov = getFov; } catch { getFov = null; }
+                                    }
                                     if (!ReferenceEquals(getFov, null))
                                     {
                                         object fv = getFov.Invoke(wfxInst, null);
@@ -1541,19 +2133,34 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { try { _p2cam.fieldOfView = fovVal; finalFov = fovVal; } catch { } }
 
-                // Per-frame sync of layerCullDistances, cullingMask changes etc (vanilla CameraLayerCulling 19)
-                try { SyncP2CameraPerFrame(); } catch { }
+                // PKG-C: throttled sync of layerCullDistances, cullingMask changes etc (~2 Hz heartbeat)
+                try
+                {
+                    if (ShouldSyncCamera())
+                    {
+                        try { SyncP2CameraPerFrame(); } catch { }
+                        try { _nextSyncTime = Time.realtimeSinceStartup + 0.5f; } catch { try { _nextSyncTime = Time.time + 0.5f; } catch { } }
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (ShouldApplyRects())
+                    {
+                        try { ApplyRects(); } catch { }
+                        try { _nextApplyRectsTime = Time.realtimeSinceStartup + 0.5f; } catch { try { _nextApplyRectsTime = Time.time + 0.5f; } catch { } }
+                    }
+                }
+                catch { }
 
-                try { ApplyRects(); } catch { }
-
-                // log 1/s similar ao Tick anterior (opcional)
+                // PKG-C demote 1/s log to 10s throttle (F6 still logs via Plugin P2PostMirror)
                 try
                 {
                     float now = 0f;
                     try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
                     if (now >= _nextLogTime)
                     {
-                        _nextLogTime = now + 1f;
+                        _nextLogTime = now + 10f;
                         Vector3 p1PosLog = Vector3.zero;
                         Vector3 p1camPosLog = Vector3.zero;
                         Vector3 p2camPosLog = Vector3.zero;
@@ -1572,67 +2179,70 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
 
-                // garantir só 1 AudioListener enabled (manter)
+                // PKG-C: garantir só 1 AudioListener enabled — throttled 1 Hz heartbeat or dirty flag, not per-frame scan
                 try
                 {
-                    AudioListener[] all = UnityEngine.Object.FindObjectsOfType(typeof(AudioListener)) as AudioListener[];
-                    int enabledCount = 0;
-                    if (!ReferenceEquals(all, null))
+                    if (ShouldCheckAudioListeners())
                     {
-                        for (int i = 0; i < all.Length; i++) if (!ReferenceEquals(all[i], null) && all[i].enabled) enabledCount++;
-                    }
-                    if (enabledCount != 1)
-                    {
+                        AudioListener[] all = UnityEngine.Object.FindObjectsOfType(typeof(AudioListener)) as AudioListener[];
+                        int enabledCount = 0;
                         if (!ReferenceEquals(all, null))
                         {
-                            for (int i = 0; i < all.Length; i++)
-                            {
-                                try
-                                {
-                                    AudioListener al = all[i];
-                                    if (ReferenceEquals(al, null)) continue;
-                                    bool isP1 = false;
-                                    try { isP1 = (!ReferenceEquals(_p1cam, null) && al.gameObject == _p1cam.gameObject); } catch { isP1 = false; }
-                                    if (isP1) { try { al.enabled = true; } catch { } }
-                                    else if (al.enabled) { try { al.enabled = false; } catch { } }
-                                }
-                                catch { }
-                            }
+                            for (int i = 0; i < all.Length; i++) if (!ReferenceEquals(all[i], null) && all[i].enabled) enabledCount++;
                         }
-                        try
+                        if (enabledCount != 1)
                         {
-                            if (!ReferenceEquals(_p1cam, null))
+                            if (!ReferenceEquals(all, null))
                             {
-                                AudioListener p1al = _p1cam.GetComponent<AudioListener>();
-                                if (!ReferenceEquals(p1al, null)) { try { p1al.enabled = true; } catch { } }
-                                else
+                                for (int i = 0; i < all.Length; i++)
                                 {
-                                    AudioListener[] after = UnityEngine.Object.FindObjectsOfType(typeof(AudioListener)) as AudioListener[];
-                                    bool hasEnabled = false;
-                                    if (!ReferenceEquals(after, null))
+                                    try
                                     {
-                                        for (int i = 0; i < after.Length; i++) if (!ReferenceEquals(after[i], null) && after[i].enabled) hasEnabled = true;
+                                        AudioListener al = all[i];
+                                        if (ReferenceEquals(al, null)) continue;
+                                        bool isP1 = false;
+                                        try { isP1 = (!ReferenceEquals(_p1cam, null) && al.gameObject == _p1cam.gameObject); } catch { isP1 = false; }
+                                        if (isP1) { try { al.enabled = true; } catch { } }
+                                        else if (al.enabled) { try { al.enabled = false; } catch { } }
                                     }
-                                    if (!hasEnabled)
+                                    catch { }
+                                }
+                            }
+                            try
+                            {
+                                if (!ReferenceEquals(_p1cam, null))
+                                {
+                                    AudioListener p1al = _p1cam.GetComponent<AudioListener>();
+                                    if (!ReferenceEquals(p1al, null)) { try { p1al.enabled = true; } catch { } }
+                                    else
                                     {
-                                        try { AudioListener n = _p1cam.gameObject.AddComponent<AudioListener>(); if (!ReferenceEquals(n, null)) n.enabled = true; } catch { }
+                                        AudioListener[] after = UnityEngine.Object.FindObjectsOfType(typeof(AudioListener)) as AudioListener[];
+                                        bool hasEnabled = false;
+                                        if (!ReferenceEquals(after, null))
+                                        {
+                                            for (int i = 0; i < after.Length; i++) if (!ReferenceEquals(after[i], null) && after[i].enabled) hasEnabled = true;
+                                        }
+                                        if (!hasEnabled)
+                                        {
+                                            try { AudioListener n = _p1cam.gameObject.AddComponent<AudioListener>(); if (!ReferenceEquals(n, null)) n.enabled = true; } catch { }
+                                        }
                                     }
                                 }
                             }
-                        }
-                        catch { }
-                        try
-                        {
-                            if (!ReferenceEquals(_p2camGO, null))
+                            catch { }
+                            try
                             {
-                                AudioListener[] p2als = _p2camGO.GetComponentsInChildren<AudioListener>(true);
-                                if (!ReferenceEquals(p2als, null))
+                                if (!ReferenceEquals(_p2camGO, null))
                                 {
-                                    for (int i = 0; i < p2als.Length; i++) try { if (!ReferenceEquals(p2als[i], null)) UnityEngine.Object.Destroy(p2als[i]); } catch { }
+                                    AudioListener[] p2als = _p2camGO.GetComponentsInChildren<AudioListener>(true);
+                                    if (!ReferenceEquals(p2als, null))
+                                    {
+                                        for (int i = 0; i < p2als.Length; i++) try { if (!ReferenceEquals(p2als[i], null)) UnityEngine.Object.Destroy(p2als[i]); } catch { }
+                                    }
                                 }
                             }
+                            catch { }
                         }
-                        catch { }
                     }
                 }
                 catch { }

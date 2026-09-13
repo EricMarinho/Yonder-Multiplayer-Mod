@@ -4,9 +4,14 @@ namespace YonderMultiplayerMod.Core
 {
     /// <summary>
     /// Configuração estática do coop. Centraliza toggles para testes e futuro online.
+    /// Disabled-means-disabled: quando P2ConservativeLOD=false, P2FoliageConservative=false, P2ConservativeSkinLOD=false e P2GlobalFixEnabled=false,
+    /// o mod fica idle — pool permanece 8192, patches Harmony ficam instalados mas fazem early-return (idle), P2GlobalFix permanece unhooked.
+    /// Pool resize (P2FoliagePoolMultiplier) só é aplicado em DetailMeshController.PostInit (uma única vez por load) — requer reload para ter efeito.
     /// </summary>
     public static class CoopConfig
     {
+        // Intent: all-false means idle (pool stays 8192, patches installed but idle, P2GlobalFix unhooked) and pool resize requires reload (PostInit once).
+
         /// <summary>Se false, join só é permitido quando P1 existe em cena e gameplay pronto (gate mínimo WP1).
     /// GameplayGate.IsGameplayReady() exige GameController.GetGameState()=="GAME" + !cine + IsP1Available; GameController.instance nulo => false.
     /// EnableJoinInMenus==true bypassa o gate (útil para testes em menu/FRONTEND/LOAD). Padrão false mantém jogo vanilla sem P2 em menus.</summary>
@@ -50,5 +55,20 @@ namespace YonderMultiplayerMod.Core
 
         /// <summary>Pitch maximo da camera P2 (clamp ±80).</summary>
         public static float P2CamMaxPitch = 80f;
+
+        /// <summary>Se true, LOD conservador considera P1 e P2 (uniao minima) — evita baixa resolucao do P2 longe do P1. Default true.</summary>
+        public static bool P2ConservativeLOD = true;
+
+        /// <summary>Multiplicador do pool de foliage (8192 base). Dobro=16384, triplo=24576. Default 3 para liberdade ilimitada P1-P2.</summary>
+        public static int P2FoliagePoolMultiplier = 3;
+
+        /// <summary>Se true, SkinnedMeshRendererLOD avalia distancia minima entre P1cam e P2cam (mantem qualidade osso perto de qualquer jogador).</summary>
+        public static bool P2ConservativeSkinLOD = true;
+
+        /// <summary>Se true, folhagem/grama usa uniao P1|P2 (sem buraco para P2 longe). Desligar isola se P2FoliageFix for causa do jitter. Default true.</summary>
+        public static bool P2FoliageConservative = true;
+
+        /// <summary>Se true, P2GlobalFix empurra matrizes/keywords por camera (gViewProj etc) com snapshot/restore. Desligar testa se jitter vem do state leak. Default true.</summary>
+        public static bool P2GlobalFixEnabled = true;
     }
 }

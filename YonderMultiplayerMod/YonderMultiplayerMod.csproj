@@ -64,6 +64,9 @@
     <Compile Include="Core\GameplayGate.cs" />
     <Compile Include="Core\P2GlobalFix.cs" />
     <Compile Include="Core\P2BloomFix.cs" />
+    <Compile Include="Core\P2LODFix.cs" />
+    <Compile Include="Core\P2FoliageFix.cs" />
+    <Compile Include="Core\P2SkinnedLODFix.cs" />
     <Compile Include="Core\P2PostMirror.cs" />
     <Compile Include="Core\GlobalUIRenderer.cs" />
     <Compile Include="Core\P2WorldIconManager.cs" />

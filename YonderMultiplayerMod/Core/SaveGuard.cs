@@ -77,6 +77,31 @@ namespace YonderMultiplayerMod.Core
                     if (!ReferenceEquals(log, null)) log.LogInfo("[YonderMultiplayerMod] SaveGuard Harmony patches applied");
                 }
                 catch { }
+                try
+                {
+                    bool lod = false;
+                    bool foliageCons = false;
+                    bool gfix = false;
+                    int pool = 8192;
+                    try { lod = CoopConfig.P2ConservativeLOD; } catch { lod = false; }
+                    try { foliageCons = CoopConfig.P2FoliageConservative; } catch { foliageCons = false; }
+                    try { gfix = CoopConfig.P2GlobalFixEnabled; } catch { gfix = false; }
+                    try
+                    {
+                        System.Type t = typeof(DetailMeshController);
+                        System.Reflection.FieldInfo f = t.GetField("MaxPoolSizePerGroup", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+                        if (!ReferenceEquals(f, null))
+                        {
+                            object v = f.GetValue(null);
+                            if (v is int) pool = (int)v;
+                        }
+                    }
+                    catch { pool = 8192; }
+                    string msg = string.Format("[YonderMultiplayerMod] LOD patches installed but idle check: P2ConservativeLOD={0} P2FoliageConservative={1} pool={2} P2GlobalFix={3}", lod, foliageCons, pool, gfix);
+                    try { Debug.Log(msg); } catch { }
+                    try { if (!ReferenceEquals(log, null)) log.LogInfo(msg); } catch { }
+                }
+                catch { }
             }
             catch (Exception ex)
             {
