@@ -77,7 +77,7 @@ namespace YonderMultiplayerMod.Core
         /// <summary>Se true, permite copiar HBAO CommandBuffer para P2 (custo alto, risco invalid pass). Default false.</summary>
         public static bool P2PostMirrorHBAO = true;
 
-        /// <summary>Se true, clona bloom/exposure/DoF/haze (PP_JDoF) para P2. Default false.</summary>
+        /// <summary>[DEPRECATED] Ignorado — use P2Bloom/P2Fog separados. Mantido só para compatibilidade com saves antigos. Default false.</summary>
         public static bool P2FullBloomFog = false;
 
         /// <summary>Se true, clona fog/GI composite (PP_PostLighting) para P2. Default false (separado de P2FullBloomFog).</summary>
@@ -102,6 +102,6 @@ namespace YonderMultiplayerMod.Core
         public static bool P2Velocity = true;
 
         /// <summary>Se true, habilita Bloom dedicado para P2 (PP_JDoF bloom chain). Default false.</summary>
-        public static bool P2Bloom = false;
+        public static bool P2Bloom = true;
     }
 }
