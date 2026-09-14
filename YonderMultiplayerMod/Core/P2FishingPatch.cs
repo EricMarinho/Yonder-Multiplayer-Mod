@@ -298,8 +298,39 @@ namespace YonderMultiplayerMod.Core
                     return true;
                 }
 
+                // Ensure held tool visual is up to date for P2 (bobber needs attached pole)
+                try { if (isP2) pc.UpdateHeldTool(); } catch { }
+                try
+                {
+                    if (isP2)
+                    {
+                        // Force re-select fishing pole to ensure bobber attach point is valid
+                        IngredientTypes curTool = IngredientTypes.NONE;
+                        try { curTool = pc.GetSelectedToolType(); } catch { curTool = IngredientTypes.NONE; }
+                        if (curTool == IngredientTypes.FISHING_POLE)
+                        {
+                            try { pc.SelectToolByType(IngredientTypes.FISHING_POLE); } catch { }
+                            try { pc.UpdateHeldTool(); } catch { }
+                        }
+                    }
+                }
+                catch { }
+
                 Vector3 fishingPos = Vector3.zero;
                 try { fishingPos = pc.GetFishingPos(); } catch { fishingPos = pc.GetPos(); }
+
+                // Final bobber sanity before starting — if still null for P2, try to recover and abort if not recoverable
+                if (isP2)
+                {
+                    Transform testBob = null;
+                    try { testBob = pc.GetFishingToolBobber(); } catch { testBob = null; }
+                    if (ReferenceEquals(testBob, null))
+                    {
+                        try { Debug.Log("[YonderMultiplayerMod] P2 bobber still null before fishing, aborting to avoid NRE"); } catch { }
+                        __result = false;
+                        return false;
+                    }
+                }
 
                 // Set fisher before calling Action_PlayerFishing
                 try { P2FishingPatch.SetFisher(pc); } catch { }
@@ -607,6 +638,65 @@ namespace YonderMultiplayerMod.Core
         }
     }
 
+    [HarmonyPatch(typeof(PlayerController), "HasCompletedQuest", new Type[] { typeof(QuestType) })]
+    internal static class Patch_PlayerController_HasCompletedQuest_Guard
+    {
+        static bool Prefix(PlayerController __instance, QuestType questType, ref bool __result)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) { __result = false; return false; }
+                // If this is P2 and quests null, delegate to P1 (host progress)
+                bool isP2 = false;
+                try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
+                if (isP2)
+                {
+                    FieldInfo fQuests = typeof(PlayerController).GetField("quests", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fQuests, null))
+                    {
+                        object arrObj = null;
+                        try { arrObj = fQuests.GetValue(__instance); } catch { arrObj = null; }
+                        if (ReferenceEquals(arrObj, null))
+                        {
+                            PlayerController p1 = null;
+                            try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+                            if (!ReferenceEquals(p1, null))
+                            {
+                                __result = p1.HasCompletedQuest(questType);
+                                return false;
+                            }
+                            __result = false;
+                            return false;
+                        }
+                        Array arr = arrObj as Array;
+                        if (ReferenceEquals(arr, null)) { __result = false; return false; }
+                        int idx = (int)questType;
+                        if (idx < 0 || idx >= arr.Length) { __result = false; return false; }
+                        // also check element null
+                        object elem = arr.GetValue(idx);
+                        if (ReferenceEquals(elem, null)) { __result = false; return false; }
+                    }
+                }
+                else
+                {
+                    FieldInfo fQuests = typeof(PlayerController).GetField("quests", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fQuests, null))
+                    {
+                        object arrObj = null;
+                        try { arrObj = fQuests.GetValue(__instance); } catch { arrObj = null; }
+                        if (ReferenceEquals(arrObj, null)) { __result = false; return false; }
+                        Array arr = arrObj as Array;
+                        if (ReferenceEquals(arr, null)) { __result = false; return false; }
+                        int idx = (int)questType;
+                        if (idx < 0 || idx >= arr.Length) { __result = false; return false; }
+                    }
+                }
+            }
+            catch { }
+            return true;
+        }
+    }
+
     [HarmonyPatch(typeof(Event_PlayerFishing), "SequenceStep1")]
     internal static class Patch_Event_PlayerFishing_Step1_Guard
     {
@@ -615,18 +705,54 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (ReferenceEquals(P2FishingPatch.CurrentFisher, null)) return true;
-                // Guard against null bobber due to missing pole
+                // Guard against null bobber due to missing pole — try to recover first
                 Transform bob = null;
                 Transform attach = null;
                 try { bob = P2FishingPatch.CurrentFisher.GetFishingToolBobber(); } catch { bob = null; }
                 try { attach = P2FishingPatch.CurrentFisher.GetFishingBobberAttachPoint(); } catch { attach = null; }
                 if (ReferenceEquals(bob, null) || ReferenceEquals(attach, null))
                 {
-                    try { Debug.Log("[YonderMultiplayerMod] Fishing Step1 guard: bobber null for fisher, stopping"); } catch { }
+                    try { P2FishingPatch.CurrentFisher.UpdateHeldTool(); } catch { }
+                    try { bob = P2FishingPatch.CurrentFisher.GetFishingToolBobber(); } catch { bob = null; }
+                    try { attach = P2FishingPatch.CurrentFisher.GetFishingBobberAttachPoint(); } catch { attach = null; }
+                    if (ReferenceEquals(bob, null) || ReferenceEquals(attach, null))
+                    {
+                        try { Debug.Log("[YonderMultiplayerMod] Fishing Step1 guard: bobber null for fisher, stopping"); } catch { }
+                        try { __instance.Stop(); } catch { }
+                        try { __instance.sequenceStep.Hold(true); } catch { }
+                        return false;
+                    }
+                }
+            }
+            catch { }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(Event_PlayerFishing), "SequenceStep2")]
+    internal static class Patch_Event_PlayerFishing_Step2_Guard
+    {
+        static bool Prefix(Event_PlayerFishing __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(P2FishingPatch.CurrentFisher, null)) return true;
+                // Ensure bobber exists before Step2 tries to move it
+                FieldInfo fBobber = typeof(Event_PlayerFishing).GetField("bobberTransform", BindingFlags.NonPublic | BindingFlags.Instance);
+                Transform bob = null;
+                if (!ReferenceEquals(fBobber, null))
+                {
+                    try { bob = fBobber.GetValue(__instance) as Transform; } catch { bob = null; }
+                }
+                if (ReferenceEquals(bob, null))
+                {
+                    try { bob = P2FishingPatch.CurrentFisher.GetFishingToolBobber(); } catch { bob = null; }
+                }
+                if (ReferenceEquals(bob, null))
+                {
+                    try { Debug.Log("[YonderMultiplayerMod] Fishing Step2 guard: bobber null, stopping"); } catch { }
                     try { __instance.Stop(); } catch { }
-                    // Hold true to stay in step? Actually we want to transition to next step that will clear? Stop sets bStop true, next tick will advance via SimFish? Better hold false to let it progress?
-                    // Let original handle but prevent NRE by skipping original logic when bob null at cast time
-                    // If castTimer <0 and bob null, original would NRE at DetachFishingBobber; we already stopped, so skip original
+                    try { __instance.sequenceStep.Hold(false); } catch { }
                     return false;
                 }
             }
