@@ -82,5 +82,8 @@ namespace YonderMultiplayerMod.Core
 
         /// <summary>Se true, P2 auto-segue teleporte de historia (fast-travel, intro barco/caverna, ferry). Revive (bIsRespawn) nunca segue.</summary>
         public static bool P2AutoFollowStoryTeleport = true;
+
+        /// <summary>Se true, clona particulas de clima (chuva/neve) para P2 viewport. Default true — corrige chuva só no P1.</summary>
+        public static bool P2WeatherFixEnabled = true;
     }
 }

@@ -258,6 +258,43 @@ public class Plugin : BaseUnityPlugin
         }
         catch { }
 
+        // F10 - forca chuva (reservado): F10=RAINING, Shift+F10=STORM, F11=limpa lock -> AMBIENT
+        try
+        {
+            if (Input.GetKeyDown(KeyCode.F10))
+            {
+                bool shift = false;
+                try { shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift); } catch { shift = false; }
+                WeatherEventType w = shift ? WeatherEventType.STORM : WeatherEventType.RAINING;
+                try
+                {
+                    if (!ReferenceEquals(WeatherController.instance, null))
+                    {
+                        WeatherController.instance.SetWeather(w);
+                        WeatherController.instance.LockWeatherState(true);
+                    }
+                }
+                catch { }
+                try { Logger.LogInfo(string.Format("[YonderMultiplayerMod] F10 Forced weather {0} (locked)", w)); } catch { }
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] F10 Forced weather {0}", w)); } catch { }
+            }
+            if (Input.GetKeyDown(KeyCode.F11))
+            {
+                try
+                {
+                    if (!ReferenceEquals(WeatherController.instance, null))
+                    {
+                        WeatherController.instance.LockWeatherState(false);
+                        WeatherController.instance.SetWeather(WeatherEventType.NORMAL_AMBIENT);
+                    }
+                }
+                catch { }
+                try { Logger.LogInfo("[YonderMultiplayerMod] F11 Weather lock cleared -> AMBIENT"); } catch { }
+                try { Debug.Log("[YonderMultiplayerMod] F11 Weather cleared"); } catch { }
+            }
+        }
+        catch { }
+
         // Exemplo: Se você apertar a tecla F1 no teclado dentro do jogo, ele avisa no console
         if (Input.GetKeyDown(KeyCode.F1))
         {
