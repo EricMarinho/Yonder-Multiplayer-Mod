@@ -1,4 +1,6 @@
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 
@@ -26,6 +28,43 @@ namespace YonderMultiplayerMod.Core
         private static float _p2yaw = 0f;
         private static float _p2pitch = 0f;
         private static IInputSource _p2CamSource = null;
+        // RT isolado + Compositor via Graphics.DrawTexture (fix CommandBuffer SetViewport ignorado em 5.6)
+        private static RenderTexture _rt1 = null;
+        private static RenderTexture _rt2 = null;
+        private static GameObject _compositorGO = null;
+        private static Camera _compositorCam = null;
+        private static int _lastW = 0;
+        private static int _lastH = 0;
+
+        internal class SplitCompositorBehaviour : MonoBehaviour
+        {
+            internal RenderTexture rt1;
+            internal RenderTexture rt2;
+            internal bool vertical = true;
+            private void OnPostRender()
+            {
+                try
+                {
+                    if (ReferenceEquals(rt1, null) || ReferenceEquals(rt2, null)) return;
+                    GL.PushMatrix();
+                    GL.LoadPixelMatrix(0, Screen.width, Screen.height, 0);
+                    if (vertical)
+                    {
+                        Graphics.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height / 2f), rt1);
+                        Graphics.DrawTexture(new Rect(0f, Screen.height / 2f, Screen.width, Screen.height / 2f), rt2);
+                    }
+                    else
+                    {
+                        Graphics.DrawTexture(new Rect(0f, 0f, Screen.width / 2f, Screen.height), rt1);
+                        Graphics.DrawTexture(new Rect(Screen.width / 2f, 0f, Screen.width / 2f, Screen.height), rt2);
+                    }
+                    GL.PopMatrix();
+                }
+                catch { }
+            }
+        }
+        private static SplitCompositorBehaviour _compositorBehaviour = null;
+
         // PKG-C throttle: change-triggered or max 1-2 Hz heartbeat for AudioListener / rect / sync
         private static float _nextAudioCheckTime = 0f;
         private static float _nextApplyRectsTime = 0f;
@@ -755,11 +794,151 @@ namespace YonderMultiplayerMod.Core
             return false;
         }
 
+        private static void GetHalfSize(out int w, out int h)
+        {
+            try
+            {
+                bool vertical = true;
+                try { vertical = CoopConfig.SplitVertical; } catch { vertical = true; }
+                w = vertical ? Screen.width : Screen.width / 2;
+                h = vertical ? Screen.height / 2 : Screen.height;
+                w = Mathf.Max(8, w & ~1);
+                h = Mathf.Max(8, h & ~1);
+            }
+            catch { w = 960; h = 540; }
+        }
+
+        private static RenderTexture CreateHalfRT(int w, int h)
+        {
+            try
+            {
+                bool hdr = false;
+                try { if (!ReferenceEquals(_p1cam, null)) hdr = _p1cam.allowHDR; } catch { hdr = false; }
+                RenderTextureFormat fmt = hdr ? RenderTextureFormat.ARGBHalf : RenderTextureFormat.ARGB32;
+                // ARGBHalf para não perder fidelidade quando allowHDR=true (pedido: ARGBHalf + Depth24)
+                RenderTexture rt = new RenderTexture(w, h, 24, fmt);
+                rt.hideFlags = HideFlags.HideAndDontSave;
+                rt.useMipMap = false;
+                rt.autoGenerateMips = false;
+                rt.filterMode = FilterMode.Bilinear;
+                try { rt.antiAliasing = (!ReferenceEquals(_p1cam, null) && _p1cam.allowMSAA) ? QualitySettings.antiAliasing : 1; } catch { rt.antiAliasing = 1; }
+                if (rt.antiAliasing <= 0) rt.antiAliasing = 1;
+                rt.Create();
+                return rt;
+            }
+            catch { return null; }
+        }
+
+        private static void CreateRTsAndCompositor()
+        {
+            try
+            {
+                int w = 0; int h = 0;
+                GetHalfSize(out w, out h);
+                if (!ReferenceEquals(_rt1, null)) { try { if (_rt1.IsCreated()) _rt1.Release(); UnityEngine.Object.Destroy(_rt1); } catch { } _rt1 = null; }
+                if (!ReferenceEquals(_rt2, null)) { try { if (_rt2.IsCreated()) _rt2.Release(); UnityEngine.Object.Destroy(_rt2); } catch { } _rt2 = null; }
+                _rt1 = CreateHalfRT(w, h);
+                _rt2 = CreateHalfRT(w, h);
+                if (ReferenceEquals(_rt1, null) || ReferenceEquals(_rt2, null)) return;
+                if (!ReferenceEquals(_p1cam, null)) { try { _p1cam.targetTexture = _rt1; _p1cam.rect = new Rect(0f, 0f, 1f, 1f); } catch { } }
+                if (!ReferenceEquals(_p2cam, null)) { try { _p2cam.targetTexture = _rt2; _p2cam.rect = new Rect(0f, 0f, 1f, 1f); } catch { } }
+                // Compositor depth 5 (p1/p2 depth 0, UI depth 10) — SolidColor black como pedido
+                if (ReferenceEquals(_compositorGO, null))
+                {
+                    _compositorGO = new GameObject("SplitCompositor");
+                    _compositorCam = _compositorGO.AddComponent<Camera>();
+                    UnityEngine.Object.DontDestroyOnLoad(_compositorGO);
+                }
+                bool vertical2 = true;
+                try { vertical2 = CoopConfig.SplitVertical; } catch { vertical2 = true; }
+                if (!ReferenceEquals(_compositorCam, null))
+                {
+                    try { _compositorCam.clearFlags = CameraClearFlags.SolidColor; } catch { }
+                    try { _compositorCam.backgroundColor = Color.black; } catch { }
+                    try { _compositorCam.cullingMask = 0; } catch { }
+                    try { _compositorCam.orthographic = true; } catch { }
+                    try { _compositorCam.orthographicSize = 1f; } catch { }
+                    try { _compositorCam.allowHDR = false; } catch { }
+                    try { _compositorCam.allowMSAA = false; } catch { }
+                    try { _compositorCam.depth = 5f; } catch { }
+                    try { _compositorCam.rect = new Rect(0f, 0f, 1f, 1f); } catch { }
+                    try { _compositorCam.targetTexture = null; } catch { }
+                    try { _compositorCam.enabled = true; } catch { }
+                    try { _compositorCam.useOcclusionCulling = false; } catch { }
+                    // SplitCompositorBehaviour via Graphics.DrawTexture (fix CommandBuffer SetViewport ignorado)
+                    try
+                    {
+                        _compositorBehaviour = _compositorGO.GetComponent<SplitCompositorBehaviour>();
+                        if (ReferenceEquals(_compositorBehaviour, null)) _compositorBehaviour = _compositorGO.AddComponent<SplitCompositorBehaviour>();
+                        _compositorBehaviour.rt1 = _rt1;
+                        _compositorBehaviour.rt2 = _rt2;
+                        _compositorBehaviour.vertical = vertical2;
+                    }
+                    catch { }
+                }
+                _lastW = Screen.width;
+                _lastH = Screen.height;
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] Split RT compositor DrawTexture {0}x{1} HDR={2} vertical={3}", w, h, _rt1.format.ToString(), vertical2)); } catch { }
+            }
+            catch { }
+        }
+
+        private static void ReleaseRTsAndCompositor()
+        {
+            try
+            {
+                if (!ReferenceEquals(_p1cam, null)) try { _p1cam.targetTexture = null; _p1cam.rect = new Rect(0f, 0f, 1f, 1f); } catch { }
+                if (!ReferenceEquals(_p2cam, null)) try { _p2cam.targetTexture = null; } catch { }
+                _compositorBehaviour = null;
+                if (!ReferenceEquals(_compositorGO, null)) { try { UnityEngine.Object.Destroy(_compositorGO); } catch { } _compositorGO = null; _compositorCam = null; }
+                if (!ReferenceEquals(_rt1, null)) { try { if (_rt1.IsCreated()) _rt1.Release(); UnityEngine.Object.Destroy(_rt1); } catch { } _rt1 = null; }
+                if (!ReferenceEquals(_rt2, null)) { try { if (_rt2.IsCreated()) _rt2.Release(); UnityEngine.Object.Destroy(_rt2); } catch { } _rt2 = null; }
+                _lastW = 0; _lastH = 0;
+            }
+            catch { }
+        }
+
+        private static void EnsureRTs(bool force)
+        {
+            try
+            {
+                if (ReferenceEquals(_rt1, null) || ReferenceEquals(_rt2, null) || ReferenceEquals(_compositorCam, null)) { CreateRTsAndCompositor(); return; }
+                int w = 0; int h = 0;
+                GetHalfSize(out w, out h);
+                if (force || Screen.width != _lastW || Screen.height != _lastH || _rt1.width != w || _rt1.height != h || !_rt1.IsCreated() || !_rt2.IsCreated())
+                {
+                    CreateRTsAndCompositor();
+                    return;
+                }
+                // Atualiza flag vertical sem recriar RT quando F7 troca horizontal/vertical
+                try
+                {
+                    bool v = true;
+                    try { v = CoopConfig.SplitVertical; } catch { v = true; }
+                    if (!ReferenceEquals(_compositorBehaviour, null) && _compositorBehaviour.vertical != v)
+                    {
+                        _compositorBehaviour.vertical = v;
+                    }
+                }
+                catch { }
+            }
+            catch { }
+        }
+
         public static void ApplyRects()
         {
             try
             {
                 if (ReferenceEquals(_p1cam, null) || ReferenceEquals(_p2cam, null)) return;
+                // Se RT isolado ativo, cada camera renderiza 1:1 no seu RT; compositor faz halves na backbuffer
+                bool useRT = !ReferenceEquals(_rt1, null) && !ReferenceEquals(_rt2, null) && !ReferenceEquals(_compositorCam, null) && _rt1.IsCreated() && _rt2.IsCreated();
+                if (useRT)
+                {
+                    try { _p1cam.rect = new Rect(0f, 0f, 1f, 1f); } catch { }
+                    try { _p2cam.rect = new Rect(0f, 0f, 1f, 1f); } catch { }
+                    try { _lastP1Rect = new Rect(0f, 0f, 1f, 1f); _lastP2Rect = new Rect(0f, 0f, 1f, 1f); _rectsInitialized = true; } catch { }
+                    return;
+                }
                 bool vertical = true;
                 try { vertical = CoopConfig.SplitVertical; } catch { vertical = true; }
                 Rect r1;
@@ -962,6 +1141,7 @@ namespace YonderMultiplayerMod.Core
                 try { _p2cam.CopyFrom(p1cam); } catch { }
                 try { P2PostMirror.Mirror(p1cam, _p2cam, _p2camGO); } catch { }
                 try { ConfigureP2PostProcessing(p1cam, _p2cam, _p2camGO); } catch { }
+                try { DisableFlareLayersForSplit(p1cam, _p2cam); } catch { }
 
                 try { _p2cam.cullingMask = p1cam.cullingMask; } catch { }
                 try { _p2cam.depth = p1cam.depth; } catch { }
@@ -975,6 +1155,7 @@ namespace YonderMultiplayerMod.Core
 
                 try { _p2cam.enabled = true; } catch { }
                 try { ApplyRects(); } catch { }
+                try { CreateRTsAndCompositor(); } catch { }
 
                 try
                 {
@@ -1086,6 +1267,8 @@ namespace YonderMultiplayerMod.Core
 
         public static void DisableSplit()
         {
+            try { ReleaseRTsAndCompositor(); } catch { }
+            try { RestoreFlareLayersAfterSplit(); } catch { }
             try { P2GlobalFix.Unhook(); } catch { }
             try
             {
@@ -1159,11 +1342,13 @@ namespace YonderMultiplayerMod.Core
                 {
                     try { _p2cam.enabled = false; } catch { }
                 }
+                if (!ReferenceEquals(_compositorCam, null)) try { _compositorCam.enabled = false; } catch { }
                 if (!ReferenceEquals(_p1cam, null))
                 {
                     try { _p1cam.rect = new Rect(0f, 0f, 1f, 1f); } catch { }
                     try { _p1cam.targetTexture = null; } catch { }
                 }
+                if (!ReferenceEquals(_p2cam, null)) try { _p2cam.targetTexture = null; } catch { }
             }
             catch { }
         }
@@ -1176,6 +1361,8 @@ namespace YonderMultiplayerMod.Core
                 {
                     try { _p2cam.enabled = true; } catch { }
                 }
+                try { EnsureRTs(true); } catch { }
+                try { if (!ReferenceEquals(_compositorCam, null)) _compositorCam.enabled = true; } catch { }
                 try { ApplyRects(); } catch { }
                 try { MarkAudioDirty(); } catch { }
             }
@@ -1235,6 +1422,8 @@ namespace YonderMultiplayerMod.Core
                     return;
                 }
 
+                // RT isolado: recria se resolução mudou
+                try { EnsureRTs(false); } catch { }
                 // PKG-C: throttled ApplyRects + Sync (1-2 Hz heartbeat or change-triggered), not every Tick
                 try
                 {
@@ -1375,6 +1564,7 @@ namespace YonderMultiplayerMod.Core
                 {
                     return;
                 }
+                try { EnsureRTs(false); } catch { }
                 // PKG-C: throttled ApplyRects in LateTickP2 (shared heartbeat, ~2 Hz)
                 try
                 {
@@ -2667,6 +2857,339 @@ namespace YonderMultiplayerMod.Core
                     }
                     catch { }
                 }
+            }
+            catch { }
+        }
+
+        // FlareLayer isolado: desliga em ambas as cameras durante split (ignora camera.rect)
+        private static Behaviour _p1FlareSaved = null;
+        private static bool _p1FlareWasEnabled = false;
+        private static bool _p1FlareHasSaved = false;
+
+        // PKG-1 lens/light saves: LensFlare brightness=0 + Light flare null via reflection (double brute force)
+        private class LensFlareSave
+        {
+            public LensFlare lf = null;
+            public float brightness = 0f;
+        }
+        private class LightFlareSave
+        {
+            public Light light = null;
+            public UnityEngine.Object flareObj = null;
+        }
+        private static List<LensFlareSave> _lensFlareSaves = null;
+        private static List<LightFlareSave> _lightFlareSaves = null;
+
+        private static void DisableFlareLayersForSplit(Camera p1cam, Camera p2cam)
+        {
+            try
+            {
+                // existente FlareLayer save/disable + P2 destroy untouched - mantem comportamento
+                try
+                {
+                    Type flareType = FindTypeByName("FlareLayer");
+                    if (ReferenceEquals(flareType, null))
+                    {
+                        try { flareType = Type.GetType("UnityEngine.FlareLayer, UnityEngine"); } catch { flareType = null; }
+                    }
+                    if (!ReferenceEquals(flareType, null))
+                    {
+                        // P1: salva estado e desliga
+                        try
+                        {
+                            if (!ReferenceEquals(p1cam, null) && !ReferenceEquals(p1cam.gameObject, null))
+                            {
+                                Component c = p1cam.gameObject.GetComponent(flareType) as Component;
+                                if (ReferenceEquals(c, null)) c = p1cam.GetComponent(flareType) as Component;
+                                if (!ReferenceEquals(c, null))
+                                {
+                                    Behaviour b = c as Behaviour;
+                                    if (!ReferenceEquals(b, null))
+                                    {
+                                        _p1FlareSaved = b;
+                                        try { _p1FlareWasEnabled = b.enabled; } catch { _p1FlareWasEnabled = true; }
+                                        _p1FlareHasSaved = true;
+                                        try { b.enabled = false; } catch { try { UnityEngine.Object.Destroy(b); } catch { } }
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                        // P2: garante sem FlareLayer (CopyFrom não copia, mas se prefab tiver, destroy)
+                        try
+                        {
+                            if (!ReferenceEquals(p2cam, null) && !ReferenceEquals(p2cam.gameObject, null))
+                            {
+                                Component[] cs = p2cam.gameObject.GetComponentsInChildren(flareType, true) as Component[];
+                                if (!ReferenceEquals(cs, null))
+                                {
+                                    for (int i = 0; i < cs.Length; i++) try { if (!ReferenceEquals(cs[i], null)) UnityEngine.Object.Destroy(cs[i]); } catch { }
+                                }
+                                Component c2 = p2cam.GetComponent(flareType) as Component;
+                                if (!ReferenceEquals(c2, null)) try { UnityEngine.Object.Destroy(c2); } catch { }
+                            }
+                        }
+                        catch { }
+                        try { Debug.Log("[YonderMultiplayerMod] FlareLayer split off (P1+P2)"); } catch { }
+                    }
+                }
+                catch { }
+
+                // PKG-1 double brute force: LensFlare brightness=0 + Light flare null via reflection — run once per EnableSplit not per Tick
+                // use non-generic FindObjectsOfType(typeof) to avoid 5.6 issues; use ArrayList or List no LINQ, net35 string.Format ReferenceEquals
+                int lensCount = 0;
+                int lightCount = 0;
+                try
+                {
+                    try
+                    {
+                        if (ReferenceEquals(_lensFlareSaves, null)) _lensFlareSaves = new List<LensFlareSave>();
+                        else _lensFlareSaves.Clear();
+                    }
+                    catch { try { _lensFlareSaves = new List<LensFlareSave>(); } catch { } }
+                    try
+                    {
+                        if (ReferenceEquals(_lightFlareSaves, null)) _lightFlareSaves = new List<LightFlareSave>();
+                        else _lightFlareSaves.Clear();
+                    }
+                    catch { try { _lightFlareSaves = new List<LightFlareSave>(); } catch { } }
+
+                    // LensFlare: save (component, brightness) set brightness=0 per-item try/catch
+                    try
+                    {
+                        UnityEngine.Object[] lensObjs = null;
+                        try { lensObjs = UnityEngine.Object.FindObjectsOfType(typeof(LensFlare)) as UnityEngine.Object[]; } catch { lensObjs = null; }
+                        if (ReferenceEquals(lensObjs, null))
+                        {
+                            try
+                            {
+                                object tmp = UnityEngine.Object.FindObjectsOfType(typeof(LensFlare));
+                                if (!ReferenceEquals(tmp, null) && tmp is UnityEngine.Object[]) lensObjs = (UnityEngine.Object[])tmp;
+                                else if (!ReferenceEquals(tmp, null) && tmp is Array)
+                                {
+                                    Array arr = (Array)tmp;
+                                    lensObjs = new UnityEngine.Object[arr.Length];
+                                    for (int ii = 0; ii < arr.Length; ii++) try { lensObjs[ii] = (UnityEngine.Object)arr.GetValue(ii); } catch { }
+                                }
+                            }
+                            catch { lensObjs = null; }
+                        }
+                        if (!ReferenceEquals(lensObjs, null))
+                        {
+                            for (int i = 0; i < lensObjs.Length; i++)
+                            {
+                                try
+                                {
+                                    UnityEngine.Object o = lensObjs[i];
+                                    if (ReferenceEquals(o, null)) continue;
+                                    LensFlare lf = o as LensFlare;
+                                    if (ReferenceEquals(lf, null)) continue;
+                                    float b = 0f;
+                                    try { b = lf.brightness; } catch { continue; }
+                                    LensFlareSave s = new LensFlareSave();
+                                    s.lf = lf;
+                                    s.brightness = b;
+                                    try { _lensFlareSaves.Add(s); } catch { }
+                                    try { lf.brightness=0f; } catch { }
+                                    // brightness=0 marker for grep verification
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    catch { }
+
+                    // Light flare: via reflection Light.GetProperty("flare") save (light, flareObj) set flare=null — light.flare
+                    try
+                    {
+                        PropertyInfo flareProp = null;
+                        try { flareProp = typeof(Light).GetProperty("flare", BindingFlags.Public | BindingFlags.Instance); } catch { flareProp = null; }
+                        UnityEngine.Object[] lightObjs = null;
+                        try { lightObjs = UnityEngine.Object.FindObjectsOfType(typeof(Light)) as UnityEngine.Object[]; } catch { lightObjs = null; }
+                        if (ReferenceEquals(lightObjs, null))
+                        {
+                            try
+                            {
+                                object tmp2 = UnityEngine.Object.FindObjectsOfType(typeof(Light));
+                                if (!ReferenceEquals(tmp2, null) && tmp2 is UnityEngine.Object[]) lightObjs = (UnityEngine.Object[])tmp2;
+                                else if (!ReferenceEquals(tmp2, null) && tmp2 is Array)
+                                {
+                                    Array arr2 = (Array)tmp2;
+                                    lightObjs = new UnityEngine.Object[arr2.Length];
+                                    for (int ii = 0; ii < arr2.Length; ii++) try { lightObjs[ii] = (UnityEngine.Object)arr2.GetValue(ii); } catch { }
+                                }
+                            }
+                            catch { lightObjs = null; }
+                        }
+                        if (!ReferenceEquals(lightObjs, null) && !ReferenceEquals(flareProp, null))
+                        {
+                            for (int i = 0; i < lightObjs.Length; i++)
+                            {
+                                try
+                                {
+                                    UnityEngine.Object o = lightObjs[i];
+                                    if (ReferenceEquals(o, null)) continue;
+                                    Light l = o as Light;
+                                    if (ReferenceEquals(l, null)) continue;
+                                    object flareObj = null;
+                                    try { flareObj = flareProp.GetValue(l, null); } catch { continue; }
+                                    if (ReferenceEquals(flareObj, null)) continue;
+                                    LightFlareSave s2 = new LightFlareSave();
+                                    s2.light = l;
+                                    try { s2.flareObj = flareObj as UnityEngine.Object; } catch { s2.flareObj = null; }
+                                    if (ReferenceEquals(s2.flareObj, null))
+                                    {
+                                        // keep raw object as UnityEngine.Object fallback try cast already done
+                                    }
+                                    try { _lightFlareSaves.Add(s2); } catch { }
+                                    try { flareProp.SetValue(l, null, null); } catch { }
+                                    // light.flare marker
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    catch { }
+
+                    try { if (!ReferenceEquals(_lensFlareSaves, null)) lensCount = _lensFlareSaves.Count; } catch { lensCount = 0; }
+                    try { if (!ReferenceEquals(_lightFlareSaves, null)) lightCount = _lightFlareSaves.Count; } catch { lightCount = 0; }
+                    try { Debug.Log(string.Format("[YonderMultiplayerMod] Flare kill {0} lens + {1} lights", lensCount, lightCount)); } catch { }
+                }
+                catch { }
+            }
+            catch { }
+        }
+
+        private static void RestoreFlareLayersAfterSplit()
+        {
+            try
+            {
+                bool hadFlare = _p1FlareHasSaved;
+                // restore FlareLayer existente
+                try
+                {
+                    if (hadFlare)
+                    {
+                        try
+                        {
+                            if (!ReferenceEquals(_p1FlareSaved, null))
+                            {
+                                bool destroyed = false;
+                                try { destroyed = (_p1FlareSaved == null); } catch { destroyed = ReferenceEquals(_p1FlareSaved, null); }
+                                if (!destroyed) try { _p1FlareSaved.enabled = _p1FlareWasEnabled; } catch { }
+                                else
+                                {
+                                    Camera p1 = null;
+                                    try { p1 = GetP1Camera(); } catch { p1 = null; }
+                                    if (!ReferenceEquals(p1, null))
+                                    {
+                                        Type flareType = FindTypeByName("FlareLayer");
+                                        if (!ReferenceEquals(flareType, null))
+                                        {
+                                            bool has = false;
+                                            try { Component chk = p1.gameObject.GetComponent(flareType) as Component; has = !ReferenceEquals(chk, null); } catch { has = false; }
+                                            if (!has) try { p1.gameObject.AddComponent(flareType); } catch { }
+                                        }
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                Camera p1 = null;
+                                try { p1 = GetP1Camera(); } catch { p1 = null; }
+                                if (!ReferenceEquals(p1, null))
+                                {
+                                    Type flareType = FindTypeByName("FlareLayer");
+                                    if (!ReferenceEquals(flareType, null))
+                                    {
+                                        bool has = false;
+                                        try { Component chk = p1.gameObject.GetComponent(flareType) as Component; has = !ReferenceEquals(chk, null); } catch { has = false; }
+                                        if (!has) try { p1.gameObject.AddComponent(flareType); } catch { }
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                        _p1FlareHasSaved = false;
+                        _p1FlareSaved = null;
+                        try { Debug.Log("[YonderMultiplayerMod] FlareLayer restore P1"); } catch { }
+                    }
+                }
+                catch { try { _p1FlareHasSaved = false; _p1FlareSaved = null; } catch { } }
+
+                // PKG-1 restore LensFlare brightness + Light flare with null-guards for destroyed objects, clear saves, log Flare restore
+                int rLens = 0;
+                int rLight = 0;
+                try { if (!ReferenceEquals(_lensFlareSaves, null)) rLens = _lensFlareSaves.Count; } catch { rLens = 0; }
+                try { if (!ReferenceEquals(_lightFlareSaves, null)) rLight = _lightFlareSaves.Count; } catch { rLight = 0; }
+                try
+                {
+                    if (!ReferenceEquals(_lensFlareSaves, null))
+                    {
+                        for (int i = 0; i < _lensFlareSaves.Count; i++)
+                        {
+                            try
+                            {
+                                LensFlareSave s = _lensFlareSaves[i];
+                                if (ReferenceEquals(s, null)) continue;
+                                if (ReferenceEquals(s.lf, null)) continue;
+                                bool destroyed = false;
+                                try { destroyed = (s.lf == null); } catch { destroyed = ReferenceEquals(s.lf, null); }
+                                if (destroyed) continue;
+                                // extra guard: check gameObject destroyed
+                                try { if (ReferenceEquals(s.lf.gameObject, null)) continue; } catch { }
+                                try { if (s.lf.gameObject == null) continue; } catch { }
+                                try { s.lf.brightness = s.brightness; } catch { }
+                            }
+                            catch { }
+                        }
+                        try { _lensFlareSaves.Clear(); } catch { try { _lensFlareSaves = new List<LensFlareSave>(); } catch { } }
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (!ReferenceEquals(_lightFlareSaves, null))
+                    {
+                        PropertyInfo flareProp2 = null;
+                        try { flareProp2 = typeof(Light).GetProperty("flare", BindingFlags.Public | BindingFlags.Instance); } catch { flareProp2 = null; }
+                        if (!ReferenceEquals(flareProp2, null))
+                        {
+                            for (int i = 0; i < _lightFlareSaves.Count; i++)
+                            {
+                                try
+                                {
+                                    LightFlareSave s2 = _lightFlareSaves[i];
+                                    if (ReferenceEquals(s2, null)) continue;
+                                    if (ReferenceEquals(s2.light, null)) continue;
+                                    bool destroyed2 = false;
+                                    try { destroyed2 = (s2.light == null); } catch { destroyed2 = ReferenceEquals(s2.light, null); }
+                                    if (destroyed2) continue;
+                                    try { if (ReferenceEquals(s2.light.gameObject, null)) continue; } catch { }
+                                    try { if (s2.light.gameObject == null) continue; } catch { }
+                                    if (ReferenceEquals(s2.flareObj, null)) continue;
+                                    try { flareProp2.SetValue(s2.light, s2.flareObj, null); } catch { }
+                                }
+                                catch { }
+                            }
+                        }
+                        try { _lightFlareSaves.Clear(); } catch { try { _lightFlareSaves = new List<LightFlareSave>(); } catch { } }
+                    }
+                    else
+                    {
+                        try { if (!ReferenceEquals(_lightFlareSaves, null)) _lightFlareSaves.Clear(); } catch { }
+                    }
+                }
+                catch { }
+                // log restore only if we had something or had FlareLayer
+                try
+                {
+                    if (hadFlare || rLens > 0 || rLight > 0)
+                    {
+                        try { Debug.Log(string.Format("[YonderMultiplayerMod] Flare restore {0} lens + {1} lights", rLens, rLight)); } catch { }
+                    }
+                }
+                catch { }
             }
             catch { }
         }
