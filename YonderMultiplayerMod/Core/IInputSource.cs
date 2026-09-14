@@ -36,6 +36,9 @@ namespace YonderMultiplayerMod.Core
         bool ToolNextDown();
 
         bool UseToolDown();
+
+        /// <summary>R2 / Right Trigger — teleporte para o outro jogador (borda, com debounce no caller).</summary>
+        bool TeleportDown();
     }
 
     /// <summary>

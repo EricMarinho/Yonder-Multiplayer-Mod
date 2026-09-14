@@ -37,6 +37,7 @@ namespace YonderMultiplayerMod.Core
         private bool _useToolQueued;
         private bool _interactQueued;
         private bool _altInteractQueued;
+        private bool _teleportQueued;
 
         public void Init(IInputSource source)
         {
@@ -486,6 +487,14 @@ namespace YonderMultiplayerMod.Core
                     try { _p2.UseSelecedTool(); } catch { }
                 }
 
+                bool teleport = false;
+                try { teleport = _teleportQueued; _teleportQueued = false; } catch { teleport = false; }
+                try { if (!teleport) teleport = _source.TeleportDown(); } catch { }
+                if (teleport)
+                {
+                    try { CoopTeleport.TryTeleportToOther(_p2); } catch { }
+                }
+
                 try { MaybeLogDrive(mx, my); } catch { }
                 try { MaybeLogAnimState(); } catch { }
             }
@@ -558,6 +567,12 @@ namespace YonderMultiplayerMod.Core
                 {
                     bool at = false; try { at = _source.AltInteractDown(); } catch { at = false; }
                     if (at) _altInteractQueued = true;
+                }
+                catch { }
+                try
+                {
+                    bool tp2 = false; try { tp2 = _source.TeleportDown(); } catch { tp2 = false; }
+                    if (tp2) _teleportQueued = true;
                 }
                 catch { }
 

@@ -717,6 +717,307 @@ namespace YonderMultiplayerMod.Core
             catch { return false; }
         }
 
+        private float _prevTeleportAxis = 0f;
+        private bool _teleportArmed = true;
+        private float _nextTeleportVerboseTime = 0f;
+
+        public void LogTriggerDump()
+        {
+            try
+            {
+                string dump = "";
+                try
+                {
+                    // Rewired joystick raw axes 0..9
+                    for (int ax = 0; ax < 10; ax++)
+                    {
+                        float v = float.NaN;
+                        try
+                        {
+                            if (PlayerIndex == 0) v = TryGetRewiredJoystick1Axis(ax);
+                            else v = TryGetRewiredJoystick2Axis(ax);
+                        }
+                        catch { v = float.NaN; }
+                        string vs = "";
+                        try { vs = float.IsNaN(v) ? "NaN" : v.ToString("F2"); } catch { vs = "err"; }
+                        try { dump = dump + string.Format(" J{0}A{1}={2}", PlayerIndex, ax, vs); } catch { }
+                    }
+                }
+                catch { }
+                try
+                {
+                    // Unity Input axes 1..10 for this joystick
+                    for (int ua = 1; ua <= 10; ua++)
+                    {
+                        float uv = 0f;
+                        bool got = false;
+                        try
+                        {
+                            string an = string.Format("Joystick {0} Axis {1}", PlayerIndex + 1, ua);
+                            uv = Input.GetAxis(an);
+                            got = true;
+                        }
+                        catch { got = false; }
+                        if (got)
+                        {
+                            string vs2 = "";
+                            try { vs2 = uv.ToString("F2"); } catch { vs2 = "err"; }
+                            try { dump = dump + string.Format(" U{0}={1}", ua, vs2); } catch { }
+                        }
+                    }
+                }
+                catch { }
+                try
+                {
+                    // Rewired Player actions for triggers
+                    string[] names = new string[] { "Right Trigger", "Left Trigger", "Trigger Right", "Trigger Left", "RightTrigger", "R2", "RT" };
+                    for (int ni = 0; ni < names.Length; ni++)
+                    {
+                        float av = float.NaN;
+                        try { av = TryGetRewiredAxis(names[ni]); } catch { av = float.NaN; }
+                        if (!float.IsNaN(av))
+                        {
+                            string vs3 = "";
+                            try { vs3 = av.ToString("F2"); } catch { vs3 = "err"; }
+                            try { dump = dump + string.Format(" PA_{0}={1}", names[ni], vs3); } catch { }
+                        }
+                    }
+                }
+                catch { }
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] TriggerDump P{0}:{1}", PlayerIndex, dump)); } catch { }
+            }
+            catch { }
+        }
+
+        public bool TeleportDown()
+        {
+            try
+            {
+                // R2 puro — sem fallback T/Button. Histerese 0.7 press / 0.3 release.
+                // Rewired dedicado (0..1, repouso 0): press >0.7. Unity combinado Axis 3 (0 repouso, R2 negativo): press < -0.7.
+                float cur = float.NaN;
+                bool hasAxis = false;
+                bool isRewired = false;
+                try
+                {
+                    if (PlayerIndex == 0)
+                    {
+                        float rw = TryGetRewiredJoystick1Axis(5);
+                        if (!float.IsNaN(rw)) { cur = rw; hasAxis = true; isRewired = true; }
+                        else
+                        {
+                            rw = TryGetRewiredJoystick1Axis(9);
+                            if (!float.IsNaN(rw)) { cur = rw; hasAxis = true; isRewired = true; }
+                        }
+                        if (!hasAxis)
+                        {
+                            float a = float.NaN;
+                            try { a = Input.GetAxis("Joystick 1 Axis 3"); hasAxis = true; cur = a; isRewired = false; } catch { }
+                            if (!hasAxis || float.IsNaN(cur))
+                            {
+                                try { a = Input.GetAxis("Joystick 1 Axis 9"); hasAxis = true; cur = a; isRewired = false; } catch { }
+                            }
+                            if (float.IsNaN(cur)) hasAxis = false;
+                        }
+                    }
+                    else
+                    {
+                        float rw2 = TryGetRewiredJoystick2Axis(5);
+                        if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; }
+                        else
+                        {
+                            rw2 = TryGetRewiredJoystick2Axis(9);
+                            if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; }
+                        }
+                        if (!hasAxis)
+                        {
+                            float a2 = float.NaN;
+                            try { a2 = Input.GetAxis("Joystick 2 Axis 3"); hasAxis = true; cur = a2; isRewired = false; } catch { }
+                            if (!hasAxis || float.IsNaN(cur))
+                            {
+                                try { a2 = Input.GetAxis("Joystick 2 Axis 9"); hasAxis = true; cur = a2; isRewired = false; } catch { }
+                            }
+                            if (float.IsNaN(cur)) hasAxis = false;
+                        }
+                    }
+                }
+                catch { hasAxis = false; cur = float.NaN; isRewired = false; }
+
+                if (!hasAxis || float.IsNaN(cur))
+                {
+                    // sem eixo detectado — não há fallback de botão/T por pedido do usuário
+                    return false;
+                }
+
+                // Verbose opcional para calibrar repouso -1 vs 0
+                try
+                {
+                    bool verbose = false;
+                    try { verbose = CoopConfig.VerboseInputLog; } catch { verbose = false; }
+                    if (verbose)
+                    {
+                        float nowV = 0f;
+                        try { nowV = Time.realtimeSinceStartup; } catch { nowV = 0f; }
+                        if (nowV >= _nextTeleportVerboseTime)
+                        {
+                            _nextTeleportVerboseTime = nowV + 0.5f;
+                            try { Debug.Log(string.Format("[YonderMultiplayerMod] TeleportDown P{0} raw={1:F2} src={2} armed={3}", PlayerIndex, cur, isRewired ? "Rewired" : "Unity", _teleportArmed)); } catch { }
+                        }
+                    }
+                }
+                catch { }
+
+                // Histerese diferenciada: Rewired dedicado (0..1 repouso 0) -> press >0.7 / release <0.3
+                // Unity combinado Axis 3 (0 repouso, R2 = -1): press < -0.7 / release > -0.3
+                bool isPressed = false;
+                bool isReleased = false;
+                try
+                {
+                    if (isRewired) { isPressed = cur > 0.7f; isReleased = cur < 0.3f; }
+                    else { isPressed = cur < -0.7f; isReleased = cur > -0.3f; }
+                }
+                catch { isPressed = false; isReleased = false; }
+
+                if (isReleased)
+                {
+                    _teleportArmed = true;
+                    _prevTeleportAxis = cur;
+                    return false;
+                }
+                if (isPressed && _teleportArmed)
+                {
+                    _teleportArmed = false;
+                    _prevTeleportAxis = cur;
+                    return true;
+                }
+                _prevTeleportAxis = cur;
+                return false;
+            }
+            catch { return false; }
+        }
+
+        private float TryGetRewiredJoystick1Axis(int axisIndex)
+        {
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return float.NaN;
+                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                if (ReferenceEquals(controllersProp, null)) return float.NaN;
+                object controllersObj = controllersProp.GetValue(null, null);
+                if (ReferenceEquals(controllersObj, null)) return float.NaN;
+                object joysticks = null;
+                System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                if (!ReferenceEquals(joysticksProp, null))
+                {
+                    try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { joysticks = null; }
+                }
+                if (ReferenceEquals(joysticks, null))
+                {
+                    System.Reflection.PropertyInfo joysticksProp2 = controllersObj.GetType().GetProperty("joysticks");
+                    if (!ReferenceEquals(joysticksProp2, null))
+                    {
+                        try { joysticks = joysticksProp2.GetValue(controllersObj, null); } catch { joysticks = null; }
+                    }
+                }
+                if (ReferenceEquals(joysticks, null)) return float.NaN;
+                int count = 0;
+                bool hasCount = false;
+                try
+                {
+                    System.Reflection.PropertyInfo countProp = joysticks.GetType().GetProperty("Count");
+                    if (!ReferenceEquals(countProp, null))
+                    {
+                        object c = countProp.GetValue(joysticks, null);
+                        if (c is int) { count = (int)c; hasCount = true; }
+                    }
+                }
+                catch { }
+                if (!hasCount)
+                {
+                    try
+                    {
+                        System.Reflection.PropertyInfo countProp2 = joysticks.GetType().GetProperty("count");
+                        if (!ReferenceEquals(countProp2, null))
+                        {
+                            object c = countProp2.GetValue(joysticks, null);
+                            if (c is int) { count = (int)c; hasCount = true; }
+                        }
+                    }
+                    catch { }
+                }
+                if (hasCount && count <= 0) return float.NaN;
+                object joy1 = null;
+                try
+                {
+                    System.Reflection.MethodInfo getItem = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(getItem, null))
+                    {
+                        joy1 = getItem.Invoke(joysticks, new object[] { 0 });
+                    }
+                }
+                catch { joy1 = null; }
+                if (ReferenceEquals(joy1, null))
+                {
+                    try
+                    {
+                        System.Reflection.MethodInfo getJoystick = controllersObj.GetType().GetMethod("GetJoystick", new Type[] { typeof(int) });
+                        if (!ReferenceEquals(getJoystick, null))
+                        {
+                            joy1 = getJoystick.Invoke(controllersObj, new object[] { 0 });
+                        }
+                    }
+                    catch { joy1 = null; }
+                }
+                if (ReferenceEquals(joy1, null)) return float.NaN;
+                int axisCount = -1;
+                try
+                {
+                    System.Reflection.PropertyInfo acProp = joy1.GetType().GetProperty("axisCount");
+                    if (!ReferenceEquals(acProp, null))
+                    {
+                        object ac = acProp.GetValue(joy1, null);
+                        if (ac is int) axisCount = (int)ac;
+                    }
+                    else
+                    {
+                        System.Reflection.PropertyInfo acProp2 = joy1.GetType().GetProperty("AxisCount");
+                        if (!ReferenceEquals(acProp2, null))
+                        {
+                            object ac = acProp2.GetValue(joy1, null);
+                            if (ac is int) axisCount = (int)ac;
+                        }
+                    }
+                }
+                catch { axisCount = -1; }
+                if (axisCount != -1 && axisIndex >= axisCount) return float.NaN;
+                float val = float.NaN;
+                try
+                {
+                    System.Reflection.MethodInfo getAxis = joy1.GetType().GetMethod("GetAxis", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(getAxis, null))
+                    {
+                        object r = getAxis.Invoke(joy1, new object[] { axisIndex });
+                        if (r is float) val = (float)r;
+                    }
+                }
+                catch { val = float.NaN; }
+                if (!float.IsNaN(val)) return val;
+                try
+                {
+                    System.Reflection.MethodInfo getAxisRaw = joy1.GetType().GetMethod("GetAxisRaw", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(getAxisRaw, null))
+                    {
+                        object r = getAxisRaw.Invoke(joy1, new object[] { axisIndex });
+                        if (r is float) val = (float)r;
+                    }
+                }
+                catch { }
+                return val;
+            }
+            catch { return float.NaN; }
+        }
+
         private float ApplyDeadzoneClamp(float v)
         {
             try

@@ -2408,7 +2408,6 @@ namespace YonderMultiplayerMod.Core
                                 catch { isP1Head = false; }
                                 if (isP1Head)
                                 {
-                                    try { UnityEngine.Debug.Log(string.Format("[YonderMultiplayerMod] GetVirtualHeadPos returned P1 head {0} for P2 pos {1} -> fallback manual", cand, p2pos)); } catch { }
                                     gotVHead = false;
                                 }
                                 else

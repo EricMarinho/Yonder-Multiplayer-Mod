@@ -170,6 +170,36 @@ public class Plugin : BaseUnityPlugin
         }
         catch { }
 
+        // F8 - dump diagnostico de trigger R2 (logga todos eixos 0..9 para achar R2 correto JP_X360)
+        try
+        {
+            if (Input.GetKeyDown(KeyCode.F8))
+            {
+                try { if (!ReferenceEquals(_p1Source, null)) ((LocalInputSource)_p1Source).LogTriggerDump(); } catch { }
+                try { if (!ReferenceEquals(_p2Source, null)) ((LocalInputSource)_p2Source).LogTriggerDump(); } catch { }
+                try { Logger.LogInfo("[YonderMultiplayerMod] F8 TriggerDump triggered"); } catch { }
+            }
+        }
+        catch { }
+
+        // Teleporte simetrico R2 (P1->P2) + T fallback — bloqueia durante cinematic/menu
+        try
+        {
+            bool tp = false;
+            try { if (!ReferenceEquals(_p1Source, null) && _p1Source.TeleportDown()) tp = true; } catch { }
+            if (tp)
+            {
+                try
+                {
+                    PlayerController p1 = null;
+                    try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+                    if (!ReferenceEquals(p1, null)) CoopTeleport.TryTeleportToOther(p1);
+                }
+                catch { }
+            }
+        }
+        catch { }
+
         // F6 - diagnostico P2PostMirror sob demanda (sempre loga p1 vs p2 comps/CB/PP)
         try
         {

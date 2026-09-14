@@ -70,5 +70,14 @@ namespace YonderMultiplayerMod.Core
 
         /// <summary>Se true, P2GlobalFix empurra matrizes/keywords por camera (gViewProj etc) com snapshot/restore. Desligar testa se jitter vem do state leak. Default true.</summary>
         public static bool P2GlobalFixEnabled = true;
+
+        /// <summary>Se true, teleporte R2 habilitado (P1->P2 e P2->P1 simetrico). Default true.</summary>
+        public static bool TeleportEnabled = true;
+
+        /// <summary>Cooldown entre teleportes em segundos. Default 1.0f.</summary>
+        public static float TeleportCooldownSec = 1.0f;
+
+        /// <summary>Se true, tecla T tambem teleporta (fallback teclado).</summary>
+        public static bool TeleportKeyboardFallback = true;
     }
 }
