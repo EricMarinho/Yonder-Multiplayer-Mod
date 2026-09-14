@@ -86,6 +86,10 @@ public class Plugin : BaseUnityPlugin
         try { GlobalUIRenderer.EnsureCreated(); } catch { }
         try { P2WorldIconManager.EnsureCreated(); } catch { }
         try { P2ToolHUDManager.EnsureCreated(); } catch { }
+        try { YonderMultiplayerMod.Core.P2FishingPatch.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2FishingPatch wired — P2 sequential fishing (one at a time)"); } catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2FishingPatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
         try { YonderMultiplayerMod.Core.P2DialoguePatch.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2DialoguePatch wired — P1 OR P2 South advances dialogue"); } catch (Exception ex)
         {
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2DialoguePatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));

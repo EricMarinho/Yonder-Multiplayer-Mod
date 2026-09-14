@@ -580,15 +580,12 @@ namespace YonderMultiplayerMod.Core
                 if (PlayerIndex == 0)
                 {
                     try { if (Input.GetKeyDown(KeyCode.E)) return true; } catch { }
-                    try { if (Input.GetKeyDown(KeyCode.Joystick1Button1)) return true; } catch { }
                     try { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) return true; } catch { }
                     return false;
                 }
                 else
                 {
-                    try { if (TryGetRewiredJoystick2ButtonDown(1)) return true; } catch { }
                     try { if (TryGetRewiredJoystick2ButtonDown(2)) return true; } catch { }
-                    try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) return true; } catch { }
                     try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) return true; } catch { }
                     return false;
                 }
@@ -603,13 +600,13 @@ namespace YonderMultiplayerMod.Core
                 if (PlayerIndex == 0)
                 {
                     try { if (Input.GetKeyDown(KeyCode.Q)) return true; } catch { }
-                    try { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) return true; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.Joystick1Button3)) return true; } catch { }
                     return false;
                 }
                 else
                 {
-                    try { if (TryGetRewiredJoystick2ButtonDown(2)) return true; } catch { }
-                    try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) return true; } catch { }
+                    try { if (TryGetRewiredJoystick2ButtonDown(3)) return true; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.Joystick2Button3)) return true; } catch { }
                     return false;
                 }
             }

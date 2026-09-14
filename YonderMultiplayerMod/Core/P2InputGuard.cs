@@ -283,6 +283,74 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (ReferenceEquals(__instance, null)) return true;
+                // Isolate P2 Jump (South/Button0) from P1 Rewired Player0 aggregation
+                bool isP2Active = false;
+                try { isP2Active = PlayerRegistry.IsP2Active; } catch { isP2Active = false; }
+                if (isP2Active)
+                {
+                    bool p2Jump = false;
+                    try
+                    {
+                        if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.JumpDown()) p2Jump = true;
+                    }
+                    catch { }
+                    if (!p2Jump)
+                    {
+                        try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) p2Jump = true; } catch { }
+                    }
+                    // Also check Rewired Joystick2 Button0 via reflection
+                    if (!p2Jump)
+                    {
+                        try
+                        {
+                            Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                            if (!ReferenceEquals(t, null))
+                            {
+                                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                                if (!ReferenceEquals(controllersProp, null))
+                                {
+                                    object controllersObj = controllersProp.GetValue(null, null);
+                                    if (!ReferenceEquals(controllersObj, null))
+                                    {
+                                        System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                                        object joysticks = null;
+                                        if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { }
+                                        if (!ReferenceEquals(joysticks, null))
+                                        {
+                                            System.Reflection.MethodInfo getItem = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                                            object joy2 = null;
+                                            if (!ReferenceEquals(getItem, null)) try { joy2 = getItem.Invoke(joysticks, new object[] { 1 }); } catch { }
+                                            if (!ReferenceEquals(joy2, null))
+                                            {
+                                                System.Reflection.MethodInfo getBtnDown = joy2.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
+                                                if (!ReferenceEquals(getBtnDown, null))
+                                                {
+                                                    object r = getBtnDown.Invoke(joy2, new object[] { 0 });
+                                                    if (r is bool && (bool)r) p2Jump = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                    if (p2Jump)
+                    {
+                        // P2 Jump pressed - do not let P1's PollInput_Jump see it (prevent south from triggering P1 actions like fishing via vanilla)
+                        // Return false for P1's check, P2 will be handled via CoopPlayer
+                        // But we need to allow P1's own Jump (Joystick1Button0) still
+                        bool p1Jump = false;
+                        try { if (Input.GetKeyDown(KeyCode.Joystick1Button0)) p1Jump = true; } catch { }
+                        try { if (Input.GetKeyDown(KeyCode.Space)) p1Jump = true; } catch { }
+                        if (!p1Jump)
+                        {
+                            __result = false;
+                            return false;
+                        }
+                    }
+                }
                 return true;
             }
             catch (Exception ex)
@@ -301,6 +369,74 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (ReferenceEquals(__instance, null)) return true;
+                bool isP2Active = false;
+                try { isP2Active = PlayerRegistry.IsP2Active; } catch { isP2Active = false; }
+                if (isP2Active)
+                {
+                    bool p2Interact = false;
+                    try
+                    {
+                        if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) p2Interact = true;
+                    }
+                    catch { }
+                    if (!p2Interact)
+                    {
+                        try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) p2Interact = true; } catch { }
+                        try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) p2Interact = true; } catch { }
+                        try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) p2Interact = true; } catch { }
+                        try { if (Input.GetKeyDown(KeyCode.Joystick2Button3)) p2Interact = true; } catch { }
+                    }
+                    if (!p2Interact)
+                    {
+                        try
+                        {
+                            Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                            if (!ReferenceEquals(t, null))
+                            {
+                                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                                if (!ReferenceEquals(controllersProp, null))
+                                {
+                                    object controllersObj = controllersProp.GetValue(null, null);
+                                    if (!ReferenceEquals(controllersObj, null))
+                                    {
+                                        System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                                        object joysticks = null;
+                                        if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { }
+                                        if (!ReferenceEquals(joysticks, null))
+                                        {
+                                            System.Reflection.MethodInfo getItem = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                                            object joy2 = null;
+                                            if (!ReferenceEquals(getItem, null)) try { joy2 = getItem.Invoke(joysticks, new object[] { 1 }); } catch { }
+                                            if (!ReferenceEquals(joy2, null))
+                                            {
+                                                System.Reflection.MethodInfo getBtnDown = joy2.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
+                                                if (!ReferenceEquals(getBtnDown, null))
+                                                {
+                                                    for (int bi = 0; bi < 4; bi++)
+                                                    {
+                                                        try { object r = getBtnDown.Invoke(joy2, new object[] { bi }); if (r is bool && (bool)r) { p2Interact = true; break; } } catch { }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                    if (p2Interact)
+                    {
+                        bool p1Interact = false;
+                        try { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) p1Interact = true; } catch { }
+                        try { if (Input.GetKeyDown(KeyCode.E)) p1Interact = true; } catch { }
+                        if (!p1Interact)
+                        {
+                            __result = false;
+                            return false;
+                        }
+                    }
+                }
                 return true;
             }
             catch (Exception ex)

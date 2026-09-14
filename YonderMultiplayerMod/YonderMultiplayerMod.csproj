@@ -72,6 +72,7 @@
     <Compile Include="Core\P2WorldIconManager.cs" />
     <Compile Include="Core\P2ToolHUDManager.cs" />
     <Compile Include="Core\P2ToolRequirementPatch.cs" />
+    <Compile Include="Core\P2FishingPatch.cs" />
     <Compile Include="Core\P2AnimFix.cs" />
     <Compile Include="Core\P2PickupPatch.cs" />
     <Compile Include="Core\SplitScreen.cs" />
