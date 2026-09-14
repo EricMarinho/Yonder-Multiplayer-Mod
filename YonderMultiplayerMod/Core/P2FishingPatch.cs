@@ -186,6 +186,101 @@ namespace YonderMultiplayerMod.Core
                     return true;
                 }
 
+                // Fishing is West (X) only — South (A/Jump) must never trigger fishing, even when both have prompt
+                bool westDown = false;
+                try
+                {
+                    if (isP2)
+                    {
+                        try { if (Input.GetKey(KeyCode.Joystick2Button2)) westDown = true; } catch { }
+                        try { if (!westDown && Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) westDown = true; } catch { }
+                        // also check Rewired Joystick2 Button2
+                        try
+                        {
+                            Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                            if (!westDown && !ReferenceEquals(t, null))
+                            {
+                                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                                if (!ReferenceEquals(controllersProp, null))
+                                {
+                                    object controllersObj = controllersProp.GetValue(null, null);
+                                    if (!ReferenceEquals(controllersObj, null))
+                                    {
+                                        System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                                        object joysticks = null;
+                                        if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { }
+                                        if (!ReferenceEquals(joysticks, null))
+                                        {
+                                            System.Reflection.MethodInfo getItem = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                                            object joy2 = null;
+                                            if (!ReferenceEquals(getItem, null)) try { joy2 = getItem.Invoke(joysticks, new object[] { 1 }); } catch { }
+                                            if (!ReferenceEquals(joy2, null))
+                                            {
+                                                System.Reflection.MethodInfo getBtnDown = joy2.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
+                                                if (!ReferenceEquals(getBtnDown, null))
+                                                {
+                                                    object r = getBtnDown.Invoke(joy2, new object[] { 2 });
+                                                    if (r is bool && (bool)r) westDown = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                    else
+                    {
+                        try { if (Input.GetKey(KeyCode.Joystick1Button2)) westDown = true; } catch { }
+                        try { if (Input.GetKey(KeyCode.Joystick1Button1)) { /* East should not fish */ } } catch { }
+                        // P1 West via Rewired Player0 Button2 as fallback
+                        try
+                        {
+                            Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                            if (!westDown && !ReferenceEquals(t, null))
+                            {
+                                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                                if (!ReferenceEquals(controllersProp, null))
+                                {
+                                    object controllersObj = controllersProp.GetValue(null, null);
+                                    if (!ReferenceEquals(controllersObj, null))
+                                    {
+                                        System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                                        object joysticks = null;
+                                        if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { }
+                                        if (!ReferenceEquals(joysticks, null))
+                                        {
+                                            System.Reflection.MethodInfo getItem = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                                            object joy1 = null;
+                                            if (!ReferenceEquals(getItem, null)) try { joy1 = getItem.Invoke(joysticks, new object[] { 0 }); } catch { }
+                                            if (!ReferenceEquals(joy1, null))
+                                            {
+                                                System.Reflection.MethodInfo getBtnDown = joy1.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
+                                                if (!ReferenceEquals(getBtnDown, null))
+                                                {
+                                                    object r = getBtnDown.Invoke(joy1, new object[] { 2 });
+                                                    if (r is bool && (bool)r) westDown = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                        // also allow keyboard E for P1
+                        try { if (!westDown && Input.GetKeyDown(KeyCode.E)) westDown = true; } catch { }
+                    }
+                }
+                catch { westDown = false; }
+                if (!westDown)
+                {
+                    // Not West — this Interact was triggered by Jump/South or other, do not start fishing
+                    __result = false;
+                    return false;
+                }
+
                 // Also ensure water body not in stasis (base CanInteract = !bStasis)
                 bool isStasis = false;
                 try
