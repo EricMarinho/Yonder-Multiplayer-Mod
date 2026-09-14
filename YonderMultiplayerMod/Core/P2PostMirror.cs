@@ -32,7 +32,9 @@ namespace YonderMultiplayerMod.Core
                     try { a = CoopConfig.P2PostMirrorHBAO; } catch { a = false; }
                     bool b = false;
                     try { b = CoopConfig.P2HBAO; } catch { b = false; }
-                    allowHBAO = a || b;
+                    bool c = false;
+                    try { c = CoopConfig.P2GI; } catch { c = false; }
+                    allowHBAO = a || b || c;
                 }
                 catch { allowHBAO = false; }
 
@@ -111,7 +113,7 @@ namespace YonderMultiplayerMod.Core
                 try { p1cam.targetTexture = null; } catch { }
                 try { p2cam.targetTexture = null; } catch { }
 
-                // P2FullBloomFog ignorado — usar P2Bloom/P2Fog separados. Master P2PostProcessingEnabled=false mata tudo.
+                // Post diagnostic granular: master P2PostProcessingEnabled=false mata tudo; senão cada efeito tem flag própria na seção Post Processing P2
                 bool doBloom = false;
                 bool doFog = false;
                 bool doGI = false;
@@ -121,10 +123,14 @@ namespace YonderMultiplayerMod.Core
                     try { master = CoopConfig.P2PostProcessingEnabled; } catch { master = false; }
                     if (master)
                     {
-                        try { doBloom = CoopConfig.P2Bloom; } catch { doBloom = false; }
-                        try { doFog = CoopConfig.P2Fog; } catch { doFog = false; }
-                        try { doGI = CoopConfig.P2GI; } catch { doGI = false; }
-                        if (doGI) doGI = true; // keep as is, no OR with allowHBAO
+                        bool a = false; try { a = CoopConfig.P2FullBloomFog; } catch { a = false; }
+                        bool ab = false; try { ab = CoopConfig.P2Bloom; } catch { ab = false; }
+                        doBloom = a || ab;
+                        bool b = false; try { b = CoopConfig.P2FullBloomFog; } catch { b = false; }
+                        bool fb = false; try { fb = CoopConfig.P2Fog; } catch { fb = false; }
+                        doFog = b || fb;
+                        bool g = false; try { g = CoopConfig.P2GI; } catch { g = false; }
+                        doGI = g || allowHBAO;
                     }
                 }
                 catch { doBloom = false; doFog = false; doGI = false; }
