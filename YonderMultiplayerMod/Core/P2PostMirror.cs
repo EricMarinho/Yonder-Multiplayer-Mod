@@ -24,19 +24,7 @@ namespace YonderMultiplayerMod.Core
                 bool cheap = true;
                 bool allowHBAO = false;
                 try { cheap = CoopConfig.P2PostMirrorCheap; } catch { cheap = true; }
-                // master post kill desliga tudo barato também quando diagnosticando ghosting
-                try { if (!CoopConfig.P2PostProcessingEnabled) cheap = false; } catch { }
-                try
-                {
-                    bool a = false;
-                    try { a = CoopConfig.P2PostMirrorHBAO; } catch { a = false; }
-                    bool b = false;
-                    try { b = CoopConfig.P2HBAO; } catch { b = false; }
-                    bool c = false;
-                    try { c = CoopConfig.P2GI; } catch { c = false; }
-                    allowHBAO = a || b || c;
-                }
-                catch { allowHBAO = false; }
+                try { allowHBAO = CoopConfig.P2PostMirrorHBAO; } catch { allowHBAO = false; }
 
                 bool shouldLog = false;
                 try
@@ -113,36 +101,12 @@ namespace YonderMultiplayerMod.Core
                 try { p1cam.targetTexture = null; } catch { }
                 try { p2cam.targetTexture = null; } catch { }
 
-                // Post diagnostic granular: master P2PostProcessingEnabled=false mata tudo; senão cada efeito tem flag própria na seção Post Processing P2
-                bool doBloom = false;
-                bool doFog = false;
-                bool doGI = false;
-                try
-                {
-                    bool master = true;
-                    try { master = CoopConfig.P2PostProcessingEnabled; } catch { master = false; }
-                    if (master)
-                    {
-                        bool a = false; try { a = CoopConfig.P2FullBloomFog; } catch { a = false; }
-                        bool ab = false; try { ab = CoopConfig.P2Bloom; } catch { ab = false; }
-                        doBloom = a || ab;
-                        bool b = false; try { b = CoopConfig.P2FullBloomFog; } catch { b = false; }
-                        bool fb = false; try { fb = CoopConfig.P2Fog; } catch { fb = false; }
-                        doFog = b || fb;
-                        bool g = false; try { g = CoopConfig.P2GI; } catch { g = false; }
-                        doGI = g || allowHBAO;
-                    }
-                }
-                catch { doBloom = false; doFog = false; doGI = false; }
-                bool anyPost = doBloom || doFog || doGI;
+                // NUNCA copiar HBAO/GIProxy CommandBuffers salvo flag P2PostMirrorHBAO=true — manter RemoveAllCommandBuffers default
+                // Bloom/Fog path: limpa CBs antes de clonar bloom/fog quando P2FullBloomFog=true, mas mantem GlobalUI suprimindo DrawWithCB (UI continua via Global depth10)
+                bool fullBloomFog = true;
+                try { fullBloomFog = CoopConfig.P2FullBloomFog; } catch { fullBloomFog = true; }
 
-                // NUNCA copiar HBAO/GIProxy CommandBuffers salvo flag P2HBAO/P2GI/P2PostMirrorHBAO=true — manter RemoveAllCommandBuffers default
-                // Bloom/Fog path: limpa CBs antes de clonar quando anyPost=true, mas mantem GlobalUI suprimindo DrawWithCB (UI continua via Global depth10)
-                bool fullBloomFog = anyPost;
-                // compat: manter variável para logs antigos
-                try { /* fullBloomFog já é anyPost */ } catch { }
-
-                if (anyPost)
+                if (fullBloomFog)
                 {
                     // limpa antes de clonar — evita stale, depois re-adiciona fog CB via Start()
                     try { p2cam.RemoveAllCommandBuffers(); } catch { }
@@ -153,9 +117,9 @@ namespace YonderMultiplayerMod.Core
                     }
                     catch { }
 
-                    // bloom/fog clones granulares — cada um só se flag correspondente ligada
-                    if (doBloom) { try { ClonePPJDoF(p1cam, p2cam, p2go); } catch (Exception ex) { try { Debug.Log(string.Format("[YonderMultiplayerMod] ClonePPJDoF falhou {0}:{1}", ex.GetType().Name, ex.Message)); } catch { } } }
-                    if (doFog) { try { ClonePPPostLighting(p1cam, p2cam, p2go); } catch (Exception ex) { try { Debug.Log(string.Format("[YonderMultiplayerMod] ClonePPPostLighting falhou {0}:{1}", ex.GetType().Name, ex.Message)); } catch { } } }
+                    // bloom/fog clones — HBAO permanece off, GI nao clonado (singleton screen-size RT)
+                    try { ClonePPJDoF(p1cam, p2cam, p2go); } catch (Exception ex) { try { Debug.Log(string.Format("[YonderMultiplayerMod] ClonePPJDoF falhou {0}:{1}", ex.GetType().Name, ex.Message)); } catch { } }
+                    try { ClonePPPostLighting(p1cam, p2cam, p2go); } catch (Exception ex) { try { Debug.Log(string.Format("[YonderMultiplayerMod] ClonePPPostLighting falhou {0}:{1}", ex.GetType().Name, ex.Message)); } catch { } }
 
                     if (!allowHBAO) { try { DisableHBAOOnP2(p2cam, p2go); } catch { } }
 
