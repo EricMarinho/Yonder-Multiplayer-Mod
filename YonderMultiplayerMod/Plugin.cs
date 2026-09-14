@@ -6,6 +6,9 @@ using YonderMultiplayerMod.Core;
 [BepInPlugin("com.seuusuario.yondermultiplayer", "Yonder Multiplayer Mod", "1.0.0")]
 public class Plugin : BaseUnityPlugin
 {
+    public static Plugin Instance { get; private set; }
+    public static IInputSource P2SourceStatic { get; private set; }
+    public static IInputSource P1SourceStatic { get; private set; }
     private float _nextDiagTime;
     private IInputSource _p1Source;
     private IInputSource _p2Source;
@@ -14,6 +17,7 @@ public class Plugin : BaseUnityPlugin
 
     private void Awake()
     {
+        try { Instance = this; } catch { }
         // Este método roda assim que o jogo inicia e carrega o mod
         Logger.LogInfo("O mod do Yonder foi carregado com sucesso!");
 
@@ -56,6 +60,9 @@ public class Plugin : BaseUnityPlugin
         {
             _p1Source = new LocalInputSource(0);
             _p2Source = new LocalInputSource(1);
+            try { P1SourceStatic = _p1Source; } catch { }
+            try { P2SourceStatic = _p2Source; } catch { }
+            try { YonderMultiplayerMod.Core.P2DialoguePatch.SetP2Source(_p2Source); } catch { }
             _p2Watcher = new P2JoinWatcher(_p2Source, Logger);
             Logger.LogInfo("[YonderMultiplayerMod] WP1 Core wiring OK — P1Source(0) P2Source(1) P2JoinWatcher ready (F9 alternativo)");
         }
@@ -79,6 +86,10 @@ public class Plugin : BaseUnityPlugin
         try { GlobalUIRenderer.EnsureCreated(); } catch { }
         try { P2WorldIconManager.EnsureCreated(); } catch { }
         try { P2ToolHUDManager.EnsureCreated(); } catch { }
+        try { YonderMultiplayerMod.Core.P2DialoguePatch.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2DialoguePatch wired — P1 OR P2 South advances dialogue"); } catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2DialoguePatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
 
         try
         {
@@ -106,6 +117,9 @@ public class Plugin : BaseUnityPlugin
 
     private void OnDestroy()
     {
+        try { Instance = null; } catch { }
+        try { P2SourceStatic = null; } catch { }
+        try { P1SourceStatic = null; } catch { }
         try
         {
             if (!ReferenceEquals(_p2JoinHandler, null)) PlayerRegistry.OnP2JoinRequest -= _p2JoinHandler;

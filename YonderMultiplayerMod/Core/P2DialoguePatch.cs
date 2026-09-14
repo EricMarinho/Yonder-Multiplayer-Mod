@@ -1,0 +1,207 @@
+using System;
+using UnityEngine;
+using HarmonyLib;
+
+namespace YonderMultiplayerMod.Core
+{
+    public static class P2DialoguePatch
+    {
+        private static bool _patched = false;
+        private static readonly object _lock = new object();
+
+        // Optional direct injection for testing; otherwise resolved via Plugin.Instance reflection fallback
+        private static IInputSource _injectedP2Source = null;
+
+        public static void SetP2Source(IInputSource src)
+        {
+            try { _injectedP2Source = src; } catch { }
+        }
+
+        public static void EnsurePatched()
+        {
+            try
+            {
+                lock (_lock)
+                {
+                    if (_patched) return;
+                    try
+                    {
+                        Harmony harmony = new Harmony("com.seuusuario.yondermultiplayer.p2dialogue");
+                        try
+                        {
+                            harmony.PatchAll();
+                        }
+                        catch (Exception ex)
+                        {
+                            try { Debug.Log(string.Format("[YonderMultiplayerMod] P2DialoguePatch patch skipped PatchAll: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+                            try { harmony.PatchAll(typeof(P2DialoguePatch).Assembly); } catch (Exception ex2)
+                            {
+                                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2DialoguePatch patch skipped PatchAll assembly: {0}: {1}", ex2.GetType().Name, ex2.Message)); } catch { }
+                            }
+                        }
+                        _patched = true;
+                        try { Debug.Log("[YonderMultiplayerMod] P2DialoguePatch Harmony patches applied"); } catch { }
+                    }
+                    catch (Exception ex)
+                    {
+                        try { Debug.Log(string.Format("[YonderMultiplayerMod] P2DialoguePatch patch skipped EnsurePatched outer: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        internal static bool IsP2DialogueAdvanceDown()
+        {
+            try
+            {
+                // 1. Try injected / Plugin static IInputSource
+                try
+                {
+                    IInputSource src = _injectedP2Source;
+                    if (ReferenceEquals(src, null))
+                    {
+                        try
+                        {
+                            // Resolve Plugin static accessor via reflection to avoid hard reference cycle
+                            Type pluginType = Type.GetType("Plugin, YonderMultiplayerMod");
+                            if (!ReferenceEquals(pluginType, null))
+                            {
+                                var prop = pluginType.GetProperty("P2SourceStatic");
+                                if (!ReferenceEquals(prop, null))
+                                {
+                                    object val = prop.GetValue(null, null);
+                                    if (val is IInputSource) src = (IInputSource)val;
+                                }
+                                else
+                                {
+                                    var field = pluginType.GetField("P2SourceStatic", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                                    if (!ReferenceEquals(field, null))
+                                    {
+                                        object val = field.GetValue(null);
+                                        if (val is IInputSource) src = (IInputSource)val;
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                    if (!ReferenceEquals(src, null))
+                    {
+                        try { if (src.JumpDown()) return true; } catch { }
+                        // Also accept Interact as advance (X / South alternative) – mirrors PollInput_MenuAffirmativeAndInteract OR
+                        try { if (src.InteractDown()) return true; } catch { }
+                    }
+                }
+                catch { }
+
+                // 2. Direct fallback: Rewired Joystick[1] Button0 + Unity Joystick2Button0/1 (South/East)
+                //    Reflection-safe, no static Rewired reference
+                try
+                {
+                    if (TryGetRewiredJoystick2ButtonDown(0)) return true;
+                }
+                catch { }
+                try
+                {
+                    if (TryGetRewiredJoystick2ButtonDown(1)) return true;
+                }
+                catch { }
+                try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) return true; } catch { }
+                try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) return true; } catch { }
+                try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) return true; } catch { }
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool TryGetRewiredJoystick2ButtonDown(int buttonIndex)
+        {
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return false;
+                var controllersProp = t.GetProperty("controllers");
+                if (ReferenceEquals(controllersProp, null)) return false;
+                object controllersObj = controllersProp.GetValue(null, null);
+                if (ReferenceEquals(controllersObj, null)) return false;
+                object joysticks = null;
+                var joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { joysticks = null; }
+                if (ReferenceEquals(joysticks, null))
+                {
+                    var p2 = controllersObj.GetType().GetProperty("joysticks");
+                    if (!ReferenceEquals(p2, null)) try { joysticks = p2.GetValue(controllersObj, null); } catch { joysticks = null; }
+                }
+                if (ReferenceEquals(joysticks, null)) return false;
+                int count = 0; bool hasCount = false;
+                try { var cp = joysticks.GetType().GetProperty("Count"); if (!ReferenceEquals(cp, null)) { object c = cp.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } } } catch { }
+                if (!hasCount) try { var cp2 = joysticks.GetType().GetProperty("count"); if (!ReferenceEquals(cp2, null)) { object c = cp2.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } } } catch { }
+                if (hasCount && count <= 1) return false;
+                object joy2 = null;
+                try { var gi = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) }); if (!ReferenceEquals(gi, null)) joy2 = gi.Invoke(joysticks, new object[] { 1 }); } catch { joy2 = null; }
+                if (ReferenceEquals(joy2, null)) try { var gj = controllersObj.GetType().GetMethod("GetJoystick", new Type[] { typeof(int) }); if (!ReferenceEquals(gj, null)) joy2 = gj.Invoke(controllersObj, new object[] { 1 }); } catch { joy2 = null; }
+                if (ReferenceEquals(joy2, null)) return false;
+                try
+                {
+                    var gbd = joy2.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(gbd, null)) { object r = gbd.Invoke(joy2, new object[] { buttonIndex }); if (r is bool && (bool)r) return true; }
+                }
+                catch { }
+                return false;
+            }
+            catch { return false; }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_MenuAffirmative")]
+    internal static class Patch_InputController_PollInput_MenuAffirmative_P2
+    {
+        static void Postfix(ref bool __result)
+        {
+            try
+            {
+                if (__result) return;
+                try { if (P2DialoguePatch.IsP2DialogueAdvanceDown()) __result = true; } catch { }
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2DialoguePatch PollInput_MenuAffirmative postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_MenuAffirmativeAndInteract")]
+    internal static class Patch_InputController_PollInput_MenuAffirmativeAndInteract_P2
+    {
+        static void Postfix(ref bool __result)
+        {
+            try
+            {
+                if (__result) return;
+                try { if (P2DialoguePatch.IsP2DialogueAdvanceDown()) __result = true; } catch { }
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2DialoguePatch PollInput_MenuAffirmativeAndInteract postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_Interact")]
+    internal static class Patch_InputController_PollInput_Interact_P2
+    {
+        static void Postfix(ref bool __result)
+        {
+            try
+            {
+                if (__result) return;
+                try { if (P2DialoguePatch.IsP2DialogueAdvanceDown()) __result = true; } catch { }
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2DialoguePatch PollInput_Interact postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+}

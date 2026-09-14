@@ -6,10 +6,10 @@ using HarmonyLib;
 namespace YonderMultiplayerMod.Core
 {
     /// <summary>
-    /// Auto-follow de historia: quando P1 teleporta via intro barco/caverna, P2 é levado junto (+1.2m offset).
-    /// Whitelist apenas: BoatScene, WakeUpScene (ferry e GenericTeleport/TeleportKnot removidos por pedido).
-    /// Revive (SetPlayerPos[..., true]) nunca entra — só esses eventos.
-    /// Sem distancia minima por pedido do user. Bypass cinematic para intro.
+    /// Auto-follow de historia: quando P1 teleporta via qualquer evento (GenericTeleport/fast-travel,
+    /// TeleportKnot, FerryRide, intro barco/caverna), P2 é levado junto (+1.2m offset).
+    /// Unica excecao: revive (SetPlayerPos[..., bIsRespawn=true]) nunca entra — cada jogador respawna sozinho.
+    /// Whitelist ampla por pedido: tudo menos revive. Bypass cinematic.
     /// </summary>
     public static class P2StoryFollow
     {
@@ -134,6 +134,41 @@ namespace YonderMultiplayerMod.Core
         }
     }
 
+    [HarmonyPatch(typeof(Event_GenericPlayerTeleport), "SequenceStep1")]
+    internal static class Patch_GenericPlayerTeleport_Step1
+    {
+        static void Postfix(Event_GenericPlayerTeleport __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return;
+                Vector3 dest = Vector3.zero;
+                Quaternion rot = Quaternion.identity;
+                bool got = false;
+                try
+                {
+                    FieldInfo f = typeof(Event_GenericPlayerTeleport).GetField("genericTeleportBody", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null))
+                    {
+                        object body = f.GetValue(__instance);
+                        if (!ReferenceEquals(body, null))
+                        {
+                            MethodInfo mPos = body.GetType().GetMethod("GetDestinationPos", BindingFlags.Public | BindingFlags.Instance);
+                            MethodInfo mRot = body.GetType().GetMethod("GetDestinationRot", BindingFlags.Public | BindingFlags.Instance);
+                            if (!ReferenceEquals(mPos, null)) { object v = mPos.Invoke(body, null); if (v is Vector3) { dest = (Vector3)v; got = true; } }
+                            if (!ReferenceEquals(mRot, null)) { object r = mRot.Invoke(body, null); if (r is Quaternion) rot = (Quaternion)r; }
+                        }
+                    }
+                }
+                catch { got = false; }
+                if (!got) return;
+                if (dest.sqrMagnitude < 0.01f) return;
+                P2StoryFollow.TryMirror(dest, rot, "GenericTeleport");
+            }
+            catch { }
+        }
+    }
+
     [HarmonyPatch(typeof(Event_GameIntro_BoatScene), "SequenceStep0")]
     internal static class Patch_BoatScene_Step0
     {
@@ -165,6 +200,24 @@ namespace YonderMultiplayerMod.Core
                 if (!ReferenceEquals(f, null)) t = f.GetValue(__instance) as Transform;
                 if (ReferenceEquals(t, null)) return;
                 P2StoryFollow.TryMirror(t.position, t.rotation, "BoatScene1");
+            }
+            catch { }
+        }
+    }
+
+    [HarmonyPatch(typeof(Event_032_FerryRide), "SequenceStep1")]
+    internal static class Patch_FerryRide_Step1
+    {
+        static void Postfix(Event_032_FerryRide __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return;
+                FieldInfo f = typeof(Event_032_FerryRide).GetField("playerDestination", BindingFlags.Public | BindingFlags.Instance);
+                Transform t = null;
+                if (!ReferenceEquals(f, null)) t = f.GetValue(__instance) as Transform;
+                if (ReferenceEquals(t, null)) return;
+                P2StoryFollow.TryMirror(t.position, t.rotation, "FerryRide1");
             }
             catch { }
         }
