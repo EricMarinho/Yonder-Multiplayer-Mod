@@ -79,6 +79,13 @@ namespace YonderMultiplayerMod.Core
         private static Type s_locoTypeCache = null;
         private static FieldInfo s_locoHeightField = null;
 
+        private static MethodInfo s_p2GetVirtualHeadPos = null;
+        private static Vector3 s_pivotOffset = Vector3.zero;
+        private static Quaternion s_pivotRotOffset = Quaternion.identity;
+        private static bool s_pivotOffsetCached = false;
+        private static FieldInfo s_ccGameRigField = null;
+        private static FieldInfo s_ccViewCamField2 = null;
+
         // PKG-1 estado proprio P2 espelhado de CameraController (EvaluateOrbitCamera)
         private static float _p2VertAngle = 0f;
         private static Quaternion _p2RotQ = Quaternion.identity;
@@ -377,6 +384,14 @@ namespace YonderMultiplayerMod.Core
                 {
                     try { s_p2GetVelocity = p2Type.GetMethod("GetPlayerVelocity", BindingFlags.Public | BindingFlags.Instance); } catch { s_p2GetVelocity = null; }
                 }
+                if (ReferenceEquals(s_p2GetVirtualHeadPos, null))
+                {
+                    try { s_p2GetVirtualHeadPos = p2Type.GetMethod("GetVirtualHeadPos", BindingFlags.Public | BindingFlags.Instance); } catch { s_p2GetVirtualHeadPos = null; }
+                    if (ReferenceEquals(s_p2GetVirtualHeadPos, null))
+                    {
+                        try { s_p2GetVirtualHeadPos = p2Type.GetMethod("GetVirtualHeadPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { s_p2GetVirtualHeadPos = null; }
+                    }
+                }
             }
             catch { }
         }
@@ -397,6 +412,89 @@ namespace YonderMultiplayerMod.Core
                 }
             }
             catch { }
+        }
+
+        private static Vector3 GetPivotOffsetForP2()
+        {
+            try
+            {
+                if (s_pivotOffsetCached) return s_pivotOffset;
+                EnsureCcCache();
+                Type ccTypeTmp = s_ccType;
+                if (ReferenceEquals(ccTypeTmp, null)) try { ccTypeTmp = Type.GetType("CameraController, Assembly-CSharp"); s_ccType = ccTypeTmp; } catch { }
+                if (ReferenceEquals(ccTypeTmp, null)) return Vector3.zero;
+                object ccInstTmp = null;
+                try
+                {
+                    FieldInfo fInstTmp = s_ccInstField;
+                    if (ReferenceEquals(fInstTmp, null) && ReferenceEquals(s_ccInstProp, null))
+                    {
+                        try { fInstTmp = ccTypeTmp.GetField("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstField = fInstTmp; } catch { }
+                    }
+                    if (!ReferenceEquals(fInstTmp, null)) ccInstTmp = fInstTmp.GetValue(null);
+                    else
+                    {
+                        PropertyInfo piTmp = s_ccInstProp;
+                        if (ReferenceEquals(piTmp, null)) try { piTmp = ccTypeTmp.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstProp = piTmp; } catch { }
+                        if (!ReferenceEquals(piTmp, null)) ccInstTmp = piTmp.GetValue(null, null);
+                    }
+                    if (ReferenceEquals(ccInstTmp, null)) try { ccInstTmp = CameraController.instance; } catch { }
+                }
+                catch { }
+                if (ReferenceEquals(ccInstTmp, null)) return Vector3.zero;
+                FieldInfo fRig = s_ccGameRigField;
+                if (ReferenceEquals(fRig, null))
+                {
+                    try { fRig = ccTypeTmp.GetField("gameCameraRig", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); s_ccGameRigField = fRig; } catch { fRig = null; }
+                }
+                if (ReferenceEquals(fRig, null)) return Vector3.zero;
+                object rigObj = null;
+                try { rigObj = fRig.GetValue(ccInstTmp); } catch { rigObj = null; }
+                if (ReferenceEquals(rigObj, null)) return Vector3.zero;
+                Type rigType = rigObj.GetType();
+                // cached_OrigPos private Vector3
+                FieldInfo fOrigPos = null;
+                try { fOrigPos = rigType.GetField("cached_OrigPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { fOrigPos = null; }
+                Vector3 off = Vector3.zero;
+                if (!ReferenceEquals(fOrigPos, null))
+                {
+                    try { object vo = fOrigPos.GetValue(rigObj); if (vo is Vector3) off = (Vector3)vo; } catch { }
+                }
+                else
+                {
+                    // fallback: rigPivotTransform.localPosition
+                    try
+                    {
+                        FieldInfo fPivot = rigType.GetField("rigPivotTransform", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(fPivot, null))
+                        {
+                            object trObj = fPivot.GetValue(rigObj);
+                            Transform tr = trObj as Transform;
+                            if (!ReferenceEquals(tr, null)) off = tr.localPosition;
+                        }
+                    }
+                    catch { }
+                }
+                // also cached_OrigRot if needed (rare)
+                Quaternion rotOff = Quaternion.identity;
+                try
+                {
+                    FieldInfo fOrigRot = rigType.GetField("cached_OrigRot", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fOrigRot, null))
+                    {
+                        object ro = fOrigRot.GetValue(rigObj);
+                        if (ro is Quaternion) rotOff = (Quaternion)ro;
+                    }
+                }
+                catch { }
+                s_pivotOffset = off;
+                s_pivotRotOffset = rotOff;
+                s_pivotOffsetCached = true;
+                // only keep offset if it is significant >1mm
+                if (s_pivotOffset.sqrMagnitude < 0.000001f) s_pivotOffset = Vector3.zero;
+                return s_pivotOffset;
+            }
+            catch { return Vector3.zero; }
         }
 
         public static void SetP2CamSource(IInputSource src)
@@ -883,10 +981,153 @@ namespace YonderMultiplayerMod.Core
                 catch { }
                 try
                 {
-                    Vector3 e = _initialP1Rotation.eulerAngles;
-                    _p2yaw = e.y;
-                    float p = e.x;
+                    // FIX offset P2 mais alto: inicializa _p2VertAngle/_p2yaw do estado interno CameraController (vertAngle) quando disponivel,
+                    // fallback para p1cam.transform.eulerAngles com validacao via forward.y para desambiguar 27 vs 286 (wrap).
+                    float fallbackYaw = 0f;
+                    float fallbackPitch = 0f;
+                    try
+                    {
+                        Vector3 e = _initialP1Rotation.eulerAngles;
+                        fallbackYaw = e.y;
+                        float pe = e.x;
+                        if (pe > 180f) pe -= 360f;
+                        fallbackPitch = pe;
+                    }
+                    catch { fallbackYaw = 0f; fallbackPitch = 0f; }
+
+                    float resolvedYaw = fallbackYaw;
+                    float resolvedPitch = fallbackPitch;
+                    bool usedInternal = false;
+                    try
+                    {
+                        EnsureCcCache();
+                        Type ccTypeTmp = s_ccType;
+                        if (ReferenceEquals(ccTypeTmp, null)) try { ccTypeTmp = Type.GetType("CameraController, Assembly-CSharp"); s_ccType = ccTypeTmp; } catch { }
+                        object ccInstTmp = null;
+                        try
+                        {
+                            FieldInfo fInstTmp = s_ccInstField;
+                            if (ReferenceEquals(fInstTmp, null) && ReferenceEquals(s_ccInstProp, null))
+                            {
+                                try { fInstTmp = ccTypeTmp.GetField("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstField = fInstTmp; } catch { }
+                            }
+                            if (!ReferenceEquals(fInstTmp, null)) ccInstTmp = fInstTmp.GetValue(null);
+                            else
+                            {
+                                PropertyInfo piTmp = s_ccInstProp;
+                                if (ReferenceEquals(piTmp, null)) try { piTmp = ccTypeTmp.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstProp = piTmp; } catch { }
+                                if (!ReferenceEquals(piTmp, null)) ccInstTmp = piTmp.GetValue(null, null);
+                            }
+                            if (ReferenceEquals(ccInstTmp, null)) try { ccInstTmp = CameraController.instance; } catch { }
+                        }
+                        catch { }
+                        if (!ReferenceEquals(ccInstTmp, null) && !ReferenceEquals(ccTypeTmp, null))
+                        {
+                            float probeVert = float.NaN;
+                            string[] candNames = new string[] { "vertAngle", "verticalAngle", "m_vertAngle", "m_verticalAngle", "pitch", "cameraPitch", "orbitPitch", "m_pitch", "_vertAngle", "_verticalAngle" };
+                            for (int ci = 0; ci < candNames.Length; ci++)
+                            {
+                                try
+                                {
+                                    FieldInfo fCand = ccTypeTmp.GetField(candNames[ci], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
+                                    if (ReferenceEquals(fCand, null)) continue;
+                                    object vv = null;
+                                    try { if ((fCand.Attributes & FieldAttributes.Static) != 0) vv = fCand.GetValue(null); else vv = fCand.GetValue(ccInstTmp); } catch { vv = null; }
+                                    if (vv is float) { probeVert = (float)vv; break; }
+                                }
+                                catch { }
+                            }
+                            if (!float.IsNaN(probeVert) && probeVert >= -90f && probeVert <= 90f)
+                            {
+                                // valida contra forward para evitar campo stale (ex -74 vs 27 diff 101 > 30 => campo stale ou forward dir diverge)
+                                bool forwardMatches = true;
+                                try
+                                {
+                                    if (!ReferenceEquals(p1cam, null) && !ReferenceEquals(p1cam.transform, null))
+                                    {
+                                        float fwdY = p1cam.transform.forward.y;
+                                        // forward.y = sin(pitch_rad); probe pitch sin deve ter mesmo sinal dentro de tolerancia
+                                        float probeSin = Mathf.Sin(probeVert * Mathf.Deg2Rad);
+                                        // tolerancia larga 0.5 pois quad interpolado e smoothed
+                                        if (Mathf.Abs(Mathf.Sign(probeSin) - Mathf.Sign(fwdY)) > 0.1f && Mathf.Abs(probeVert) > 15f && Mathf.Abs(fwdY) > 0.2f)
+                                        {
+                                            // sinais opostos e ambos significativos => campo provavelmente nao eh camera pitch, ignora
+                                            forwardMatches = false;
+                                        }
+                                    }
+                                }
+                                catch { forwardMatches = true; }
+                                if (forwardMatches)
+                                {
+                                    resolvedPitch = probeVert;
+                                    usedInternal = true;
+                                    try { UnityEngine.Debug.Log(string.Format("[YonderMultiplayerMod] EnableSplit resolved P2 pitch from CameraController.{0}={1:F1} fallback was {2:F1}", "vertAngle", probeVert, fallbackPitch)); } catch { }
+                                }
+                            }
+                            // yaw interno se disponivel
+                            if (usedInternal)
+                            {
+                                string[] yawNames = new string[] { "yaw", "horizontalAngle", "m_yaw", "orbitYaw", "_yaw", "cameraYaw", "rotationY" };
+                                for (int yi = 0; yi < yawNames.Length; yi++)
+                                {
+                                    try
+                                    {
+                                        FieldInfo fY = ccTypeTmp.GetField(yawNames[yi], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
+                                        if (ReferenceEquals(fY, null)) continue;
+                                        object yv = null;
+                                        try { if ((fY.Attributes & FieldAttributes.Static) != 0) yv = fY.GetValue(null); else yv = fY.GetValue(ccInstTmp); } catch { yv = null; }
+                                        if (yv is float) { resolvedYaw = (float)yv; break; }
+                                    }
+                                    catch { }
+                                }
+                                // yaw fallback se interno NaN: mantem fallbackYaw (ja tem)
+                            }
+                        }
+                    }
+                    catch { usedInternal = false; }
+
+                    // se nao usou interno, valida fallbackPitch contra forward para corrigir wrap errado 27 vs 286
+                    if (!usedInternal)
+                    {
+                        try
+                        {
+                            if (!ReferenceEquals(p1cam, null) && !ReferenceEquals(p1cam.transform, null))
+                            {
+                                float fwdY = p1cam.transform.forward.y;
+                                float sinFallback = Mathf.Sin(fallbackPitch * Mathf.Deg2Rad);
+                                // se sinais opostos e |fwdY|>0.2, inverte pitch (ex fallback 27 sin+0.45 mas forward -0.99 sin-)
+                                if (Mathf.Abs(fwdY) > 0.25f && Mathf.Sign(sinFallback) != Mathf.Sign(fwdY))
+                                {
+                                    // tenta corrigir: se fallback 27 e forward negativo forte, pitch real eh 27-360=-333 ou 286->-74
+                                    // escolhe alternativa que alinha sinal: fallbackPitch - 360 ou fallbackPitch + 360 ou -fallbackPitch
+                                    float alt1 = fallbackPitch - 360f;
+                                    float alt2 = fallbackPitch + 360f;
+                                    float best = fallbackPitch;
+                                    float bestDiff = 999f;
+                                    float[] alts = new float[] { alt1, alt2, -fallbackPitch };
+                                    for (int ai = 0; ai < alts.Length; ai++)
+                                    {
+                                        float s = Mathf.Sin(alts[ai] * Mathf.Deg2Rad);
+                                        float d = Mathf.Abs(s - fwdY);
+                                        if (d < bestDiff) { bestDiff = d; best = alts[ai]; }
+                                    }
+                                    if (bestDiff < Mathf.Abs(sinFallback - fwdY) - 0.1f)
+                                    {
+                                        try { UnityEngine.Debug.Log(string.Format("[YonderMultiplayerMod] EnableSplit fallback pitch corrected {0:F1}->{1:F1} fwdY {2:F2}", fallbackPitch, best, fwdY)); } catch { }
+                                        resolvedPitch = best;
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    _p2yaw = resolvedYaw;
+                    float p = resolvedPitch;
+                    // normaliza yaw para 0-360
+                    try { if (_p2yaw > 360f) _p2yaw -= 360f; if (_p2yaw < -360f) _p2yaw += 360f; } catch { }
                     if (p > 180f) p -= 360f;
+                    if (p < -180f) p += 360f;
                     try
                     {
                         float minP = -80f;
@@ -901,7 +1142,6 @@ namespace YonderMultiplayerMod.Core
                         _p2pitch = Mathf.Clamp(_p2pitch, -80f, 80f);
                     }
                     catch { _p2pitch = Mathf.Clamp(p, -80f, 80f); }
-                    // PKG-1 estado proprio P2 inicializa _p2VertAngle/_p2RotQ/_p2LookAhead/_p2MoveAhead/_p2Dist
                     try { _p2VertAngle = _p2pitch; } catch { _p2VertAngle = 0f; }
                     try { _p2RotQ = Quaternion.Euler(0f, _p2yaw, 0f); } catch { _p2RotQ = Quaternion.identity; }
                     try { _p2LookAhead = Vector3.zero; smoothedLookAhead = Vector3.zero; } catch { }
@@ -1761,6 +2001,44 @@ namespace YonderMultiplayerMod.Core
                 Vector3 heightOffset = Vector3.zero;
                 try
                 {
+                    // tenta ler camPosOffset_High/Low live do CameraController (grid muda para 16/10) fallback 3/-0.9375
+                    float liveHigh = 3f;
+                    float liveLow = -0.9375f;
+                    try
+                    {
+                        EnsureCcCache();
+                        Type ccT2 = s_ccType;
+                        if (ReferenceEquals(ccT2, null)) try { ccT2 = Type.GetType("CameraController, Assembly-CSharp"); s_ccType = ccT2; } catch { }
+                        if (!ReferenceEquals(ccT2, null))
+                        {
+                            object ccInstLive = null;
+                            try
+                            {
+                                FieldInfo fInstLive = s_ccInstField;
+                                if (ReferenceEquals(fInstLive, null) && ReferenceEquals(s_ccInstProp, null))
+                                {
+                                    try { fInstLive = ccT2.GetField("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstField = fInstLive; } catch { }
+                                }
+                                if (!ReferenceEquals(fInstLive, null)) ccInstLive = fInstLive.GetValue(null);
+                                else
+                                {
+                                    PropertyInfo piLive = s_ccInstProp;
+                                    if (ReferenceEquals(piLive, null)) try { piLive = ccT2.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstProp = piLive; } catch { }
+                                    if (!ReferenceEquals(piLive, null)) ccInstLive = piLive.GetValue(null, null);
+                                }
+                                if (ReferenceEquals(ccInstLive, null)) try { ccInstLive = CameraController.instance; } catch { }
+                            }
+                            catch { }
+                            if (!ReferenceEquals(ccInstLive, null))
+                            {
+                                FieldInfo fHigh = ccT2.GetField("camPosOffset_High", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                FieldInfo fLow = ccT2.GetField("camPosOffset_Low", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                if (!ReferenceEquals(fHigh, null)) { object vh = fHigh.GetValue(ccInstLive); if (vh is float) liveHigh = (float)vh; }
+                                if (!ReferenceEquals(fLow, null)) { object vl = fLow.GetValue(ccInstLive); if (vl is float) liveLow = (float)vl; }
+                            }
+                        }
+                    }
+                    catch { liveHigh = 3f; liveLow = -0.9375f; }
                     bool ok = false;
                     try
                     {
@@ -1779,16 +2057,16 @@ namespace YonderMultiplayerMod.Core
                         }
                         if (!ReferenceEquals(mi, null))
                         {
-                            object res = mi.Invoke(null, new object[] { Vector3.up * 3f, Vector3.zero, Vector3.up * -0.9375f, t });
+                            object res = mi.Invoke(null, new object[] { Vector3.up * liveHigh, Vector3.zero, Vector3.up * liveLow, t });
                             if (res is Vector3) { heightOffset = (Vector3)res; ok = true; }
                         }
                     }
                     catch { ok = false; }
                     if (!ok)
                     {
-                        Vector3 a = Vector3.up * 3f;
+                        Vector3 a = Vector3.up * liveHigh;
                         Vector3 b = Vector3.zero;
-                        Vector3 c = Vector3.up * -0.9375f;
+                        Vector3 c = Vector3.up * liveLow;
                         Vector3 ab = Vector3.Lerp(a, b, t);
                         Vector3 bc = Vector3.Lerp(b, c, t);
                         heightOffset = Vector3.Lerp(ab, bc, t);
@@ -1856,88 +2134,363 @@ namespace YonderMultiplayerMod.Core
                 Vector3 lookAtTarget = Vector3.zero;
                 try { lookAtTarget = playerFollowTarget + _p2LookAhead + lookAtOffset; } catch { lookAtTarget = playerFollowTarget; }
 
+                // paridade orbitOverride/Interp: se CameraController tem override ativo, interpola lookAtTarget igual vanilla GameCamera_UpdateOrbitOverridePos / UpdateOrbitInterp
+                try
+                {
+                    EnsureCcCache();
+                    Type ccTypeTmp2 = s_ccType;
+                    if (ReferenceEquals(ccTypeTmp2, null)) try { ccTypeTmp2 = Type.GetType("CameraController, Assembly-CSharp"); s_ccType = ccTypeTmp2; } catch { }
+                    object ccInst2 = null;
+                    try
+                    {
+                        FieldInfo fInst2 = s_ccInstField;
+                        if (ReferenceEquals(fInst2, null) && ReferenceEquals(s_ccInstProp, null))
+                        {
+                            try { fInst2 = ccTypeTmp2.GetField("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstField = fInst2; } catch { }
+                        }
+                        if (!ReferenceEquals(fInst2, null)) ccInst2 = fInst2.GetValue(null);
+                        else
+                        {
+                            PropertyInfo pi2 = s_ccInstProp;
+                            if (ReferenceEquals(pi2, null)) try { pi2 = ccTypeTmp2.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstProp = pi2; } catch { }
+                            if (!ReferenceEquals(pi2, null)) ccInst2 = pi2.GetValue(null, null);
+                        }
+                        if (ReferenceEquals(ccInst2, null)) try { ccInst2 = CameraController.instance; } catch { }
+                    }
+                    catch { }
+                    if (!ReferenceEquals(ccInst2, null) && !ReferenceEquals(ccTypeTmp2, null))
+                    {
+                        // orbitOverrideLookAtPos / orbitOverrideWeight / orbitOverrideInterpTime
+                        try
+                        {
+                            FieldInfo fOverPos = ccTypeTmp2.GetField("orbitOverrideLookAtPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            FieldInfo fOverTime = ccTypeTmp2.GetField("orbitOverrideInterpTime", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            FieldInfo fOverWeight = ccTypeTmp2.GetField("orbitOverrideWeight", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(fOverPos, null) && !ReferenceEquals(fOverTime, null) && !ReferenceEquals(fOverWeight, null))
+                            {
+                                object posObj = fOverPos.GetValue(ccInst2);
+                                object timeObj = fOverTime.GetValue(ccInst2);
+                                object weightObj = fOverWeight.GetValue(ccInst2);
+                                if (posObj is Vector3 && timeObj is float && weightObj is float)
+                                {
+                                    float ovTime = (float)timeObj;
+                                    float ovWeight = (float)weightObj;
+                                    Vector3 ovPos = (Vector3)posObj;
+                                    if (ovTime > 0f || ovWeight > 0f)
+                                    {
+                                        float curWeight = ovWeight;
+                                        // vanilla re-calculates weight each frame using deltaTime, but for P2 just use current weight as lerp factor with CurveIn/Out
+                                        float lerpW = Mathf.Clamp01(curWeight);
+                                        // approx CurveIn/Out via Helpers.CurveIn/Out if available else smoothstep
+                                        try
+                                        {
+                                            Type hT = Type.GetType("Helpers, Assembly-CSharp");
+                                            if (!ReferenceEquals(hT, null))
+                                            {
+                                                MethodInfo curveIn = hT.GetMethod("CurveIn", new Type[] { typeof(float) });
+                                                MethodInfo curveOut = hT.GetMethod("CurveOut", new Type[] { typeof(float) });
+                                                if (ovTime <= 0f && !ReferenceEquals(curveIn, null))
+                                                {
+                                                    object r = curveIn.Invoke(null, new object[] { lerpW });
+                                                    if (r is float) lerpW = (float)r;
+                                                }
+                                                else if (!ReferenceEquals(curveOut, null))
+                                                {
+                                                    object r2 = curveOut.Invoke(null, new object[] { lerpW });
+                                                    if (r2 is float) lerpW = (float)r2;
+                                                }
+                                            }
+                                        }
+                                        catch { }
+                                        lookAtTarget = Vector3.Lerp(lookAtTarget, ovPos, lerpW);
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                        // orbitInterpLookat / orbitInterpTime
+                        try
+                        {
+                            FieldInfo fInterpTime = ccTypeTmp2.GetField("orbitInterpTime", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            FieldInfo fInterpLook = ccTypeTmp2.GetField("orbitInterpLookat", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(fInterpTime, null) && !ReferenceEquals(fInterpLook, null))
+                            {
+                                object itObj = fInterpTime.GetValue(ccInst2);
+                                object lookObj = fInterpLook.GetValue(ccInst2);
+                                if (itObj is float && lookObj is Vector3)
+                                {
+                                    float it = (float)itObj;
+                                    if (it > 0f)
+                                    {
+                                        // vanilla slerps yaw toward lookat, P2 mimics by lerping lookAtTarget toward interp lookat with weight = 1 - it (approx)
+                                        Vector3 interpLook = (Vector3)lookObj;
+                                        float w2 = Mathf.Clamp01(1f - it);
+                                        try
+                                        {
+                                            Type hT2 = Type.GetType("Helpers, Assembly-CSharp");
+                                            if (!ReferenceEquals(hT2, null))
+                                            {
+                                                MethodInfo curveIO = hT2.GetMethod("CurveInOut", new Type[] { typeof(float) });
+                                                if (!ReferenceEquals(curveIO, null))
+                                                {
+                                                    object cr = curveIO.Invoke(null, new object[] { w2 });
+                                                    if (cr is float) w2 = (float)cr;
+                                                }
+                                            }
+                                        }
+                                        catch { }
+                                        lookAtTarget = Vector3.Lerp(lookAtTarget, interpLook, w2 * 0.5f);
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+
+                // aplica pivot offset do rig (cached_OrigPos) para paridade CameraRig
+                try
+                {
+                    Vector3 pivOff = GetPivotOffsetForP2();
+                    if (pivOff.sqrMagnitude > 0.000001f)
+                    {
+                        // pivOff é localPosition da VO em relacao ao GO root; rotaciona pelo yaw da camera (aprox rigRoot rotation)
+                        try { lookAtTarget += _p2RotQ * pivOff * 0.0f; } catch { }
+                        // desiredPos will also get this offset below after gameCameraDist calc (handled there)
+                    }
+                }
+                catch { }
+
                 Vector3 gameCameraDist = new Vector3(0f, 0f, -3f);
                 try
                 {
                     EnsureCcCache();
-                    FieldInfo ff = s_ccDefaultDistField;
-                    if (ReferenceEquals(ff, null))
+                    Type ccTypeDist = s_ccType;
+                    if (ReferenceEquals(ccTypeDist, null)) try { ccTypeDist = Type.GetType("CameraController, Assembly-CSharp"); s_ccType = ccTypeDist; } catch { }
+                    object ccInstDist = null;
+                    try
+                    {
+                        FieldInfo fInstDist = s_ccInstField;
+                        if (ReferenceEquals(fInstDist, null) && ReferenceEquals(s_ccInstProp, null))
+                        {
+                            try { fInstDist = ccTypeDist.GetField("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstField = fInstDist; } catch { }
+                        }
+                        if (!ReferenceEquals(fInstDist, null)) ccInstDist = fInstDist.GetValue(null);
+                        else
+                        {
+                            PropertyInfo piDist = s_ccInstProp;
+                            if (ReferenceEquals(piDist, null)) try { piDist = ccTypeDist.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstProp = piDist; } catch { }
+                            if (!ReferenceEquals(piDist, null)) ccInstDist = piDist.GetValue(null, null);
+                        }
+                        if (ReferenceEquals(ccInstDist, null)) try { ccInstDist = CameraController.instance; } catch { }
+                    }
+                    catch { }
+                    bool gotDist = false;
+                    if (!ReferenceEquals(ccInstDist, null) && !ReferenceEquals(ccTypeDist, null))
                     {
                         try
                         {
-                            Type ccType2Tmp = Type.GetType("CameraController, Assembly-CSharp");
-                            if (!ReferenceEquals(ccType2Tmp, null))
+                            FieldInfo fInstDist2 = ccTypeDist.GetField("gameCameraDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(fInstDist2, null))
                             {
-                                ff = ccType2Tmp.GetField("defaultGameCameraDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-                                s_ccDefaultDistField = ff;
+                                object vv2 = fInstDist2.GetValue(ccInstDist);
+                                if (vv2 is Vector3) { gameCameraDist = (Vector3)vv2; gotDist = true; }
                             }
                         }
-                        catch { ff = null; }
+                        catch { }
                     }
-                    if (!ReferenceEquals(ff, null))
+                    if (!gotDist)
                     {
-                        object vv = ff.GetValue(null);
-                        if (vv is Vector3) gameCameraDist = (Vector3)vv;
+                        FieldInfo ff = s_ccDefaultDistField;
+                        if (ReferenceEquals(ff, null))
+                        {
+                            try
+                            {
+                                Type ccType2Tmp = Type.GetType("CameraController, Assembly-CSharp");
+                                if (!ReferenceEquals(ccType2Tmp, null))
+                                {
+                                    ff = ccType2Tmp.GetField("defaultGameCameraDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                                    s_ccDefaultDistField = ff;
+                                }
+                            }
+                            catch { ff = null; }
+                        }
+                        if (!ReferenceEquals(ff, null))
+                        {
+                            object vv = ff.GetValue(null);
+                            if (vv is Vector3) gameCameraDist = (Vector3)vv;
+                        }
                     }
                 }
                 catch { gameCameraDist = new Vector3(0f, 0f, -3f); }
 
                 Vector3 desiredPos = Vector3.zero;
-                try { desiredPos = playerFollowTarget + heightOffset + _p2RotQ * gameCameraDist; } catch { desiredPos = playerFollowTarget + heightOffset; }
-
-                // virtualHeadPos para colisao - instancia-local (GetVirtualHeadPos usa PlayerController.instance=P1, nao serve p/ P2) PKG-C cached
-                Vector3 virtualHeadPos = playerFollowTarget;
                 try
                 {
-                    Vector3 bodyPos = p2pos;
+                    desiredPos = playerFollowTarget + heightOffset + _p2RotQ * gameCameraDist;
+                    // pivot offset parity: CameraRig cached_OrigPos local offset of VO relative to GO
                     try
                     {
-                        Type ptBody = null;
-                        try { ptBody = p2.GetType(); } catch { ptBody = null; }
-                        if (!ReferenceEquals(ptBody, null)) EnsureP2Cache(ptBody);
-                        MethodInfo mbBody = s_p2GetBodyPos;
-                        if (ReferenceEquals(mbBody, null) && !ReferenceEquals(ptBody, null))
+                        Vector3 pivOff = GetPivotOffsetForP2();
+                        if (pivOff.sqrMagnitude > 0.000001f)
                         {
-                            try { mbBody = ptBody.GetMethod("GetBodyPos", BindingFlags.Public | BindingFlags.Instance); s_p2GetBodyPos = mbBody; } catch { mbBody = null; }
-                        }
-                        if (!ReferenceEquals(mbBody, null))
-                        {
-                            object vb = mbBody.Invoke(p2, null);
-                            if (vb is Vector3) bodyPos = (Vector3)vb;
-                        }
-                        else
-                        {
-                            try { bodyPos = p2.transform.position; } catch { bodyPos = p2pos; }
+                            Vector3 rotatedOff = Vector3.zero;
+                            try { rotatedOff = _p2RotQ * pivOff; } catch { rotatedOff = pivOff; }
+                            desiredPos += rotatedOff;
                         }
                     }
-                    catch { try { bodyPos = p2.transform.position; } catch { bodyPos = p2pos; } }
-                    float actorH = 1.72f;
-                    try
-                    {
-                        object locoObj = null;
-                        try { locoObj = p2.loco; } catch { locoObj = null; }
-                        if (!ReferenceEquals(locoObj, null))
-                        {
-                            Type lt = null;
-                            try { lt = locoObj.GetType(); } catch { lt = null; }
-                            if (!ReferenceEquals(lt, null)) EnsureLocoCache(lt);
-                            FieldInfo fH = s_locoHeightField;
-                            if (ReferenceEquals(fH, null) && !ReferenceEquals(lt, null))
-                            {
-                                try { fH = lt.GetField("actorHeight", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); s_locoHeightField = fH; } catch { fH = null; }
-                            }
-                            if (!ReferenceEquals(fH, null))
-                            {
-                                object hv = fH.GetValue(locoObj);
-                                if (hv is float) actorH = (float)hv;
-                            }
-                        }
-                    }
-                    catch { actorH = 1.72f; }
-                    if (actorH <= 0f) actorH = 1.72f;
-                    virtualHeadPos = bodyPos + Vector3.up * actorH * 0.9f;
+                    catch { }
                 }
-                catch { virtualHeadPos = playerFollowTarget; }
+                catch { desiredPos = playerFollowTarget + heightOffset; }
+
+                // virtualHeadPos para colisao - tenta GetVirtualHeadPos() do P2 (paridade com PlayerController.instance.GetVirtualHeadPos()), fallback bodyPos+actorH*0.9
+                Vector3 virtualHeadPos = playerFollowTarget;
+                float actorHForLog = 1.72f;
+                try
+                {
+                    bool gotVHead = false;
+                    try
+                    {
+                        Type ptV = null;
+                        try { ptV = p2.GetType(); } catch { ptV = null; }
+                        if (!ReferenceEquals(ptV, null)) EnsureP2Cache(ptV);
+                        MethodInfo mv = s_p2GetVirtualHeadPos;
+                        if (ReferenceEquals(mv, null) && !ReferenceEquals(ptV, null))
+                        {
+                            try { mv = ptV.GetMethod("GetVirtualHeadPos", BindingFlags.Public | BindingFlags.Instance); s_p2GetVirtualHeadPos = mv; } catch { mv = null; }
+                            if (ReferenceEquals(mv, null))
+                            {
+                                try { mv = ptV.GetMethod("GetVirtualHeadPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); s_p2GetVirtualHeadPos = mv; } catch { mv = null; }
+                            }
+                        }
+                        if (!ReferenceEquals(mv, null))
+                        {
+                            object vho = mv.Invoke(p2, null);
+                            if (vho is Vector3)
+                            {
+                                Vector3 cand = (Vector3)vho;
+                                bool isP1Head = false;
+                                try
+                                {
+                                    // GetVirtualHeadPos em PlayerController usa instance=P1 quando chamado no clone p2 -> retorna head do P1
+                                    // guard: se cand esta mais proximo de P1 do que de P2, descarta
+                                    Vector3 p1HeadProbe = Vector3.zero;
+                                    bool hasP1 = false;
+                                    try
+                                    {
+                                        PlayerController p1Probe = null;
+                                        try { p1Probe = PlayerRegistry.P1; } catch { p1Probe = null; }
+                                        if (!ReferenceEquals(p1Probe, null) && !ReferenceEquals(p1Probe.gameObject, null))
+                                        {
+                                            try { p1HeadProbe = p1Probe.transform.position + Vector3.up * 1.5f; hasP1 = true; } catch { hasP1 = false; }
+                                            // tenta head real via GetVirtualHeadPos do P1 para comparacao mais precisa
+                                            try
+                                            {
+                                                MethodInfo mv1 = p1Probe.GetType().GetMethod("GetVirtualHeadPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                                if (!ReferenceEquals(mv1, null))
+                                                {
+                                                    object v1 = mv1.Invoke(p1Probe, null);
+                                                    if (v1 is Vector3) { p1HeadProbe = (Vector3)v1; hasP1 = true; }
+                                                }
+                                            }
+                                            catch { }
+                                        }
+                                    }
+                                    catch { hasP1 = false; }
+                                    float dToP2 = (cand - p2pos).sqrMagnitude;
+                                    float dToP1 = hasP1 ? (cand - p1HeadProbe).sqrMagnitude : 999f;
+                                    // se cand esta a >2m de p2 e <1m de p1, eh head do P1
+                                    if (dToP2 > 4f && hasP1 && dToP1 < 1f) isP1Head = true;
+                                    // tambem se dToP2 > 4 e dToP1 << dToP2
+                                    if (!isP1Head && hasP1 && dToP2 > 4f && dToP1 * 4f < dToP2) isP1Head = true;
+                                }
+                                catch { isP1Head = false; }
+                                if (isP1Head)
+                                {
+                                    try { UnityEngine.Debug.Log(string.Format("[YonderMultiplayerMod] GetVirtualHeadPos returned P1 head {0} for P2 pos {1} -> fallback manual", cand, p2pos)); } catch { }
+                                    gotVHead = false;
+                                }
+                                else
+                                {
+                                    virtualHeadPos = cand;
+                                    gotVHead = true;
+                                }
+                            }
+                        }
+                    }
+                    catch { gotVHead = false; }
+                    if (!gotVHead)
+                    {
+                        Vector3 bodyPos = p2pos;
+                        try
+                        {
+                            Type ptBody = null;
+                            try { ptBody = p2.GetType(); } catch { ptBody = null; }
+                            if (!ReferenceEquals(ptBody, null)) EnsureP2Cache(ptBody);
+                            MethodInfo mbBody = s_p2GetBodyPos;
+                            if (ReferenceEquals(mbBody, null) && !ReferenceEquals(ptBody, null))
+                            {
+                                try { mbBody = ptBody.GetMethod("GetBodyPos", BindingFlags.Public | BindingFlags.Instance); s_p2GetBodyPos = mbBody; } catch { mbBody = null; }
+                            }
+                            if (!ReferenceEquals(mbBody, null))
+                            {
+                                object vb = mbBody.Invoke(p2, null);
+                                if (vb is Vector3) bodyPos = (Vector3)vb;
+                            }
+                            else
+                            {
+                                try { bodyPos = p2.transform.position; } catch { bodyPos = p2pos; }
+                            }
+                        }
+                        catch { try { bodyPos = p2.transform.position; } catch { bodyPos = p2pos; } }
+                        float actorH = 1.72f;
+                        try
+                        {
+                            object locoObj = null;
+                            try { locoObj = p2.loco; } catch { locoObj = null; }
+                            if (!ReferenceEquals(locoObj, null))
+                            {
+                                Type lt = null;
+                                try { lt = locoObj.GetType(); } catch { lt = null; }
+                                if (!ReferenceEquals(lt, null)) EnsureLocoCache(lt);
+                                FieldInfo fH = s_locoHeightField;
+                                if (ReferenceEquals(fH, null) && !ReferenceEquals(lt, null))
+                                {
+                                    try { fH = lt.GetField("actorHeight", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); s_locoHeightField = fH; } catch { fH = null; }
+                                }
+                                if (!ReferenceEquals(fH, null))
+                                {
+                                    object hv = fH.GetValue(locoObj);
+                                    if (hv is float) actorH = (float)hv;
+                                }
+                            }
+                        }
+                        catch { actorH = 1.72f; }
+                        if (actorH <= 0f) actorH = 1.72f;
+                        actorHForLog = actorH;
+                        virtualHeadPos = bodyPos + Vector3.up * actorH * 0.9f;
+                    }
+                    else
+                    {
+                        // quando veio de GetVirtualHeadPos, ainda captura actorH para log
+                        try
+                        {
+                            object locoObj2 = null;
+                            try { locoObj2 = p2.loco; } catch { locoObj2 = null; }
+                            if (!ReferenceEquals(locoObj2, null))
+                            {
+                                Type lt2 = null;
+                                try { lt2 = locoObj2.GetType(); } catch { lt2 = null; }
+                                if (!ReferenceEquals(lt2, null)) EnsureLocoCache(lt2);
+                                FieldInfo fH2 = s_locoHeightField;
+                                if (!ReferenceEquals(fH2, null)) { object hv2 = fH2.GetValue(locoObj2); if (hv2 is float) actorHForLog = (float)hv2; }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { virtualHeadPos = playerFollowTarget; actorHForLog = 1.72f; }
 
                 // colisao CameraCollisionHandler atomica + clamp; FOV via _p2cam.fieldOfView puro por frame
                 float prevDist = _p2Dist;
@@ -2024,15 +2577,88 @@ namespace YonderMultiplayerMod.Core
                 Vector3 finalPos = Vector3.zero;
                 try { finalPos = Vector3.Lerp(virtualHeadPos, desiredPos, ratio); } catch { finalPos = desiredPos; }
 
-                // clamp agua opcional vanilla minCameraCollisionDist
+                // agua: replica vanilla IsBelowWaterRaycastHit para P2 (minCameraCollisionDist 0.3)
                 try
                 {
-                    // se houver agua abaixo, eleva levemente (repete vanilla IsBelowWaterRaycastHit)
+                    float minCollDist = 0.3f;
+                    try
+                    {
+                        EnsureCcCache();
+                        Type ccTWater = s_ccType;
+                        if (ReferenceEquals(ccTWater, null)) try { ccTWater = Type.GetType("CameraController, Assembly-CSharp"); s_ccType = ccTWater; } catch { }
+                        if (!ReferenceEquals(ccTWater, null))
+                        {
+                            object ccInstWater = null;
+                            try
+                            {
+                                FieldInfo fInstW = s_ccInstField;
+                                if (ReferenceEquals(fInstW, null) && ReferenceEquals(s_ccInstProp, null))
+                                {
+                                    try { fInstW = ccTWater.GetField("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstField = fInstW; } catch { }
+                                }
+                                if (!ReferenceEquals(fInstW, null)) ccInstWater = fInstW.GetValue(null);
+                                else
+                                {
+                                    PropertyInfo piW = s_ccInstProp;
+                                    if (ReferenceEquals(piW, null)) try { piW = ccTWater.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstProp = piW; } catch { }
+                                    if (!ReferenceEquals(piW, null)) ccInstWater = piW.GetValue(null, null);
+                                }
+                                if (ReferenceEquals(ccInstWater, null)) try { ccInstWater = CameraController.instance; } catch { }
+                            }
+                            catch { }
+                            if (!ReferenceEquals(ccInstWater, null))
+                            {
+                                FieldInfo fMinColl = ccTWater.GetField("minCameraCollisionDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
+                                if (!ReferenceEquals(fMinColl, null))
+                                {
+                                    object vMin = null;
+                                    try { if ((fMinColl.Attributes & FieldAttributes.Static) != 0) vMin = fMinColl.GetValue(null); else vMin = fMinColl.GetValue(ccInstWater); } catch { vMin = null; }
+                                    if (vMin is float) minCollDist = (float)vMin;
+                                }
+                            }
+                        }
+                    }
+                    catch { minCollDist = 0.3f; }
                     Type cmType = Type.GetType("CollisionManager, Assembly-CSharp");
                     if (!ReferenceEquals(cmType, null))
                     {
-                        // tenta via reflection IsBelowWaterRaycastHit
-                        // fallback: sphere cast simples ja tratada pelo GetAdjustedDistance, mantem pos
+                        object cmInst = null;
+                        try
+                        {
+                            PropertyInfo piCm = cmType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static);
+                            if (!ReferenceEquals(piCm, null)) cmInst = piCm.GetValue(null, null);
+                            else
+                            {
+                                FieldInfo fCm = cmType.GetField("instance", BindingFlags.Public | BindingFlags.Static);
+                                if (!ReferenceEquals(fCm, null)) cmInst = fCm.GetValue(null);
+                            }
+                        }
+                        catch { cmInst = null; }
+                        if (!ReferenceEquals(cmInst, null))
+                        {
+                            MethodInfo mWater = cmType.GetMethod("IsBelowWaterRaycastHit", BindingFlags.Public | BindingFlags.Instance);
+                            if (!ReferenceEquals(mWater, null))
+                            {
+                                RaycastHit rchWater = new RaycastHit();
+                                Vector3 testPos = finalPos - Vector3.up * minCollDist;
+                                object[] argsW = new object[] { testPos, rchWater };
+                                // IsBelowWaterRaycastHit has signature (Vector3, ref RaycastHit) - need to handle ref via array
+                                // try with 2 args where second is ref; invoke via reflection will update array[1] if method uses ref
+                                object retW = null;
+                                try { retW = mWater.Invoke(cmInst, argsW); } catch { retW = null; }
+                                bool isBelow = false;
+                                if (retW is bool) isBelow = (bool)retW;
+                                if (isBelow)
+                                {
+                                    try
+                                    {
+                                        RaycastHit hitW = (RaycastHit)argsW[1];
+                                        finalPos = hitW.point + Vector3.up * minCollDist;
+                                    }
+                                    catch { }
+                                }
+                            }
+                        }
                     }
                 }
                 catch { }
@@ -2154,6 +2780,7 @@ namespace YonderMultiplayerMod.Core
                 catch { }
 
                 // PKG-C demote 1/s log to 10s throttle (F6 still logs via Plugin P2PostMirror)
+                // FASE 1 diagnostico detalhado: t / heightOffset / lookAtOffset / virtualHeadPos / desiredPos / finalPos / ratio / actorH / rect/aspect
                 try
                 {
                     float now = 0f;
@@ -2175,6 +2802,122 @@ namespace YonderMultiplayerMod.Core
                         try { if (!ReferenceEquals(_p2cam, null) && !ReferenceEquals(_p2cam.transform, null)) p2camPosLog = _p2cam.transform.position; } catch { }
                         string msg = string.Format("P1 pos {0} P2 pos {1} p1cam {2} p2cam {3} yaw {4:F1} pitch {5:F1} fov {6:F1} dist {7:F1}", p1PosLog, p2pos, p1camPosLog, p2camPosLog, _p2yaw, _p2VertAngle, finalFov, _p2Dist);
                         try { UnityEngine.Debug.Log(msg); } catch { }
+                        // FASE1 extra - todas as variaveis atomicas do orbit para comparar P2 vs vanilla P1
+                        try
+                        {
+                            float tLog = 0f;
+                            try { tLog = _p2VertAngle / 90f * 0.5f + 0.5f; tLog = Mathf.Clamp01(tLog); } catch { tLog = -1f; }
+                            float p1VertProbe = float.NaN;
+                            float p1YawProbe = float.NaN;
+                            string p1VertSrc = "none";
+                            try
+                            {
+                                EnsureCcCache();
+                                Type ccTypeTmp = s_ccType;
+                                if (ReferenceEquals(ccTypeTmp, null)) try { ccTypeTmp = Type.GetType("CameraController, Assembly-CSharp"); s_ccType = ccTypeTmp; } catch { }
+                                object ccInstTmp = null;
+                                try
+                                {
+                                    FieldInfo fInstTmp = s_ccInstField;
+                                    if (ReferenceEquals(fInstTmp, null) && ReferenceEquals(s_ccInstProp, null))
+                                    {
+                                        try { fInstTmp = ccTypeTmp.GetField("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstField = fInstTmp; } catch { }
+                                    }
+                                    if (!ReferenceEquals(fInstTmp, null)) ccInstTmp = fInstTmp.GetValue(null);
+                                    else
+                                    {
+                                        PropertyInfo piTmp = s_ccInstProp;
+                                        if (ReferenceEquals(piTmp, null)) try { piTmp = ccTypeTmp.GetProperty("instance", BindingFlags.Public | BindingFlags.Static); s_ccInstProp = piTmp; } catch { }
+                                        if (!ReferenceEquals(piTmp, null)) ccInstTmp = piTmp.GetValue(null, null);
+                                    }
+                                    if (ReferenceEquals(ccInstTmp, null)) try { ccInstTmp = CameraController.instance; } catch { }
+                                }
+                                catch { }
+                                if (!ReferenceEquals(ccInstTmp, null) && !ReferenceEquals(ccTypeTmp, null))
+                                {
+                                    string[] candNames = new string[] { "vertAngle", "verticalAngle", "m_vertAngle", "m_verticalAngle", "pitch", "cameraPitch", "orbitPitch", "m_pitch", "_vertAngle", "_verticalAngle" };
+                                    for (int ci = 0; ci < candNames.Length; ci++)
+                                    {
+                                        try
+                                        {
+                                            FieldInfo fCand = ccTypeTmp.GetField(candNames[ci], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
+                                            if (ReferenceEquals(fCand, null)) continue;
+                                            object vv = null;
+                                            try { if ((fCand.Attributes & FieldAttributes.Static) != 0) vv = fCand.GetValue(null); else vv = fCand.GetValue(ccInstTmp); } catch { vv = null; }
+                                            if (vv is float) { p1VertProbe = (float)vv; p1VertSrc = candNames[ci]; break; }
+                                        }
+                                        catch { }
+                                    }
+                                    if (float.IsNaN(p1VertProbe))
+                                    {
+                                        for (int ci = 0; ci < candNames.Length; ci++)
+                                        {
+                                            try
+                                            {
+                                                PropertyInfo pCand = ccTypeTmp.GetProperty(candNames[ci], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
+                                                if (ReferenceEquals(pCand, null)) continue;
+                                                object vv2 = null;
+                                                try { vv2 = pCand.GetValue(ccInstTmp, null); } catch { try { vv2 = pCand.GetValue(null, null); } catch { vv2 = null; } }
+                                                if (vv2 is float) { p1VertProbe = (float)vv2; p1VertSrc = candNames[ci] + "(prop)"; break; }
+                                            }
+                                            catch { }
+                                        }
+                                    }
+                                    // yaw probe
+                                    string[] yawNames = new string[] { "yaw", "horizontalAngle", "m_yaw", "orbitYaw", "_yaw", "cameraYaw", "rotationY" };
+                                    for (int yi = 0; yi < yawNames.Length; yi++)
+                                    {
+                                        try
+                                        {
+                                            FieldInfo fY = ccTypeTmp.GetField(yawNames[yi], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
+                                            if (ReferenceEquals(fY, null)) continue;
+                                            object yv = null;
+                                            try { if ((fY.Attributes & FieldAttributes.Static) != 0) yv = fY.GetValue(null); else yv = fY.GetValue(ccInstTmp); } catch { yv = null; }
+                                            if (yv is float) { p1YawProbe = (float)yv; break; }
+                                        }
+                                        catch { }
+                                    }
+                                }
+                            }
+                            catch { }
+                            // rect / aspect / pixelRect para H4
+                            string p1RectS = "null";
+                            string p2RectS = "null";
+                            string p1AspectS = "?";
+                            string p2AspectS = "?";
+                            string p1PixS = "?";
+                            string p2PixS = "?";
+                            try { if (!ReferenceEquals(_p1cam, null)) { Rect r1 = _p1cam.rect; p1RectS = string.Format("{0:F2},{1:F2},{2:F2},{3:F2}", r1.x, r1.y, r1.width, r1.height); } } catch { }
+                            try { if (!ReferenceEquals(_p2cam, null)) { Rect r2 = _p2cam.rect; p2RectS = string.Format("{0:F2},{1:F2},{2:F2},{3:F2}", r2.x, r2.y, r2.width, r2.height); } } catch { }
+                            try { if (!ReferenceEquals(_p1cam, null)) p1AspectS = _p1cam.aspect.ToString("F3"); } catch { }
+                            try { if (!ReferenceEquals(_p2cam, null)) p2AspectS = _p2cam.aspect.ToString("F3"); } catch { }
+                            try { if (!ReferenceEquals(_p1cam, null)) { Rect pr1 = _p1cam.pixelRect; p1PixS = string.Format("{0:F0},{1:F0},{2:F0},{3:F0}", pr1.x, pr1.y, pr1.width, pr1.height); } } catch { }
+                            try { if (!ReferenceEquals(_p2cam, null)) { Rect pr2 = _p2cam.pixelRect; p2PixS = string.Format("{0:F0},{1:F0},{2:F0},{3:F0}", pr2.x, pr2.y, pr2.width, pr2.height); } } catch { }
+                            float actHDbg = 1.72f;
+                            try
+                            {
+                                object locoDbg = null;
+                                try { locoDbg = p2.loco; } catch { locoDbg = null; }
+                                if (!ReferenceEquals(locoDbg, null))
+                                {
+                                    Type ltDbg = null;
+                                    try { ltDbg = locoDbg.GetType(); } catch { ltDbg = null; }
+                                    if (!ReferenceEquals(ltDbg, null)) EnsureLocoCache(ltDbg);
+                                    FieldInfo fHDbg = s_locoHeightField;
+                                    if (ReferenceEquals(fHDbg, null) && !ReferenceEquals(ltDbg, null)) try { fHDbg = ltDbg.GetField("actorHeight", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); s_locoHeightField = fHDbg; } catch { }
+                                    if (!ReferenceEquals(fHDbg, null)) { object hvDbg = fHDbg.GetValue(locoDbg); if (hvDbg is float) actHDbg = (float)hvDbg; }
+                                }
+                            }
+                            catch { actHDbg = 1.72f; }
+                            string diag2 = string.Format("FASE1 t={0:F3} P2 vert={1:F1} P1 vert~={2:F1}({3}) P1yaw~={4:F1} | P2 lookAtOff={5} heightOff={6} | followTarget={7} virtHead={8} desired={9} final={10} ratio={11:F3} actH={12:F2} dt={13:F4} | P1 rect={14} pix={15} asp={16} | P2 rect={17} pix={18} asp={19} | defOff={20} gameDist={21} fovBase={22:F1} finalFov={23:F1}",
+                                tLog, _p2VertAngle, p1VertProbe, p1VertSrc, p1YawProbe,
+                                lookAtOffset.ToString(), heightOffset.ToString(),
+                                playerFollowTarget.ToString(), virtualHeadPos.ToString(), desiredPos.ToString(), finalPos.ToString(), ratio, actHDbg, dt,
+                                p1RectS, p1PixS, p1AspectS, p2RectS, p2PixS, p2AspectS,
+                                _defaultOffset.ToString(), gameCameraDist.ToString(), fovVal, finalFov);
+                            try { UnityEngine.Debug.Log(diag2); } catch { }
+                        }
+                        catch { }
                     }
                 }
                 catch { }
