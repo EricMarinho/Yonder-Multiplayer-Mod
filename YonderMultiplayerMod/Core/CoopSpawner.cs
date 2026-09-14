@@ -13,6 +13,25 @@ namespace YonderMultiplayerMod.Core
         public static HashSet<int> pendingCloneIDs = new HashSet<int>();
         private static readonly object _spawnLock = new object();
         private static bool _spawning = false;
+        private static FieldInfo _fHeldItemTypeLeftSpawner;
+
+        private static bool IsUmbrellaOpen(PlayerController pc)
+        {
+            if (ReferenceEquals(pc, null)) return false;
+            try
+            {
+                if (ReferenceEquals(_fHeldItemTypeLeftSpawner, null))
+                {
+                    try { _fHeldItemTypeLeftSpawner = typeof(PlayerController).GetField("heldItemTypeLeft", BindingFlags.NonPublic | BindingFlags.Instance); } catch { _fHeldItemTypeLeftSpawner = null; }
+                }
+                if (ReferenceEquals(_fHeldItemTypeLeftSpawner, null)) return false;
+                object v = _fHeldItemTypeLeftSpawner.GetValue(pc);
+                int iv = -1;
+                try { iv = (int)v; } catch { try { iv = (int)(PlayerController.HeldItemLeft)v; } catch { return false; } }
+                return iv == 3;
+            }
+            catch { return false; }
+        }
 
         public static void TrySpawnP2(ManualLogSource log, IInputSource p2source)
         {
@@ -1567,10 +1586,12 @@ namespace YonderMultiplayerMod.Core
                     try { p2.transform.position = target; } catch { }
                 }
 
-                // da airControl temporario ate primeiro bGrounded True (senao sem chao nao anda)
+                // hover fix: 0.5f temp guarded by IsUmbrellaOpen (preserve 0.4 umbrella glide)
                 try
                 {
-                    if (!ReferenceEquals(p2.loco, null))
+                    bool isUmbSpawner = false;
+                    try { isUmbSpawner = IsUmbrellaOpen(p2); } catch { isUmbSpawner = false; }
+                    if (!isUmbSpawner && !ReferenceEquals(p2.loco, null))
                     {
                         FieldInfo acF = p2.loco.GetType().GetField("airControl", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                         if (!ReferenceEquals(acF, null)) try { acF.SetValue(p2.loco, 0.5f); } catch { }

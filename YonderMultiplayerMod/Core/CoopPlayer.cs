@@ -153,7 +153,7 @@ namespace YonderMultiplayerMod.Core
                     return;
                 }
 
-                // se ja esta no chao, restaura airControl vanilla (0f) - antes estava 0.5f temporario para sair do hover
+                // hover fix guarded by IsUmbrellaOpen (preserve 0.4 umbrella glide)
                 try
                 {
                     if (!ReferenceEquals(_p2.loco, null))
@@ -165,37 +165,26 @@ namespace YonderMultiplayerMod.Core
                             if (!ReferenceEquals(bg, null)) { object v = bg.GetValue(_p2.loco); if (v is bool) grounded = (bool)v; }
                         }
                         catch { }
-                        if (grounded)
+                        bool isUmb = false;
+                        try { isUmb = IsUmbrellaOpen(_p2); } catch { isUmb = false; }
+                        if (isUmb)
+                        {
+                            try { _nextGroundedRecoveryTime = Time.realtimeSinceStartup + 1.5f; } catch { }
+                        }
+                        else if (grounded)
                         {
                             try
                             {
                                 FieldInfo acF2 = _p2.loco.GetType().GetField("airControl", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                                if (!ReferenceEquals(acF2, null))
-                                {
-                                    object cur = acF2.GetValue(_p2.loco);
-                                    float curF = 0f;
-                                    if (cur is float) curF = (float)cur;
-                                    if (Math.Abs(curF - 0.5f) < 0.01f) acF2.SetValue(_p2.loco, 0f);
-                                }
+                                if (!ReferenceEquals(acF2, null)) try { acF2.SetValue(_p2.loco, 0.5f); } catch { }
                             }
                             catch { }
-                            // after 1s grounded, restore vanilla earlyOut (prevents slide/buggy)
                             try
                             {
                                 FieldInfo earlyF = _p2.loco.GetType().GetField("bAllowGravityEarlyOut", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                                if (!ReferenceEquals(earlyF, null))
-                                {
-                                    object curE = earlyF.GetValue(_p2.loco);
-                                    if (curE is bool && !(bool)curE)
-                                    {
-                                        // keep false for at least 1.5s after spawn, then restore
-                                        float nowG = 0f; try { nowG = Time.realtimeSinceStartup; } catch { nowG = 0f; }
-                                        if (nowG - _spawnTime > 1.5f) earlyF.SetValue(_p2.loco, true);
-                                    }
-                                }
+                                if (!ReferenceEquals(earlyF, null)) try { earlyF.SetValue(_p2.loco, false); } catch { }
                             }
                             catch { }
-                            // reset recovery timer quando grounded
                             try { _nextGroundedRecoveryTime = Time.realtimeSinceStartup + 1.5f; } catch { }
                         }
                         else
@@ -589,6 +578,25 @@ namespace YonderMultiplayerMod.Core
                 catch { }
             }
             catch { }
+        }
+
+        private static FieldInfo _fHeldItemTypeLeftP2;
+        private static bool IsUmbrellaOpen(PlayerController pc)
+        {
+            if (ReferenceEquals(pc, null)) return false;
+            try
+            {
+                if (ReferenceEquals(_fHeldItemTypeLeftP2, null))
+                {
+                    try { _fHeldItemTypeLeftP2 = typeof(PlayerController).GetField("heldItemTypeLeft", BindingFlags.NonPublic | BindingFlags.Instance); } catch { _fHeldItemTypeLeftP2 = null; }
+                }
+                if (ReferenceEquals(_fHeldItemTypeLeftP2, null)) return false;
+                object v = _fHeldItemTypeLeftP2.GetValue(pc);
+                int iv = -1;
+                try { iv = (int)v; } catch { try { iv = (int)(PlayerController.HeldItemLeft)v; } catch { return false; } }
+                return iv == 3;
+            }
+            catch { return false; }
         }
 
         private bool ShouldPauseDrive()
