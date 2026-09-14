@@ -79,5 +79,8 @@ namespace YonderMultiplayerMod.Core
 
         /// <summary>Se true, tecla T tambem teleporta (fallback teclado).</summary>
         public static bool TeleportKeyboardFallback = true;
+
+        /// <summary>Se true, P2 auto-segue teleporte de historia (fast-travel, intro barco/caverna, ferry). Revive (bIsRespawn) nunca segue.</summary>
+        public static bool P2AutoFollowStoryTeleport = true;
     }
 }

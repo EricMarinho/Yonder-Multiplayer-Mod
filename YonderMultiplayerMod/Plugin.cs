@@ -74,6 +74,8 @@ public class Plugin : BaseUnityPlugin
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] SaveGuard Init falhou: {0}: {1}", ex.GetType().Name, ex.Message));
         }
 
+        try { P2StoryFollow.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2StoryFollow patched"); } catch { }
+
         try { GlobalUIRenderer.EnsureCreated(); } catch { }
         try { P2WorldIconManager.EnsureCreated(); } catch { }
         try { P2ToolHUDManager.EnsureCreated(); } catch { }
@@ -134,6 +136,7 @@ public class Plugin : BaseUnityPlugin
 
         // WP3.1 — split-screen tick (segue P2, corta em pausa/cutscene/menu/despawn) - mantem rect/AudioListener, follow vai em LateTickP2
         try { SplitScreen.Tick(); } catch { }
+        try { P2StoryFollow.Tick(); } catch { }
 
         // PKG-4 — toggle F7 + Joy1Start+Joy2Start (Button7 ambos no mesmo frame) flipa SplitVertical + ApplyRects + log "split H/V" sem Destroy
         try

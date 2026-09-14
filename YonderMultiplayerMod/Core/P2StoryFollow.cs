@@ -1,0 +1,196 @@
+using System;
+using System.Reflection;
+using UnityEngine;
+using HarmonyLib;
+
+namespace YonderMultiplayerMod.Core
+{
+    /// <summary>
+    /// Auto-follow de historia: quando P1 teleporta via intro barco/caverna, P2 é levado junto (+1.2m offset).
+    /// Whitelist apenas: BoatScene, WakeUpScene (ferry e GenericTeleport/TeleportKnot removidos por pedido).
+    /// Revive (SetPlayerPos[..., true]) nunca entra — só esses eventos.
+    /// Sem distancia minima por pedido do user. Bypass cinematic para intro.
+    /// </summary>
+    public static class P2StoryFollow
+    {
+        private static bool _isMirroring = false;
+        private static Vector3 _pendingDest = Vector3.zero;
+        private static Quaternion _pendingRot = Quaternion.identity;
+        private static float _nextRetryTime = 0f;
+        private static bool _hasPending = false;
+        private static Vector3 _lastMirroredDest = new Vector3(9999f, 9999f, 9999f);
+        private static float _lastMirrorTime = -999f;
+
+        public static bool IsEnabled()
+        {
+            try { return CoopConfig.P2AutoFollowStoryTeleport; } catch { return true; }
+        }
+
+        public static void EnsurePatched()
+        {
+            try
+            {
+                if (!IsEnabled()) return;
+                Harmony harmony = new Harmony("com.seuusuario.yondermultiplayer.p2storyfollow");
+                try { harmony.PatchAll(typeof(P2StoryFollow).Assembly); } catch { try { harmony.PatchAll(); } catch { } }
+            }
+            catch { }
+        }
+
+        public static bool TryMirror(Vector3 dest, Quaternion rot, string reason)
+        {
+            try
+            {
+                if (!IsEnabled()) return false;
+                if (_isMirroring) return false;
+                if (CoopSpawner.isCloning != 0) return false;
+                if (!PlayerRegistry.IsP2Active) return false;
+                PlayerController p1 = null;
+                PlayerController p2 = null;
+                try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+                try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                if (ReferenceEquals(p1, null) || ReferenceEquals(p2, null)) return false;
+                if (ReferenceEquals(p1.gameObject, null) || ReferenceEquals(p2.gameObject, null)) return false;
+
+                // debounce: se mesmo destino a <2s, ignora (evita duplo mirror de Step0+Step1 do mesmo evento)
+                try
+                {
+                    float now = 0f;
+                    try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
+                    if ((dest - _lastMirroredDest).sqrMagnitude < 4f && now - _lastMirrorTime < 2f) return false;
+                }
+                catch { }
+
+                // streaming ainda não pronto? agenda retry em vez de falhar silencioso
+                bool worldReady = true;
+                bool near = true;
+                try
+                {
+                    worldReady = StreamingController.instance.IsWorldReady();
+                }
+                catch { worldReady = true; }
+                try
+                {
+                    var node = StreamingController.instance.GetEnclosedMapNode(dest);
+                    if (!ReferenceEquals(node, null)) near = node.IsActiveNear();
+                }
+                catch { near = true; }
+                if (!worldReady || !near)
+                {
+                    try
+                    {
+                        _pendingDest = dest;
+                        _pendingRot = rot;
+                        float rt = 0f;
+                        try { rt = Time.realtimeSinceStartup; } catch { try { rt = Time.time; } catch { rt = 0f; } }
+                        _nextRetryTime = rt + 0.5f;
+                        _hasPending = true;
+                        try { Debug.Log(string.Format("[YonderMultiplayerMod] P2StoryFollow {0} pending worldReady={1} near={2} to {3}", reason, worldReady, near, dest)); } catch { }
+                    }
+                    catch { }
+                    return false;
+                }
+
+                _isMirroring = true;
+                bool ok = false;
+                try { ok = CoopTeleport.MirrorP2To(dest, rot); } catch { ok = false; }
+                finally { _isMirroring = false; }
+                if (ok)
+                {
+                    try { _lastMirroredDest = dest; } catch { }
+                    try { _lastMirrorTime = Time.realtimeSinceStartup; } catch { try { _lastMirrorTime = Time.time; } catch { } }
+                    try { Debug.Log(string.Format("[YonderMultiplayerMod] P2StoryFollow {0} to {1}", reason, dest)); } catch { }
+                }
+                return ok;
+            }
+            catch { return false; }
+        }
+
+        public static void Tick()
+        {
+            try
+            {
+                if (!_hasPending) return;
+                if (!IsEnabled()) { _hasPending = false; return; }
+                if (!PlayerRegistry.IsP2Active) { _hasPending = false; return; }
+                float now = 0f;
+                try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
+                if (now < _nextRetryTime) return;
+                // timeout 5s
+                if (now - _nextRetryTime > 5f) { _hasPending = false; return; }
+                bool worldReady = true;
+                bool near = true;
+                try { worldReady = StreamingController.instance.IsWorldReady(); } catch { worldReady = true; }
+                try { var node = StreamingController.instance.GetEnclosedMapNode(_pendingDest); if (!ReferenceEquals(node, null)) near = node.IsActiveNear(); } catch { near = true; }
+                if (!worldReady || !near)
+                {
+                    _nextRetryTime = now + 0.5f;
+                    return;
+                }
+                _hasPending = false;
+                TryMirror(_pendingDest, _pendingRot, "retry");
+            }
+            catch { _hasPending = false; }
+        }
+    }
+
+    [HarmonyPatch(typeof(Event_GameIntro_BoatScene), "SequenceStep0")]
+    internal static class Patch_BoatScene_Step0
+    {
+        static void Postfix(Event_GameIntro_BoatScene __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return;
+                FieldInfo f = typeof(Event_GameIntro_BoatScene).GetField("PlayerSpawnPosition", BindingFlags.Public | BindingFlags.Instance);
+                Transform t = null;
+                if (!ReferenceEquals(f, null)) t = f.GetValue(__instance) as Transform;
+                if (ReferenceEquals(t, null)) return;
+                P2StoryFollow.TryMirror(t.position, t.rotation, "BoatScene0");
+            }
+            catch { }
+        }
+    }
+
+    [HarmonyPatch(typeof(Event_GameIntro_BoatScene), "SequenceStep1")]
+    internal static class Patch_BoatScene_Step1
+    {
+        static void Postfix(Event_GameIntro_BoatScene __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return;
+                FieldInfo f = typeof(Event_GameIntro_BoatScene).GetField("PlayerSpawnPosition", BindingFlags.Public | BindingFlags.Instance);
+                Transform t = null;
+                if (!ReferenceEquals(f, null)) t = f.GetValue(__instance) as Transform;
+                if (ReferenceEquals(t, null)) return;
+                P2StoryFollow.TryMirror(t.position, t.rotation, "BoatScene1");
+            }
+            catch { }
+        }
+    }
+
+    [HarmonyPatch(typeof(Event_GameIntro_WakeUpScene), "SequenceStep8")]
+    internal static class Patch_WakeUpScene_Step8
+    {
+        static void Postfix(Event_GameIntro_WakeUpScene __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return;
+                FieldInfo fPos = typeof(Event_GameIntro_WakeUpScene).GetField("PlayerWakeupPos", BindingFlags.Public | BindingFlags.Instance);
+                FieldInfo fRot = typeof(Event_GameIntro_WakeUpScene).GetField("PlayerWakeupRot", BindingFlags.Public | BindingFlags.Instance);
+                Transform tp = null; Transform tr = null;
+                if (!ReferenceEquals(fPos, null)) tp = fPos.GetValue(__instance) as Transform;
+                if (!ReferenceEquals(fRot, null)) tr = fRot.GetValue(__instance) as Transform;
+                if (ReferenceEquals(tp, null)) return;
+                Quaternion rot = Quaternion.identity;
+                if (!ReferenceEquals(tr, null)) rot = tr.rotation;
+                else rot = tp.rotation;
+                P2StoryFollow.TryMirror(tp.position, rot, "WakeUpScene8");
+            }
+            catch { }
+        }
+    }
+
+}

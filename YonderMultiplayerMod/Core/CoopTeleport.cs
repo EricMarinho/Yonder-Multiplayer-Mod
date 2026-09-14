@@ -257,5 +257,125 @@ namespace YonderMultiplayerMod.Core
         {
             try { return _nextAllowedTime; } catch { return 0f; }
         }
+
+        // Auto-follow de historia: leva P2 até dest do P1 (+offset leve), bypassa gate cinematic.
+        // Reusa DoWarp interno. Sem distancia minima — user pediu para manter dispersao livre.
+        public static bool MirrorP2To(Vector3 dest, Quaternion rot)
+        {
+            try
+            {
+                PlayerController p2 = null;
+                PlayerController p1 = null;
+                try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+                if (ReferenceEquals(p2, null) || ReferenceEquals(p1, null)) return false;
+                if (ReferenceEquals(p2.gameObject, null)) return false;
+                if (ReferenceEquals(p1.gameObject, null)) return false;
+                // nao mirror se P2 ja é o requester (evita loop) — aqui sempre P2 é alvo
+                Vector3 offset = Vector3.zero;
+                try
+                {
+                    Vector3 right = p1.transform.right;
+                    if (right.sqrMagnitude < 0.01f) right = Vector3.right;
+                    right.y = 0f;
+                    if (right.sqrMagnitude > 0.001f) right.Normalize(); else right = Vector3.right;
+                    offset = right * 1.2f;
+                }
+                catch { offset = new Vector3(1.2f, 0f, 0f); }
+                Vector3 destOff = dest + offset;
+                return DoWarp(p2, destOff, rot, "story");
+            }
+            catch { return false; }
+        }
+
+        private static bool DoWarp(PlayerController pc, Vector3 dest, Quaternion rot, string reason)
+        {
+            try
+            {
+                if (ReferenceEquals(pc, null)) return false;
+                if (ReferenceEquals(pc.gameObject, null)) return false;
+                Vector3 grounded = dest;
+                try { grounded = pc.GetSpawnPosWithRaycast(dest, false); } catch { grounded = dest; }
+                try
+                {
+                    bool same = false;
+                    try { same = (grounded - dest).sqrMagnitude < 0.0001f; } catch { same = false; }
+                    if (same)
+                    {
+                        RaycastHit hit;
+                        Vector3 from = dest + Vector3.up * 32f;
+                        try { if (Physics.Raycast(from, Vector3.down, out hit, 64f)) grounded = hit.point + Vector3.up * 0.12f; } catch { }
+                    }
+                    else
+                    {
+                        try { grounded = grounded + Vector3.up * 0.12f; } catch { }
+                    }
+                }
+                catch { }
+                try
+                {
+                    RaycastHit hitChk; bool hasNear = false;
+                    try { hasNear = Physics.Raycast(grounded + Vector3.up * 1.5f, Vector3.down, out hitChk, 3f); } catch { hasNear = false; }
+                    if (!hasNear)
+                    {
+                        RaycastHit hit2; Vector3 from2 = dest + Vector3.up * 32f;
+                        try { if (Physics.Raycast(from2, Vector3.down, out hit2, 64f)) grounded = hit2.point + Vector3.up * 0.12f; } catch { }
+                    }
+                }
+                catch { }
+                try { pc.RemoveAllMovement(); } catch { }
+                try { if (!ReferenceEquals(pc.loco, null)) { try { ((Behaviour)pc.loco).enabled = true; pc.loco.enabled = true; } catch { } try { pc.loco.bGravity = true; } catch { } } } catch { }
+                try { ((Behaviour)pc).enabled = true; pc.enabled = true; } catch { }
+                try { pc.SetStasis(false); } catch { }
+                try
+                {
+                    Type at = typeof(Actor);
+                    FieldInfo fb = at.GetField("bStasis", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fb, null)) try { fb.SetValue(pc, false); } catch { }
+                    fb = at.GetField("bAutoStasis", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fb, null)) try { fb.SetValue(pc, false); } catch { }
+                    FieldInfo fa = at.GetField("bActorActive", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fa, null)) try { fa.SetValue(pc, true); } catch { }
+                    FieldInfo fp = at.GetField("bPostInit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fp, null)) try { fp.SetValue(pc, true); } catch { }
+                }
+                catch { }
+                CharacterController cc = null;
+                try { cc = pc.GetComponent<CharacterController>(); } catch { cc = null; }
+                if (ReferenceEquals(cc, null) && !ReferenceEquals(pc.loco, null)) try { cc = pc.loco.cc; } catch { cc = null; }
+                try
+                {
+                    if (!ReferenceEquals(pc.loco, null) && !ReferenceEquals(cc, null))
+                    {
+                        FieldInfo ccF = pc.loco.GetType().GetField("cc", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (!ReferenceEquals(ccF, null)) { object cur = null; try { cur = ccF.GetValue(pc.loco); } catch { cur = null; } if (ReferenceEquals(cur, null)) try { ccF.SetValue(pc.loco, cc); } catch { } }
+                    }
+                }
+                catch { }
+                try { if (!ReferenceEquals(cc, null)) cc.enabled = true; } catch { }
+                try { pc.gameObject.transform.position = grounded; } catch { }
+                try { pc.transform.position = grounded; } catch { }
+                try { if (!ReferenceEquals(rot, null) && rot != Quaternion.identity) pc.SetPlayerRot(rot); } catch { }
+                try { MethodInfo mi = typeof(Physics).GetMethod("SyncTransforms", BindingFlags.Public | BindingFlags.Static); if (!ReferenceEquals(mi, null)) mi.Invoke(null, null); } catch { }
+                bool didMove = false;
+                if (!ReferenceEquals(cc, null) && cc.enabled) { try { cc.Move(Vector3.down * 0.35f); didMove = true; } catch { } try { MethodInfo mi2 = typeof(Physics).GetMethod("SyncTransforms", BindingFlags.Public | BindingFlags.Static); if (!ReferenceEquals(mi2, null)) mi2.Invoke(null, null); } catch { } }
+                try
+                {
+                    FieldInfo fCache = pc.GetType().GetField("cachedPos", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fCache, null)) try { fCache.SetValue(pc, grounded); } catch { }
+                    FieldInfo fTrans = pc.GetType().GetField("cachedTransform", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fTrans, null)) try { fTrans.SetValue(pc, pc.transform); } catch { }
+                    if (!ReferenceEquals(pc.interpolatedTransform, null)) try { pc.interpolatedTransform.ForgetPreviousTransforms(); } catch { }
+                    try { InterpolatedTransform it = pc.gameObject.GetComponentInChildren<InterpolatedTransform>(); if (!ReferenceEquals(it, null)) try { it.ForgetPreviousTransforms(); } catch { } } catch { }
+                }
+                catch { }
+                try { pc.RemoveAllMovement(); } catch { }
+                string groundedStr = "";
+                try { groundedStr = string.Format("{0:F1},{1:F1},{2:F1}", grounded.x, grounded.y, grounded.z); } catch { groundedStr = grounded.ToString(); }
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] {0} P2 to {1} didMove={2}", reason, groundedStr, didMove)); } catch { }
+                return true;
+            }
+            catch (Exception ex) { try { Debug.Log(string.Format("[YonderMultiplayerMod] MirrorP2 failed {0}:{1}", ex.GetType().Name, ex.Message)); } catch { } return false; }
+        }
     }
 }

@@ -76,6 +76,7 @@
     <Compile Include="Core\P2PickupPatch.cs" />
     <Compile Include="Core\SplitScreen.cs" />
     <Compile Include="Core\CoopTeleport.cs" />
+    <Compile Include="Core\P2StoryFollow.cs" />
     <Compile Include="Core\IInputSource.cs" />
     <Compile Include="Core\LocalInputSource.cs" />
     <Compile Include="Core\P2JoinWatcher.cs" />
