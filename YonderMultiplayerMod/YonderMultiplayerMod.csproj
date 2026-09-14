@@ -81,6 +81,7 @@
     <Compile Include="Core\LocalInputSource.cs" />
     <Compile Include="Core\P2JoinWatcher.cs" />
     <Compile Include="Core\PlayerRegistry.cs" />
+    <Compile Include="Core\P2FastTravelStatuePatch.cs" />
     <Compile Include="Core\SaveGuard.cs" />
     <Compile Include="Plugin.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
