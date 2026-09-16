@@ -1313,6 +1313,193 @@ namespace YonderMultiplayerMod.Core
 		}
 	}
 
+	[HarmonyPatch(typeof(InputController), "ResolveRumbles")]
+	internal static class Patch_InputController_ResolveRumbles_FishingExclusive
+	{
+		static void Postfix(InputController __instance)
+		{
+			try
+			{
+				bool isFishing = false;
+				try { isFishing = P2FishingPatch.IsFishingActive(); } catch { isFishing = false; }
+				if (!isFishing) return;
+				if ((object)P2FishingPatch.CurrentFisher == null) return;
+				bool isP2 = false;
+				try { isP2 = P2InputGuard.IsP2Instance(P2FishingPatch.CurrentFisher); } catch { isP2 = false; }
+				int targetIdx = isP2 ? 1 : 0;
+				int otherIdx = isP2 ? 0 : 1;
+				FieldInfo fUseRewired = null;
+				try { fUseRewired = typeof(InputController).GetField("bUseRewired", BindingFlags.Instance | BindingFlags.NonPublic); } catch { fUseRewired = null; }
+				bool useRewired = true;
+				try { if (fUseRewired != null) useRewired = (bool)fUseRewired.GetValue(__instance); } catch { useRewired = true; }
+				if (!useRewired) return;
+				FieldInfo fFreq = null;
+				FieldInfo fAmp = null;
+				try { fFreq = typeof(InputController).GetField("rumbleGlobalFrequency", BindingFlags.Instance | BindingFlags.NonPublic); } catch { fFreq = null; }
+				try { fAmp = typeof(InputController).GetField("rumbleGlobalAmplitude", BindingFlags.Instance | BindingFlags.NonPublic); } catch { fAmp = null; }
+				if (fFreq == null || fAmp == null) return;
+				float freq = 0f;
+				float amp = 0f;
+				try { freq = (float)fFreq.GetValue(__instance); } catch { freq = 0f; }
+				try { amp = (float)fAmp.GetValue(__instance); } catch { amp = 0f; }
+				float num = 0f;
+				float num2 = 0f;
+				try
+				{
+					num = Mathf.Clamp01(Mathf.Clamp01(freq) * amp);
+					num2 = Mathf.Clamp01(Mathf.Clamp01(1f - freq) * amp);
+				} catch { num = 0f; num2 = 0f; }
+				object joysticks = null;
+				FieldInfo fRewired = null;
+				try { fRewired = typeof(InputController).GetField("rewiredInput", BindingFlags.Instance | BindingFlags.NonPublic); } catch { fRewired = null; }
+				if (fRewired != null)
+				{
+					try
+					{
+						object rewired = fRewired.GetValue(__instance);
+						if (rewired != null)
+						{
+							System.Reflection.PropertyInfo propControllers = rewired.GetType().GetProperty("controllers");
+							if (propControllers != null)
+							{
+								object controllers = propControllers.GetValue(rewired, null);
+								if (controllers != null)
+								{
+									System.Reflection.PropertyInfo propJoysticks = controllers.GetType().GetProperty("Joysticks");
+									if (propJoysticks != null) joysticks = propJoysticks.GetValue(controllers, null);
+								}
+							}
+						}
+					} catch {}
+				}
+				if (joysticks == null)
+				{
+					try
+					{
+						System.Type tG = System.Type.GetType("Rewired.ReInput, Rewired_Core");
+						if (tG != null)
+						{
+							System.Reflection.PropertyInfo propControllersG = tG.GetProperty("controllers");
+							if (propControllersG != null)
+							{
+								object controllersG = propControllersG.GetValue(null, null);
+								if (controllersG != null)
+								{
+									System.Reflection.PropertyInfo propJoysticksG = controllersG.GetType().GetProperty("Joysticks");
+									if (propJoysticksG != null) joysticks = propJoysticksG.GetValue(controllersG, null);
+								}
+							}
+						}
+					} catch {}
+				}
+				if (joysticks == null)
+				{
+					try
+					{
+						System.Type t = System.Type.GetType("Rewired.ReInput, Rewired_Core");
+						if (t != null)
+						{
+							System.Reflection.PropertyInfo propPlayers = t.GetProperty("players");
+							if (propPlayers != null)
+							{
+								object players = propPlayers.GetValue(null, null);
+								if (players != null)
+								{
+									System.Reflection.MethodInfo getPlayer = players.GetType().GetMethod("GetPlayer", new System.Type[] { typeof(int) });
+									if (getPlayer != null)
+									{
+										object player = getPlayer.Invoke(players, new object[] { 0 });
+										if (player != null)
+										{
+											System.Reflection.PropertyInfo propControllers2 = player.GetType().GetProperty("controllers");
+											if (propControllers2 != null)
+											{
+												object controllers2 = propControllers2.GetValue(player, null);
+												if (controllers2 != null)
+												{
+													System.Reflection.PropertyInfo propJoysticks2 = controllers2.GetType().GetProperty("Joysticks");
+													if (propJoysticks2 != null) joysticks = propJoysticks2.GetValue(controllers2, null);
+												}
+											}
+										}
+									}
+								}
+							}
+						}
+					} catch {}
+				}
+				if (joysticks == null) return;
+				int count = 0;
+				try
+				{
+					System.Reflection.PropertyInfo propCount = joysticks.GetType().GetProperty("Count");
+					if (propCount != null)
+					{
+						object cv = propCount.GetValue(joysticks, null);
+						if (cv is int) count = (int)cv;
+					}
+				} catch { count = 0; }
+				if (count <= targetIdx) return;
+				System.Reflection.MethodInfo getItem = null;
+				try { getItem = joysticks.GetType().GetMethod("get_Item", new System.Type[] { typeof(int) }); } catch { getItem = null; }
+				if (getItem == null) return;
+				object targetJoy = null;
+				object otherJoy = null;
+				try { targetJoy = getItem.Invoke(joysticks, new object[] { targetIdx }); } catch { targetJoy = null; }
+				try { if (count > otherIdx) otherJoy = getItem.Invoke(joysticks, new object[] { otherIdx }); } catch { otherJoy = null; }
+				bool shouldVibrate = false;
+				try { shouldVibrate = amp > 0.0001f && freq > 0.0001f; } catch { shouldVibrate = false; }
+				if ((object)otherJoy != null)
+				{
+					try
+					{
+						System.Reflection.MethodInfo stop = otherJoy.GetType().GetMethod("StopVibration");
+						if (stop != null) stop.Invoke(otherJoy, null);
+					} catch {}
+				}
+				if ((object)targetJoy != null)
+				{
+					try
+					{
+						System.Reflection.PropertyInfo propSup = targetJoy.GetType().GetProperty("supportsVibration");
+						bool sup = true;
+						if (propSup != null)
+						{
+							object sv = propSup.GetValue(targetJoy, null);
+							if (sv is bool) sup = (bool)sv;
+						}
+						if (sup && shouldVibrate)
+						{
+							System.Reflection.MethodInfo setV = targetJoy.GetType().GetMethod("SetVibration", new System.Type[] { typeof(float), typeof(float) });
+							if (setV != null) setV.Invoke(targetJoy, new object[] { num, num2 });
+						}
+						else
+						{
+							System.Reflection.MethodInfo stop2 = targetJoy.GetType().GetMethod("StopVibration");
+							if (stop2 != null) stop2.Invoke(targetJoy, null);
+						}
+					} catch {}
+				}
+				int extra = 2;
+				if (count > extra)
+				{
+					for (int i = extra; i < count; i++)
+					{
+						try
+						{
+							object joy = getItem.Invoke(joysticks, new object[] { i });
+							if (joy != null)
+							{
+								System.Reflection.MethodInfo stop3 = joy.GetType().GetMethod("StopVibration");
+								if (stop3 != null) stop3.Invoke(joy, null);
+							}
+						} catch {}
+					}
+				}
+			} catch {}
+		}
+	}
+
 	[HarmonyPatch(typeof(PlayerController), "IsAllowedToInteract")]
 	internal static class Patch_PlayerController_IsAllowedToInteract_P2Pole
 	{
