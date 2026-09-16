@@ -1,763 +1,1320 @@
-using System;
+﻿using System;
+using System.Collections;
 using System.Reflection;
-using UnityEngine;
 using HarmonyLib;
+using UnityEngine;
 
 namespace YonderMultiplayerMod.Core
 {
-    public static class P2FishingPatch
-    {
-        public static PlayerController CurrentFisher = null;
-        private static PlayerController _savedInstance = null;
-        private static bool _patched = false;
-        private static readonly object _lock = new object();
-        private static FieldInfo _instanceField = null;
+	public static class P2FishingPatch
+	{
+		public static PlayerController CurrentFisher = null;
 
-        public static void EnsurePatched()
-        {
-            try
-            {
-                lock (_lock)
-                {
-                    if (_patched) return;
-                    try
-                    {
-                        _instanceField = typeof(PlayerController).GetField("instance", BindingFlags.Public | BindingFlags.Static);
-                    }
-                    catch { _instanceField = null; }
-                    Harmony harmony = new Harmony("com.seuusuario.yondermultiplayer.p2fishing");
-                    try
-                    {
-                        harmony.PatchAll();
-                    }
-                    catch (Exception ex)
-                    {
-                        try { Debug.Log(string.Format("[YonderMultiplayerMod] P2FishingPatch PatchAll failed: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
-                        try { harmony.PatchAll(typeof(P2FishingPatch).Assembly); } catch { }
-                    }
-                    _patched = true;
-                    try { Debug.Log("[YonderMultiplayerMod] P2FishingPatch Harmony patches applied"); } catch { }
-                }
-            }
-            catch { }
-        }
+		private static PlayerController _savedInstance = null;
 
-        internal static bool IsP2Fisher(PlayerController pc)
-        {
-            try
-            {
-                if (ReferenceEquals(pc, null)) return false;
-                if (ReferenceEquals(CurrentFisher, null)) return false;
-                return ReferenceEquals(pc, CurrentFisher) && P2InputGuard.IsP2Instance(pc);
-            }
-            catch { return false; }
-        }
+		private static bool _patched = false;
 
-        internal static void SetFisher(PlayerController pc)
-        {
-            try { CurrentFisher = pc; } catch { }
-            try
-            {
-                string name = "null";
-                try { if (!ReferenceEquals(pc, null) && !ReferenceEquals(pc.gameObject, null)) name = pc.gameObject.name; } catch { }
-                Debug.Log(string.Format("[YonderMultiplayerMod] Fishing fisher set to {0} id={1}", name, ReferenceEquals(pc, null) ? 0 : pc.GetInstanceID()));
-            }
-            catch { }
-        }
+		private static readonly object _lock = new object();
 
-        internal static void ClearFisher()
-        {
-            try
-            {
-                if (!ReferenceEquals(CurrentFisher, null))
-                {
-                    Debug.Log(string.Format("[YonderMultiplayerMod] Fishing fisher cleared was {0}", CurrentFisher.GetInstanceID()));
-                }
-            }
-            catch { }
-            try { CurrentFisher = null; } catch { }
-            try { _savedInstance = null; } catch { }
-        }
+		private static FieldInfo _instanceField = null;
 
-        internal static bool IsFishingActive()
-        {
-            try
-            {
-                if (ReferenceEquals(GameController.instance, null)) return false;
-                return GameController.instance.HasActiveEventSequence(EventSequence.EventSequenceType.PLAYER_FISHING);
-            }
-            catch { return false; }
-        }
+		internal static bool _inEndCheck = false;
 
-        internal static bool TrySwapIn()
-        {
-            try
-            {
-                if (ReferenceEquals(CurrentFisher, null)) return false;
-                if (!IsFishingActive())
-                {
-                    ClearFisher();
-                    return false;
-                }
-                if (ReferenceEquals(_instanceField, null))
-                {
-                    try { _instanceField = typeof(PlayerController).GetField("instance", BindingFlags.Public | BindingFlags.Static); } catch { _instanceField = null; }
-                    if (ReferenceEquals(_instanceField, null)) return false;
-                }
-                PlayerController cur = null;
-                try { cur = (PlayerController)_instanceField.GetValue(null); } catch { cur = null; }
-                if (ReferenceEquals(cur, null))
-                {
-                    try { cur = PlayerRegistry.P1; } catch { cur = null; }
-                }
-                _savedInstance = cur;
-                if (ReferenceEquals(cur, CurrentFisher)) return false;
-                try { _instanceField.SetValue(null, CurrentFisher); } catch { return false; }
-                return true;
-            }
-            catch { return false; }
-        }
+		private static int _lastBreakFrame = -1;
 
-        internal static void TrySwapOut()
-        {
-            try
-            {
-                if (ReferenceEquals(_instanceField, null)) return;
-                PlayerController cur = null;
-                try { cur = (PlayerController)_instanceField.GetValue(null); } catch { cur = null; }
-                if (!ReferenceEquals(cur, CurrentFisher))
-                {
-                    _savedInstance = null;
-                    return;
-                }
-                PlayerController toRestore = _savedInstance;
-                if (ReferenceEquals(toRestore, null))
-                {
-                    try { toRestore = PlayerRegistry.P1; } catch { toRestore = null; }
-                }
-                if (!ReferenceEquals(toRestore, null))
-                {
-                    try { _instanceField.SetValue(null, toRestore); } catch { }
-                }
-                _savedInstance = null;
-                // if fishing ended, clear fisher
-                try { if (!IsFishingActive()) ClearFisher(); } catch { }
-            }
-            catch { }
-        }
-    }
+		private static string _lastBreakKey = "";
 
-    [HarmonyPatch(typeof(OBJ_WaterBody), "Interact")]
-    internal static class Patch_OBJWaterBody_Interact_Fishing
-    {
-        static bool Prefix(OBJ_WaterBody __instance, Actor targetActor, ref bool __result)
-        {
-            try
-            {
-                if (ReferenceEquals(targetActor, null)) return true;
-                if (targetActor.type != Actor.ActorType.PLAYER) return true;
-                PlayerController pc = targetActor as PlayerController;
-                if (ReferenceEquals(pc, null)) return true;
+		public static void EnsurePatched()
+		{
+			try
+			{
+				lock (_lock)
+				{
+					if (_patched)
+					{
+						return;
+					}
+					try
+					{
+						_instanceField = typeof(PlayerController).GetField("instance", BindingFlags.Static | BindingFlags.Public);
+					}
+					catch
+					{
+						_instanceField = null;
+					}
+					Harmony harmony = new Harmony("com.seuusuario.yondermultiplayer.p2fishing");
+					try
+					{
+						harmony.PatchAll();
+					}
+					catch (Exception ex)
+					{
+						try
+						{
+							Debug.Log("[YonderMultiplayerMod] P2FishingPatch PatchAll failed: " + ex.GetType().Name + ": " + ex.Message);
+						}
+						catch
+						{
+						}
+						try
+						{
+							harmony.PatchAll(typeof(P2FishingPatch).Assembly);
+						}
+						catch
+						{
+						}
+					}
+					_patched = true;
+					try
+					{
+						Debug.Log("[YonderMultiplayerMod] P2FishingPatch Harmony patches applied");
+					}
+					catch
+					{
+					}
+				}
+			}
+			catch
+			{
+			}
+		}
 
-                bool isP2 = false;
-                try { isP2 = P2InputGuard.IsP2Instance(pc); } catch { isP2 = false; }
+		internal static bool IsP2Fisher(PlayerController pc)
+		{
+			try
+			{
+				if ((object)pc == null)
+				{
+					return false;
+				}
+				if ((object)CurrentFisher == null)
+				{
+					return false;
+				}
+				return (object)pc == CurrentFisher && P2InputGuard.IsP2Instance(pc);
+			}
+			catch
+			{
+				return false;
+			}
+		}
 
-                // Fishing should work even if targetActor is null due to bGrounded hover; only require hasPole and not stasis
-                // Keep loose check: if player has a target and it's not this water, still allow if close (within fishing range)
-                // For now allow any water body when hasPole to ensure P2 can fish when prompt is visible
-                // (original strict check caused P2 can't fish when bGrounded false)
+		internal static void SetFisher(PlayerController pc)
+		{
+			try
+			{
+				CurrentFisher = pc;
+			}
+			catch
+			{
+			}
+			try
+			{
+				string arg = "null";
+				try
+				{
+					if ((object)pc != null && (object)pc.gameObject != null)
+					{
+						arg = pc.gameObject.name;
+					}
+				}
+				catch
+				{
+				}
+				Debug.Log(string.Format("[YonderMultiplayerMod] Fishing fisher set to {0} id={1}", arg, ((object)pc != null) ? pc.GetInstanceID() : 0));
+			}
+			catch
+			{
+			}
+		}
 
-                // For sequential, block if already fishing
-                bool already = false;
-                try { already = P2FishingPatch.IsFishingActive(); } catch { already = false; }
-                if (already)
-                {
-                    try { Debug.Log(string.Format("[YonderMultiplayerMod] Fishing blocked - already fishing fisher={0} attempt by {1} isP2={2}", ReferenceEquals(P2FishingPatch.CurrentFisher, null) ? 0 : P2FishingPatch.CurrentFisher.GetInstanceID(), pc.GetInstanceID(), isP2)); } catch { }
-                    __result = false;
-                    return false;
-                }
+		internal static void ClearFisher()
+		{
+			try
+			{
+				if ((object)CurrentFisher != null)
+				{
+					Debug.Log(string.Format("[YonderMultiplayerMod] Fishing fisher cleared was {0}", CurrentFisher.GetInstanceID()));
+				}
+			}
+			catch
+			{
+			}
+			try
+			{
+				CurrentFisher = null;
+			}
+			catch
+			{
+			}
+			try
+			{
+				_savedInstance = null;
+			}
+			catch
+			{
+			}
+		}
 
-                // Validate tool: fisher must have fishing pole selected
-                bool hasPoleSelected = false;
-                try { hasPoleSelected = pc.GetSelectedToolClass() == IngredientUsageClass.FISHINGPOLE; } catch { hasPoleSelected = false; }
-                if (!hasPoleSelected)
-                {
-                    // let vanilla handle: it will return false anyway due ToolRequirementCheck, but we prevent setting fisher
-                    return true;
-                }
+		internal static bool IsFishingActive()
+		{
+			try
+			{
+				if (GameController.instance == null)
+				{
+					return false;
+				}
+				return GameController.instance.HasActiveEventSequence(EventSequence.EventSequenceType.PLAYER_FISHING);
+			}
+			catch
+			{
+				return false;
+			}
+		}
 
-                // Fishing is West (X) only — South (A/Jump) must never trigger fishing, even when both have prompt
-                bool westDown = false;
-                try
-                {
-                    if (isP2)
-                    {
-                        try { if (Input.GetKey(KeyCode.Joystick2Button2)) westDown = true; } catch { }
-                        try { if (!westDown && Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) westDown = true; } catch { }
-                        // also check Rewired Joystick2 Button2
-                        try
-                        {
-                            Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
-                            if (!westDown && !ReferenceEquals(t, null))
-                            {
-                                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
-                                if (!ReferenceEquals(controllersProp, null))
-                                {
-                                    object controllersObj = controllersProp.GetValue(null, null);
-                                    if (!ReferenceEquals(controllersObj, null))
-                                    {
-                                        System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
-                                        object joysticks = null;
-                                        if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { }
-                                        if (!ReferenceEquals(joysticks, null))
-                                        {
-                                            System.Reflection.MethodInfo getItem = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
-                                            object joy2 = null;
-                                            if (!ReferenceEquals(getItem, null)) try { joy2 = getItem.Invoke(joysticks, new object[] { 1 }); } catch { }
-                                            if (!ReferenceEquals(joy2, null))
-                                            {
-                                                System.Reflection.MethodInfo getBtnDown = joy2.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
-                                                if (!ReferenceEquals(getBtnDown, null))
-                                                {
-                                                    object r = getBtnDown.Invoke(joy2, new object[] { 2 });
-                                                    if (r is bool && (bool)r) westDown = true;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        catch { }
-                    }
-                    else
-                    {
-                        try { if (Input.GetKey(KeyCode.Joystick1Button2)) westDown = true; } catch { }
-                        try { if (Input.GetKey(KeyCode.Joystick1Button1)) { /* East should not fish */ } } catch { }
-                        // P1 West via Rewired Player0 Button2 as fallback
-                        try
-                        {
-                            Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
-                            if (!westDown && !ReferenceEquals(t, null))
-                            {
-                                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
-                                if (!ReferenceEquals(controllersProp, null))
-                                {
-                                    object controllersObj = controllersProp.GetValue(null, null);
-                                    if (!ReferenceEquals(controllersObj, null))
-                                    {
-                                        System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
-                                        object joysticks = null;
-                                        if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { }
-                                        if (!ReferenceEquals(joysticks, null))
-                                        {
-                                            System.Reflection.MethodInfo getItem = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
-                                            object joy1 = null;
-                                            if (!ReferenceEquals(getItem, null)) try { joy1 = getItem.Invoke(joysticks, new object[] { 0 }); } catch { }
-                                            if (!ReferenceEquals(joy1, null))
-                                            {
-                                                System.Reflection.MethodInfo getBtnDown = joy1.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
-                                                if (!ReferenceEquals(getBtnDown, null))
-                                                {
-                                                    object r = getBtnDown.Invoke(joy1, new object[] { 2 });
-                                                    if (r is bool && (bool)r) westDown = true;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        catch { }
-                        // also allow keyboard E for P1
-                        try { if (!westDown && Input.GetKeyDown(KeyCode.E)) westDown = true; } catch { }
-                    }
-                }
-                catch { westDown = false; }
-                if (!westDown)
-                {
-                    // Not West — this Interact was triggered by Jump/South or other, do not start fishing
-                    __result = false;
-                    return false;
-                }
+		internal static bool TrySwapIn()
+		{
+			try
+			{
+				if ((object)CurrentFisher == null)
+				{
+					return false;
+				}
+				if (!IsFishingActive())
+				{
+					ClearFisher();
+					return false;
+				}
+				if (_instanceField == null)
+				{
+					try
+					{
+						_instanceField = typeof(PlayerController).GetField("instance", BindingFlags.Static | BindingFlags.Public);
+					}
+					catch
+					{
+						_instanceField = null;
+					}
+					if (_instanceField == null)
+					{
+						return false;
+					}
+				}
+				PlayerController playerController = null;
+				try
+				{
+					playerController = (PlayerController)_instanceField.GetValue(null);
+				}
+				catch
+				{
+					playerController = null;
+				}
+				if ((object)playerController == null)
+				{
+					try
+					{
+						playerController = PlayerRegistry.P1;
+					}
+					catch
+					{
+						playerController = null;
+					}
+				}
+				if ((object)playerController == CurrentFisher)
+				{
+					return false;
+				}
+				_savedInstance = playerController;
+				try
+				{
+					_instanceField.SetValue(null, CurrentFisher);
+				}
+				catch
+				{
+					return false;
+				}
+				return true;
+			}
+			catch
+			{
+				return false;
+			}
+		}
 
-                // Also ensure water body not in stasis (base CanInteract = !bStasis)
-                bool isStasis = false;
-                try
-                {
-                    FieldInfo fStasis = typeof(Actor).GetField("bStasis", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (!ReferenceEquals(fStasis, null))
-                    {
-                        object v = fStasis.GetValue(__instance);
-                        if (v is bool) isStasis = (bool)v;
-                    }
-                }
-                catch { isStasis = false; }
-                if (isStasis)
-                {
-                    return true;
-                }
+		internal static bool IsFishingEndPlayingWithQueue(PlayerController pc)
+		{
+			if (_inEndCheck)
+			{
+				return false;
+			}
+			try
+			{
+				if ((object)pc == null)
+				{
+					return false;
+				}
+				_inEndCheck = true;
+				Animation animation = null;
+				try
+				{
+					FieldInfo field = typeof(PlayerController).GetField("anim", BindingFlags.Instance | BindingFlags.NonPublic);
+					if (field != null)
+					{
+						animation = field.GetValue(pc) as Animation;
+					}
+					if ((object)animation == null)
+					{
+						try
+						{
+							animation = pc.GetComponentInChildren<Animation>();
+						}
+						catch
+						{
+							animation = null;
+						}
+					}
+				}
+				catch
+				{
+					animation = null;
+				}
+				if ((object)animation != null)
+				{
+					try
+					{
+						foreach (AnimationState item in animation)
+						{
+							if ((object)item == null)
+							{
+								continue;
+							}
+							string text = "";
+							try
+							{
+								text = item.name;
+							}
+							catch
+							{
+								text = "";
+							}
+							if (string.IsNullOrEmpty(text) || text.IndexOf("Fishing_End") < 0)
+							{
+								continue;
+							}
+							bool flag = false;
+							try
+							{
+								flag = item.enabled;
+							}
+							catch
+							{
+								flag = false;
+							}
+							float num = 0f;
+							try
+							{
+								num = item.weight;
+							}
+							catch
+							{
+								num = 0f;
+							}
+							if (flag && num > 0.01f)
+							{
+								bool flag2 = false;
+								try
+								{
+									flag2 = animation.IsPlaying(text);
+								}
+								catch
+								{
+									flag2 = false;
+								}
+								if (flag2)
+								{
+									return true;
+								}
+							}
+						}
+					}
+					catch
+					{
+					}
+				}
+			}
+			catch
+			{
+			}
+			finally
+			{
+				try
+				{
+					_inEndCheck = false;
+				}
+				catch
+				{
+				}
+			}
+			return false;
+		}
 
-                // Ensure held tool visual is up to date for P2 (bobber needs attached pole)
-                try { if (isP2) pc.UpdateHeldTool(); } catch { }
-                try
-                {
-                    if (isP2)
-                    {
-                        // Force re-select fishing pole to ensure bobber attach point is valid
-                        IngredientTypes curTool = IngredientTypes.NONE;
-                        try { curTool = pc.GetSelectedToolType(); } catch { curTool = IngredientTypes.NONE; }
-                        if (curTool == IngredientTypes.FISHING_POLE)
-                        {
-                            try { pc.SelectToolByType(IngredientTypes.FISHING_POLE); } catch { }
-                            try { pc.UpdateHeldTool(); } catch { }
-                        }
-                    }
-                }
-                catch { }
+		internal static void LogStep(string stepName, Event_PlayerFishing epf)
+		{
+			try
+			{
+				bool flag = false;
+				try
+				{
+					flag = (object)CurrentFisher != null && P2InputGuard.IsP2Instance(CurrentFisher);
+				}
+				catch
+				{
+					flag = false;
+				}
+				string text = "null";
+				try
+				{
+					if ((object)CurrentFisher != null && (object)CurrentFisher.gameObject != null)
+					{
+						text = CurrentFisher.gameObject.name;
+					}
+				}
+				catch
+				{
+					text = "exc";
+				}
+				int num = 0;
+				try
+				{
+					if ((object)CurrentFisher != null)
+					{
+						num = CurrentFisher.GetInstanceID();
+					}
+				}
+				catch
+				{
+					num = 0;
+				}
+				bool flag2 = false;
+				try
+				{
+					flag2 = IsFishingActive();
+				}
+				catch
+				{
+					flag2 = false;
+				}
+				string text2 = "";
+				try
+				{
+					if (GameController.instance != null)
+					{
+						text2 = GameController.instance.GetGamePhase().ToString();
+					}
+				}
+				catch
+				{
+					text2 = "exc";
+				}
+				string text3 = "na";
+				try
+				{
+					if ((object)epf != null && epf.sequenceStep != null)
+					{
+						text3 = string.Format("curStep={0} max={1} timer={2:F2} hold={3} finished={4} firstTick={5}", epf.sequenceStep.GetCurrentStepNum(), epf.sequenceStep.GetMaxStepNum(), epf.sequenceStep.StepTimer, "?", epf.sequenceStep.IsFinished(), epf.sequenceStep.IsFirstTick());
+					}
+				}
+				catch
+				{
+					text3 = "exc";
+				}
+				bool flag3 = false;
+				bool flag4 = false;
+				bool flag5 = false;
+				bool flag6 = false;
+				bool flag7 = false;
+				string text4 = "na";
+				string text5 = "null";
+				float num2 = -999f;
+				float num3 = -999f;
+				int num4 = -1;
+				string text6 = "null";
+				string text7 = "null";
+				string text8 = "null";
+				try
+				{
+					if ((object)epf != null)
+					{
+						FieldInfo field = typeof(Event_PlayerFishing).GetField("bFishHooked", BindingFlags.Instance | BindingFlags.NonPublic);
+						FieldInfo field2 = typeof(Event_PlayerFishing).GetField("bFishStaminaWeary", BindingFlags.Instance | BindingFlags.NonPublic);
+						FieldInfo field3 = typeof(Event_PlayerFishing).GetField("bStop", BindingFlags.Instance | BindingFlags.NonPublic);
+						FieldInfo field4 = typeof(Event_PlayerFishing).GetField("bReturnFromPopup", BindingFlags.Instance | BindingFlags.NonPublic);
+						FieldInfo field5 = typeof(Event_PlayerFishing).GetField("bFishIsFighting", BindingFlags.Instance | BindingFlags.NonPublic);
+						FieldInfo field6 = typeof(Event_PlayerFishing).GetField("harvestFishType", BindingFlags.Instance | BindingFlags.NonPublic);
+						FieldInfo field7 = typeof(Event_PlayerFishing).GetField("engagedActor", BindingFlags.Instance | BindingFlags.NonPublic);
+						FieldInfo field8 = typeof(Event_PlayerFishing).GetField("castTimer", BindingFlags.Instance | BindingFlags.NonPublic);
+						FieldInfo field9 = typeof(Event_PlayerFishing).GetField("staminaLife", BindingFlags.Instance | BindingFlags.NonPublic);
+						FieldInfo field10 = typeof(Event_PlayerFishing).GetField("fishPool", BindingFlags.Instance | BindingFlags.NonPublic);
+						FieldInfo field11 = typeof(Event_PlayerFishing).GetField("OnFishingStarted", BindingFlags.Instance | BindingFlags.Public);
+						FieldInfo field12 = typeof(Event_PlayerFishing).GetField("OnFishingEnded", BindingFlags.Instance | BindingFlags.Public);
+						FieldInfo field13 = typeof(Event_PlayerFishing).GetField("OnCaughtFish", BindingFlags.Instance | BindingFlags.Public);
+						if (field != null)
+						{
+							try
+							{
+								flag3 = (bool)field.GetValue(epf);
+							}
+							catch
+							{
+							}
+						}
+						if (field2 != null)
+						{
+							try
+							{
+								flag4 = (bool)field2.GetValue(epf);
+							}
+							catch
+							{
+							}
+						}
+						if (field3 != null)
+						{
+							try
+							{
+								flag5 = (bool)field3.GetValue(epf);
+							}
+							catch
+							{
+							}
+						}
+						if (field4 != null)
+						{
+							try
+							{
+								flag6 = (bool)field4.GetValue(epf);
+							}
+							catch
+							{
+							}
+						}
+						if (field5 != null)
+						{
+							try
+							{
+								flag7 = (bool)field5.GetValue(epf);
+							}
+							catch
+							{
+							}
+						}
+						if (field6 != null)
+						{
+							try
+							{
+								text4 = field6.GetValue(epf).ToString();
+							}
+							catch
+							{
+								text4 = "exc";
+							}
+						}
+						if (field7 != null)
+						{
+							try
+							{
+								object value = field7.GetValue(epf);
+								text5 = ((value == null) ? "null" : (value.GetType().Name + ":" + value.ToString()));
+								if (value is Actor)
+								{
+									try
+									{
+										text5 = ((Actor)value).type.ToString();
+									}
+									catch
+									{
+									}
+								}
+							}
+							catch
+							{
+								text5 = "exc";
+							}
+						}
+						if (field8 != null)
+						{
+							try
+							{
+								num2 = (float)field8.GetValue(epf);
+							}
+							catch
+							{
+								num2 = -999f;
+							}
+						}
+						if (field9 != null)
+						{
+							try
+							{
+								num3 = (float)field9.GetValue(epf);
+							}
+							catch
+							{
+								num3 = -999f;
+							}
+						}
+						if (field10 != null)
+						{
+							try
+							{
+								object value2 = field10.GetValue(epf);
+								if (value2 is IList)
+								{
+									num4 = ((IList)value2).Count;
+								}
+								else if (value2 == null)
+								{
+									num4 = -1;
+								}
+							}
+							catch
+							{
+								num4 = -999;
+							}
+						}
+						if (field11 != null)
+						{
+							try
+							{
+								text6 = ((field11.GetValue(epf) == null) ? "null" : "set");
+							}
+							catch
+							{
+								text6 = "exc";
+							}
+						}
+						if (field12 != null)
+						{
+							try
+							{
+								text7 = ((field12.GetValue(epf) == null) ? "null" : "set");
+							}
+							catch
+							{
+								text7 = "exc";
+							}
+						}
+						if (field13 != null)
+						{
+							try
+							{
+								text8 = ((field13.GetValue(epf) == null) ? "null" : "set");
+							}
+							catch
+							{
+								text8 = "exc";
+							}
+						}
+					}
+				}
+				catch
+				{
+				}
+				Debug.Log(string.Format("[P2FishingStep] {0} cur={1} id={2} isP2={3} active={4} phase={5} {6} bHooked={7} bWeary={8} bFighting={9} bStop={10} bReturn={11} castT={12:F2} stamina={13:F2} pool={14} harvest={15} engaged={16} OnStarted={17} OnEnded={18} OnCaught={19}", stepName, text, num, flag, flag2, text2, text3, flag3, flag4, flag7, flag5, flag6, num2, num3, num4, text4, text5, text6, text7, text8));
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					Debug.Log("[P2FishingStep] " + stepName + " log exc: " + ex.GetType().Name + ": " + ex.Message);
+				}
+				catch
+				{
+				}
+			}
+		}
 
-                Vector3 fishingPos = Vector3.zero;
-                try { fishingPos = pc.GetFishingPos(); } catch { fishingPos = pc.GetPos(); }
+		internal static bool ShouldLogBreak(string key)
+		{
+			try
+			{
+				int frameCount = Time.frameCount;
+				if (frameCount == _lastBreakFrame && _lastBreakKey == key)
+				{
+					return false;
+				}
+				_lastBreakFrame = frameCount;
+				_lastBreakKey = key;
+				return true;
+			}
+			catch
+			{
+				return true;
+			}
+		}
 
-                // Final bobber sanity before starting — if still null for P2, try to recover and abort if not recoverable
-                if (isP2)
-                {
-                    Transform testBob = null;
-                    try { testBob = pc.GetFishingToolBobber(); } catch { testBob = null; }
-                    if (ReferenceEquals(testBob, null))
-                    {
-                        try { Debug.Log("[YonderMultiplayerMod] P2 bobber still null before fishing, aborting to avoid NRE"); } catch { }
-                        __result = false;
-                        return false;
-                    }
-                }
+		internal static void TrySwapOut()
+		{
+			try
+			{
+				if (_instanceField == null)
+				{
+					return;
+				}
+				PlayerController playerController = null;
+				try
+				{
+					playerController = (PlayerController)_instanceField.GetValue(null);
+				}
+				catch
+				{
+					playerController = null;
+				}
+				if ((object)playerController != CurrentFisher)
+				{
+					_savedInstance = null;
+					return;
+				}
+				try
+				{
+					if ((object)CurrentFisher != null && P2InputGuard.IsP2Instance(CurrentFisher))
+					{
+						bool flag = false;
+						try
+						{
+							if (GameController.instance != null)
+							{
+								object obj2 = null;
+								try
+								{
+									obj2 = GameController.instance.GetGamePhase();
+								}
+								catch
+								{
+									obj2 = null;
+								}
+								string text = "";
+								try
+								{
+									if (obj2 != null)
+									{
+										text = obj2.ToString();
+									}
+								}
+								catch
+								{
+									text = "";
+								}
+								if (text == "POPUP")
+								{
+									flag = true;
+								}
+							}
+						}
+						catch
+						{
+							flag = false;
+						}
+						if (flag)
+						{
+							Event_PlayerFishing event_PlayerFishing = null;
+							try
+							{
+								event_PlayerFishing = GameController.instance.GetRegisteredEventSequence(EventSequence.EventSequenceType.PLAYER_FISHING) as Event_PlayerFishing;
+							}
+							catch
+							{
+								event_PlayerFishing = null;
+							}
+							if ((object)event_PlayerFishing != null)
+							{
+								FieldInfo field = typeof(Event_PlayerFishing).GetField("bReturnFromPopup", BindingFlags.Instance | BindingFlags.NonPublic);
+								bool flag2 = true;
+								try
+								{
+									if (field != null)
+									{
+										flag2 = (bool)field.GetValue(event_PlayerFishing);
+									}
+								}
+								catch
+								{
+									flag2 = true;
+								}
+								if (!flag2)
+								{
+									return;
+								}
+							}
+						}
+					}
+				}
+				catch
+				{
+				}
+				PlayerController playerController2 = _savedInstance;
+				if ((object)playerController2 == null)
+				{
+					try
+					{
+						playerController2 = PlayerRegistry.P1;
+					}
+					catch
+					{
+						playerController2 = null;
+					}
+				}
+				if ((object)playerController2 != null)
+				{
+					try
+					{
+						_instanceField.SetValue(null, playerController2);
+					}
+					catch
+					{
+					}
+				}
+				_savedInstance = null;
+				try
+				{
+					if (!IsFishingActive())
+					{
+						ClearFisher();
+					}
+				}
+				catch
+				{
+				}
+			}
+			catch
+			{
+			}
+		}
+	}
+	[HarmonyPatch(typeof(OBJ_WaterBody), "Interact")]
+	internal static class Patch_OBJWaterBody_Interact_Fishing
+	{
+		static bool Prefix(OBJ_WaterBody __instance, Actor targetActor, ref bool __result)
+		{
+			try
+			{
+				if ((object)__instance == null) return true;
+				if ((object)targetActor == null) return true;
+				if (targetActor.type != Actor.ActorType.PLAYER) return true;
+				bool isFishing = false;
+				try { isFishing = P2FishingPatch.IsFishingActive(); } catch { isFishing = false; }
+				if (isFishing)
+				{
+					__result = false;
+					return false;
+				}
+				bool p2West = false;
+				bool p1West = false;
+				try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) p2West = true; } catch {}
+				try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) p2West = true; } catch {}
+				try { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) p1West = true; } catch {}
+				try { if (Input.GetKeyDown(KeyCode.E)) p1West = true; } catch {}
+				PlayerController fisher = null;
+				if (p2West)
+				{
+					try { fisher = PlayerRegistry.P2; } catch { fisher = null; }
+					if ((object)fisher == null)
+					{
+						try { if (P2InputGuard.IsP2Instance(targetActor as PlayerController)) fisher = targetActor as PlayerController; } catch {}
+					}
+					if ((object)fisher == null)
+					{
+						try { fisher = targetActor as PlayerController; if ((object)fisher != null && !P2InputGuard.IsP2Instance(fisher)) fisher = null; } catch {}
+					}
+				}
+				else if (p1West)
+				{
+					try { fisher = PlayerRegistry.P1; } catch { fisher = null; }
+					if ((object)fisher == null) fisher = targetActor as PlayerController;
+				}
+				if ((object)fisher == null) return true;
+				bool hasPole = false;
+				try { hasPole = fisher.HasToolType(IngredientUsageClass.FISHINGPOLE); } catch { hasPole = false; }
+				if (!hasPole)
+				{
+					try { if (fisher.GetSelectedToolClass() == IngredientUsageClass.FISHINGPOLE) hasPole = true; } catch {}
+				}
+				if (!hasPole)
+				{
+					__result = false;
+					return false;
+				}
+				try { P2FishingPatch.SetFisher(fisher); } catch {}
+				Vector3 pos = Vector3.zero;
+				try { pos = fisher.GetFishingPos(); } catch
+				{
+					try { pos = __instance.transform.position; } catch {}
+				}
+				try
+				{
+					if ((object)GameController.instance != null)
+					{
+						GameController.instance.Action_PlayerFishing(__instance as Actor, pos);
+					}
+				} catch {}
+				__result = true;
+				return false;
+			}
+			catch
+			{
+				return true;
+			}
+		}
+	}
 
-                // Set fisher before calling Action_PlayerFishing
-                try { P2FishingPatch.SetFisher(pc); } catch { }
+	[HarmonyPatch(typeof(GameController), "Action_PlayerFishing")]
+	internal static class Patch_GameController_Action_PlayerFishing_SeqGuard
+	{
+		static bool Prefix(GameController __instance, Actor engagedActor, Vector3 pos)
+		{
+			try
+			{
+				bool active = false;
+				try { active = P2FishingPatch.IsFishingActive(); } catch { active = false; }
+				if (active) return false;
+				if ((object)P2FishingPatch.CurrentFisher == null)
+				{
+					try
+					{
+						PlayerController p1 = PlayerRegistry.P1;
+						if ((object)p1 != null) P2FishingPatch.SetFisher(p1);
+					} catch {}
+				}
+			} catch {}
+			return true;
+		}
+	}
 
-                try
-                {
-                    if (!ReferenceEquals(GameController.instance, null))
-                    {
-                        GameController.instance.Action_PlayerFishing(__instance, fishingPos);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    try { Debug.Log(string.Format("[YonderMultiplayerMod] P2Fishing Interact Action_PlayerFishing failed: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
-                    try { P2FishingPatch.ClearFisher(); } catch { }
-                }
+	[HarmonyPatch(typeof(EventSequence), "TickSequence")]
+	internal static class Patch_EventSequence_TickSequence_FishingSwap
+	{
+		static void Prefix(EventSequence __instance)
+		{
+			try
+			{
+				if ((object)__instance == null) return;
+				if (__instance.type != EventSequence.EventSequenceType.PLAYER_FISHING) return;
+				P2FishingPatch.TrySwapIn();
+			} catch {}
+		}
+		static void Postfix(EventSequence __instance)
+		{
+			try
+			{
+				if ((object)__instance == null) return;
+				if (__instance.type != EventSequence.EventSequenceType.PLAYER_FISHING) return;
+				P2FishingPatch.TrySwapOut();
+			} catch {}
+		}
+	}
 
-                __result = true;
-                return false;
-            }
-            catch (Exception ex)
-            {
-                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2Fishing Interact prefix error: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
-                return true;
-            }
-        }
-    }
+	[HarmonyPatch(typeof(EventSequence), "EndEvent")]
+	internal static class Patch_EventSequence_EndEvent_FishingClear
+	{
+		static void Postfix(EventSequence __instance)
+		{
+			try
+			{
+				if ((object)__instance == null) return;
+				if (__instance.type != EventSequence.EventSequenceType.PLAYER_FISHING) return;
+				P2FishingPatch.ClearFisher();
+			} catch {}
+		}
+	}
 
-    [HarmonyPatch(typeof(GameController), "Action_PlayerFishing")]
-    internal static class Patch_GameController_Action_PlayerFishing_SeqGuard
-    {
-        static bool Prefix(Actor engagedActor, Vector3 pos)
-        {
-            try
-            {
-                bool already = false;
-                try { already = P2FishingPatch.IsFishingActive(); } catch { already = false; }
-                if (already)
-                {
-                    try { Debug.Log("[YonderMultiplayerMod] Fishing blocked in Action_PlayerFishing - already active"); } catch { }
-                    return false;
-                }
-                // If fisher not set (P1 vanilla path that bypassed OBJ_WaterBody patch), set to P1
-                if (ReferenceEquals(P2FishingPatch.CurrentFisher, null))
-                {
-                    try
-                    {
-                        PlayerController p1 = PlayerRegistry.P1;
-                        if (!ReferenceEquals(p1, null))
-                        {
-                            P2FishingPatch.SetFisher(p1);
-                        }
-                    }
-                    catch { }
-                }
-            }
-            catch { }
-            return true;
-        }
-    }
+	[HarmonyPatch(typeof(Event_PlayerFishing), "SequenceStep5")]
+	internal static class Patch_Event_PlayerFishing_SequenceStep5_Fisher
+	{
+		private static FieldInfo _bReturnField = null;
+		private static bool _fieldTried = false;
+		private static void EnsureField()
+		{
+			if (_fieldTried) return;
+			_fieldTried = true;
+			try { _bReturnField = typeof(Event_PlayerFishing).GetField("bReturnFromPopup", BindingFlags.Instance | BindingFlags.NonPublic); } catch { _bReturnField = null; }
+		}
+		static void Prefix(Event_PlayerFishing __instance)
+		{
+			try
+			{
+				EnsureField();
+				P2FishingPatch.TrySwapIn();
+				try
+				{
+					if ((object)P2FishingPatch.CurrentFisher != null && P2InputGuard.IsP2Instance(P2FishingPatch.CurrentFisher))
+					{
+						bool stuck = false;
+						bool current = true;
+						try
+						{
+							if (_bReturnField != null && (object)__instance != null)
+							{
+								object v = _bReturnField.GetValue(__instance);
+								if (v is bool) { current = (bool)v; if (!current) stuck = true; }
+							}
+						} catch { stuck = false; }
+						if (stuck)
+						{
+							bool p2Press = false;
+							try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) p2Press = true; } catch {}
+							try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) p2Press = true; } catch {}
+							try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) p2Press = true; } catch {}
+							try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.JumpDown()) p2Press = true; } catch {}
+							if (p2Press)
+							{
+								try { if (_bReturnField != null) _bReturnField.SetValue(__instance, true); } catch {}
+							}
+						}
+					}
+				} catch {}
+			} catch {}
+		}
+		static void Postfix(Event_PlayerFishing __instance)
+		{
+			try { P2FishingPatch.TrySwapOut(); } catch {}
+		}
+	}
 
-    [HarmonyPatch(typeof(EventSequence), "TickSequence")]
-    internal static class Patch_EventSequence_TickSequence_FishingSwap
-    {
-        static void Prefix(EventSequence __instance)
-        {
-            try
-            {
-                if (ReferenceEquals(__instance, null)) return;
-                if (__instance.type != EventSequence.EventSequenceType.PLAYER_FISHING) return;
-                if (ReferenceEquals(P2FishingPatch.CurrentFisher, null)) return;
-                P2FishingPatch.TrySwapIn();
-            }
-            catch { }
-        }
-        static void Postfix(EventSequence __instance)
-        {
-            try
-            {
-                if (ReferenceEquals(__instance, null)) return;
-                if (__instance.type != EventSequence.EventSequenceType.PLAYER_FISHING) return;
-                P2FishingPatch.TrySwapOut();
-            }
-            catch { }
-        }
-    }
+	[HarmonyPatch(typeof(PlayerController), "HasCompletedQuest")]
+	internal static class Patch_PlayerController_HasCompletedQuest_Guard
+	{
+		static bool Prefix(PlayerController __instance, QuestType questType, ref bool __result)
+		{
+			try
+			{
+				int idx = (int)questType;
+				if (idx < 0 || idx >= 111) { __result = false; return false; }
+				if ((object)__instance == null)
+				{
+					try
+					{
+						PlayerController p1 = PlayerRegistry.P1;
+						if ((object)p1 != null) { __result = p1.HasCompletedQuest(questType); return false; }
+					} catch {}
+					__result = false; return false;
+				}
+				FieldInfo f = null;
+				try { f = typeof(PlayerController).GetField("quests", BindingFlags.Instance | BindingFlags.NonPublic); } catch { f = null; }
+				if (f == null) { __result = false; return false; }
+				Quest[] arr = null;
+				try { arr = f.GetValue(__instance) as Quest[]; } catch { arr = null; }
+				if (arr == null)
+				{
+					try { if (P2InputGuard.IsP2Instance(__instance)) { PlayerController p1b = PlayerRegistry.P1; if ((object)p1b != null) { __result = p1b.HasCompletedQuest(questType); return false; } } } catch {}
+					__result = false; return false;
+				}
+				if (idx >= arr.Length) { __result = false; return false; }
+				return true;
+			} catch { __result = false; return false; }
+		}
+	}
 
-    [HarmonyPatch(typeof(EventSequence), "EndEvent")]
-    internal static class Patch_EventSequence_EndEvent_FishingClear
-    {
-        static void Postfix(EventSequence __instance)
-        {
-            try
-            {
-                if (ReferenceEquals(__instance, null)) return;
-                if (__instance.type != EventSequence.EventSequenceType.PLAYER_FISHING) return;
-                P2FishingPatch.ClearFisher();
-            }
-            catch { }
-        }
-    }
+	[HarmonyPatch(typeof(PlayerController), "HasQuestInQuestLog")]
+	internal static class Patch_PlayerController_HasQuestInQuestLog_Guard
+	{
+		static bool Prefix(PlayerController __instance, QuestType questType, ref bool __result)
+		{
+			try
+			{
+				int idx = (int)questType;
+				if (idx < 0 || idx >= 111) { __result = false; return false; }
+				if ((object)__instance == null)
+				{
+					try
+					{
+						PlayerController p1 = PlayerRegistry.P1;
+						if ((object)p1 != null) { __result = p1.HasQuestInQuestLog(questType); return false; }
+					} catch {}
+					__result = false; return false;
+				}
+				FieldInfo f = null;
+				try { f = typeof(PlayerController).GetField("quests", BindingFlags.Instance | BindingFlags.NonPublic); } catch { f = null; }
+				if (f == null) { __result = false; return false; }
+				Quest[] arr = null;
+				try { arr = f.GetValue(__instance) as Quest[]; } catch { arr = null; }
+				if (arr == null)
+				{
+					try { if (P2InputGuard.IsP2Instance(__instance)) { PlayerController p1b = PlayerRegistry.P1; if ((object)p1b != null) { __result = p1b.HasQuestInQuestLog(questType); return false; } } } catch {}
+					__result = false; return false;
+				}
+				if (idx >= arr.Length) { __result = false; return false; }
+				return true;
+			} catch { __result = false; return false; }
+		}
+	}
 
-    [HarmonyPatch(typeof(OBJ_WaterBody), "AttemptHarvest")]
-    internal static class Patch_OBJWaterBody_AttemptHarvest_FisherInv
-    {
-        static bool Prefix(OBJ_WaterBody __instance, IngredientTypes fishType)
-        {
-            try
-            {
-                if (ReferenceEquals(P2FishingPatch.CurrentFisher, null)) return true;
-                PlayerController fisher = P2FishingPatch.CurrentFisher;
-                if (ReferenceEquals(fisher, null)) return true;
-                // only redirect if fisher is P2 (P1 can go vanilla)
-                bool isP2 = false;
-                try { isP2 = P2InputGuard.IsP2Instance(fisher); } catch { isP2 = false; }
-                if (!isP2) return true;
-                try { fisher.AddItem(fishType, true); } catch { }
-                try { SoundController.instance.Play_RandomPickupSound(); } catch { }
-                // replicate consumed logic from original without giving to P1
-                try
-                {
-                    FieldInfo fUses = typeof(OBJ_WaterBody).GetField("currentNumberOfUses", BindingFlags.NonPublic | BindingFlags.Instance);
-                    FieldInfo fConsumed = typeof(OBJ_WaterBody).GetField("bConsumed", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    FieldInfo fConsumedTime = typeof(OBJ_WaterBody).GetField("consumedTime", BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (!ReferenceEquals(fUses, null))
-                    {
-                        int uses = 0;
-                        try { uses = (int)fUses.GetValue(__instance); } catch { uses = 0; }
-                        uses--;
-                        try { fUses.SetValue(__instance, uses); } catch { }
-                        if (uses <= 0)
-                        {
-                            try { if (!ReferenceEquals(fConsumed, null)) fConsumed.SetValue(__instance, true); } catch { }
-                            try { if (!ReferenceEquals(fConsumedTime, null)) fConsumedTime.SetValue(__instance, TimeController.instance.GetGameTime()); } catch { }
-                        }
-                    }
-                }
-                catch { }
-                return false;
-            }
-            catch { return true; }
-        }
-    }
+	[HarmonyPatch(typeof(PlayerController), "HasActiveQuestType")]
+	internal static class Patch_PlayerController_HasActiveQuestType_Guard
+	{
+		static bool Prefix(PlayerController __instance, QuestType questType, ref bool __result)
+		{
+			try
+			{
+				int idx = (int)questType;
+				if (idx < 0 || idx >= 111) { __result = false; return false; }
+				if ((object)__instance == null)
+				{
+					try
+					{
+						PlayerController p1 = PlayerRegistry.P1;
+						if ((object)p1 != null) { __result = p1.HasActiveQuestType(questType); return false; }
+					} catch {}
+					__result = false; return false;
+				}
+				FieldInfo f = null;
+				try { f = typeof(PlayerController).GetField("quests", BindingFlags.Instance | BindingFlags.NonPublic); } catch { f = null; }
+				if (f == null) { __result = false; return false; }
+				Quest[] arr = null;
+				try { arr = f.GetValue(__instance) as Quest[]; } catch { arr = null; }
+				if (arr == null)
+				{
+					try { if (P2InputGuard.IsP2Instance(__instance)) { PlayerController p1b = PlayerRegistry.P1; if ((object)p1b != null) { __result = p1b.HasActiveQuestType(questType); return false; } } } catch {}
+					__result = false; return false;
+				}
+				if (idx >= arr.Length) { __result = false; return false; }
+				return true;
+			} catch { __result = false; return false; }
+		}
+	}
 
-    [HarmonyPatch(typeof(InputController), "PollInput_FishingMoveX")]
-    internal static class Patch_InputController_FishingMoveX_Fisher
-    {
-        static bool Prefix(ref float __result)
-        {
-            try
-            {
-                if (ReferenceEquals(P2FishingPatch.CurrentFisher, null)) return true;
-                bool isP2 = false;
-                try { isP2 = P2InputGuard.IsP2Instance(P2FishingPatch.CurrentFisher); } catch { isP2 = false; }
-                if (!isP2) return true;
-                float mx = 0f;
-                try
-                {
-                    if (!ReferenceEquals(Plugin.P2SourceStatic, null))
-                    {
-                        mx = Plugin.P2SourceStatic.MoveX();
-                    }
-                    else
-                    {
-                        IInputSource s = null;
-                        try { s = P2FishingPatch.CurrentFisher.GetComponent<YonderMultiplayerMod.Core.CoopPlayer>() as IInputSource; } catch { }
-                    }
-                }
-                catch { mx = 0f; }
-                // also add Rewired direct if source zero? Source already handles Rewired.
-                // Clamp
-                try { mx = Mathf.Clamp(mx, -1f, 1f); } catch { }
-                __result = mx;
-                return false;
-            }
-            catch { return true; }
-        }
-    }
+	[HarmonyPatch(typeof(Event_PlayerFishing), "SequenceStep1")]
+	internal static class Patch_Event_PlayerFishing_Step1_Guard
+	{
+		static bool Prefix(Event_PlayerFishing __instance)
+		{
+			try
+			{
+				if ((object)P2FishingPatch.CurrentFisher == null) return true;
+				Transform bob = null;
+				Transform attach = null;
+				try { bob = P2FishingPatch.CurrentFisher.GetFishingToolBobber(); } catch { bob = null; }
+				try { attach = P2FishingPatch.CurrentFisher.GetFishingBobberAttachPoint(); } catch { attach = null; }
+				if ((object)bob == null || (object)attach == null)
+				{
+					try { P2FishingPatch.CurrentFisher.UpdateHeldTool(); } catch {}
+					try { bob = P2FishingPatch.CurrentFisher.GetFishingToolBobber(); } catch { bob = null; }
+					try { attach = P2FishingPatch.CurrentFisher.GetFishingBobberAttachPoint(); } catch { attach = null; }
+					if ((object)bob == null || (object)attach == null)
+					{
+						try { __instance.Stop(); } catch {}
+						try { __instance.sequenceStep.Hold(true); } catch {}
+						return false;
+					}
+				}
+			} catch {}
+			return true;
+		}
+	}
 
-    [HarmonyPatch(typeof(InputController), "PollInput_FishingMoveY")]
-    internal static class Patch_InputController_FishingMoveY_Fisher
-    {
-        static bool Prefix(ref float __result)
-        {
-            try
-            {
-                if (ReferenceEquals(P2FishingPatch.CurrentFisher, null)) return true;
-                bool isP2 = false;
-                try { isP2 = P2InputGuard.IsP2Instance(P2FishingPatch.CurrentFisher); } catch { isP2 = false; }
-                if (!isP2) return true;
-                float my = 0f;
-                try
-                {
-                    if (!ReferenceEquals(Plugin.P2SourceStatic, null))
-                    {
-                        my = Plugin.P2SourceStatic.MoveY();
-                    }
-                }
-                catch { my = 0f; }
-                try { my = Mathf.Clamp(my, -1f, 1f); } catch { }
-                __result = my;
-                return false;
-            }
-            catch { return true; }
-        }
-    }
+	[HarmonyPatch(typeof(Event_PlayerFishing), "SequenceStep2")]
+	internal static class Patch_Event_PlayerFishing_Step2_Guard
+	{
+		static bool Prefix(Event_PlayerFishing __instance)
+		{
+			try
+			{
+				if ((object)P2FishingPatch.CurrentFisher == null) return true;
+				FieldInfo fBobber = typeof(Event_PlayerFishing).GetField("bobberTransform", BindingFlags.Instance | BindingFlags.NonPublic);
+				Transform bob = null;
+				if (fBobber != null)
+				{
+					try { bob = fBobber.GetValue(__instance) as Transform; } catch { bob = null; }
+				}
+				if ((object)bob == null)
+				{
+					try { bob = P2FishingPatch.CurrentFisher.GetFishingToolBobber(); } catch { bob = null; }
+				}
+				if ((object)bob == null)
+				{
+					try { __instance.Stop(); } catch {}
+					try { __instance.sequenceStep.Hold(false); } catch {}
+					return false;
+				}
+			} catch {}
+			return true;
+		}
+	}
 
-    [HarmonyPatch(typeof(InputController), "PollInput_MenuBack")]
-    internal static class Patch_InputController_MenuBack_AnyFisherCancel
-    {
-        static void Postfix(ref bool __result)
-        {
-            try
-            {
-                if (__result) return;
-                if (!P2FishingPatch.IsFishingActive()) return;
-                if (ReferenceEquals(P2FishingPatch.CurrentFisher, null)) return;
-                // Any fisher can cancel: check P2 input (Joystick2Button1) and P1 (Joystick1Button1/Esc) via Plugin sources
-                bool p2Cancel = false;
-                bool p1Cancel = false;
-                try
-                {
-                    if (!ReferenceEquals(Plugin.P2SourceStatic, null))
-                    {
-                        // InteractDown maps to Joystick2Button1 for P2, which is Cancel in fishing
-                        // Also check direct key
-                        if (Plugin.P2SourceStatic.InteractDown()) p2Cancel = true;
-                        // direct fallback for robustness
-                        try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) p2Cancel = true; } catch { }
-                        try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) p2Cancel = true; } catch { }
-                    }
-                }
-                catch { }
-                try
-                {
-                    if (!ReferenceEquals(Plugin.P1SourceStatic, null))
-                    {
-                        try { if (Input.GetKeyDown(KeyCode.Joystick1Button1)) p1Cancel = true; } catch { }
-                        try { if (Input.GetKeyDown(KeyCode.Escape)) p1Cancel = true; } catch { }
-                        try { if (Input.GetKeyDown(KeyCode.Joystick1Button0)) p1Cancel = true; } catch { }
-                    }
-                }
-                catch { }
-                if (p2Cancel || p1Cancel)
-                {
-                    __result = true;
-                    try { Debug.Log(string.Format("[YonderMultiplayerMod] Fishing cancel by {0}", p2Cancel ? "P2" : "P1")); } catch { }
-                }
-            }
-            catch { }
-        }
-    }
+	[HarmonyPatch(typeof(Q_FAST_TRAVEL_TROPICS), "RegisterFishSize")]
+	internal static class Patch_QFastTravelTropics_RegisterFishSize_P2Safe
+	{
+		private static FieldInfo _bAchievedField = null;
+		private static FieldInfo _targetField = null;
+		private static bool _fieldsTried = false;
+		private static void EnsureFields()
+		{
+			if (_fieldsTried) return;
+			_fieldsTried = true;
+			try { _bAchievedField = typeof(Q_FAST_TRAVEL_TROPICS).GetField("bAchievedFish", BindingFlags.Instance | BindingFlags.NonPublic); } catch { _bAchievedField = null; }
+			try { _targetField = typeof(Q_FAST_TRAVEL_TROPICS).GetField("target", BindingFlags.Static | BindingFlags.NonPublic); } catch { _targetField = null; }
+		}
+		static bool Prefix(Q_FAST_TRAVEL_TROPICS __instance, float size)
+		{
+			try
+			{
+				bool isP2 = false;
+				try { isP2 = (object)P2FishingPatch.CurrentFisher != null && P2InputGuard.IsP2Instance(P2FishingPatch.CurrentFisher); } catch { isP2 = false; }
+				if (!isP2) return true;
+				if ((object)__instance == null) return false;
+				PlayerController p1 = null;
+				try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+				if ((object)p1 == null) return false;
+				try
+				{
+					EnsureFields();
+					bool hasCompleted = false;
+					bool hasQuest = false;
+					try { hasCompleted = p1.HasCompletedQuest(__instance.Type); } catch { hasCompleted = false; }
+					try { hasQuest = p1.HasQuestInQuestLog(__instance.Type); } catch { hasQuest = false; }
+					if (hasCompleted) return false;
+					if (!hasQuest) return false;
+					bool bAchieved = false;
+					if (_bAchievedField != null)
+					{
+						try { object v = _bAchievedField.GetValue(__instance); if (v is bool) bAchieved = (bool)v; } catch { bAchieved = false; }
+					}
+					if (bAchieved) return false;
+					float target = 22f;
+					if (_targetField != null)
+					{
+						try { object tv = _targetField.GetValue(null); if (tv is float) target = (float)tv; } catch { target = 22f; }
+					}
+					bool achieved = size >= target;
+					if (_bAchievedField != null)
+					{
+						try { _bAchievedField.SetValue(__instance, achieved); } catch {}
+					}
+					return false;
+				} catch { return false; }
+			}
+			catch (Exception ex)
+			{
+				try { Debug.Log(string.Format("[YonderMultiplayerMod] RegisterFishSize P2 guard error: {0}: {1}", ex.GetType().Name, ex.Message)); } catch {}
+				return false;
+			}
+		}
+	}
 
-    [HarmonyPatch(typeof(PlayerController), "IsAllowedToInteract")]
-    internal static class Patch_PlayerController_IsAllowedToInteract_Fishing
-    {
-        static bool Prefix(PlayerController __instance, ref bool __result)
-        {
-            try
-            {
-                if (ReferenceEquals(__instance, null)) return true;
-                bool isP2 = false;
-                try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
-                if (!isP2) return true;
-                bool hasPole = false;
-                try { hasPole = __instance.GetSelectedToolClass() == IngredientUsageClass.FISHINGPOLE; } catch { hasPole = false; }
-                if (!hasPole) return true;
-                // Allow fishing even if not grounded, so UpdateFishingChecks can run
-                __result = true;
-                return false;
-            }
-            catch { return true; }
-        }
-    }
+	[HarmonyPatch(typeof(InputController), "PollInput_FishingMoveX")]
+	internal static class Patch_InputController_PollInput_FishingMoveX_FishingP2
+	{
+		static bool Prefix(InputController __instance, ref float __result)
+		{
+			try
+			{
+				bool isP2 = false;
+				try { isP2 = (object)P2FishingPatch.CurrentFisher != null && P2InputGuard.IsP2Instance(P2FishingPatch.CurrentFisher) && P2FishingPatch.IsFishingActive(); } catch { isP2 = false; }
+				if (!isP2) return true;
+				float v = 0f;
+				try { if (Plugin.P2SourceStatic != null) v = Plugin.P2SourceStatic.MoveX(); } catch { v = 0f; }
+				__result = v;
+				return false;
+			} catch { return true; }
+		}
+	}
 
-    [HarmonyPatch(typeof(PlayerController), "UpdateInteractionTarget")]
-    internal static class Patch_PlayerController_UpdateInteractionTarget_FishingContext
-    {
-        static void Prefix(PlayerController __instance) { try { P2WorldIconManager.SetCurrentInteractionPlayer(__instance); } catch { } }
-        static void Postfix() { try { P2WorldIconManager.SetCurrentInteractionPlayer(null); } catch { } }
-    }
+	[HarmonyPatch(typeof(InputController), "PollInput_FishingMoveY")]
+	internal static class Patch_InputController_PollInput_FishingMoveY_FishingP2
+	{
+		static bool Prefix(InputController __instance, ref float __result)
+		{
+			try
+			{
+				bool isP2 = false;
+				try { isP2 = (object)P2FishingPatch.CurrentFisher != null && P2InputGuard.IsP2Instance(P2FishingPatch.CurrentFisher) && P2FishingPatch.IsFishingActive(); } catch { isP2 = false; }
+				if (!isP2) return true;
+				float v = 0f;
+				try { if (Plugin.P2SourceStatic != null) v = Plugin.P2SourceStatic.MoveY(); } catch { v = 0f; }
+				__result = v;
+				return false;
+			} catch { return true; }
+		}
+	}
 
-    [HarmonyPatch(typeof(PlayerController), "HasActiveQuestType")]
-    internal static class Patch_PlayerController_HasActiveQuestType_Guard
-    {
-        static bool Prefix(PlayerController __instance, QuestType questType, ref bool __result)
-        {
-            try
-            {
-                if (ReferenceEquals(__instance, null)) { __result = false; return false; }
-                FieldInfo fQuests = typeof(PlayerController).GetField("quests", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                if (!ReferenceEquals(fQuests, null))
-                {
-                    object arrObj = null;
-                    try { arrObj = fQuests.GetValue(__instance); } catch { arrObj = null; }
-                    if (ReferenceEquals(arrObj, null)) { __result = false; return false; }
-                    Array arr = arrObj as Array;
-                    if (ReferenceEquals(arr, null)) { __result = false; return false; }
-                    int idx = (int)questType;
-                    if (idx < 0 || idx >= arr.Length) { __result = false; return false; }
-                }
-            }
-            catch { }
-            return true;
-        }
-    }
+	[HarmonyPatch(typeof(InputController), "PollInput_MenuBack")]
+	internal static class Patch_InputController_PollInput_MenuBack_FishingP2
+	{
+		static bool Prefix(InputController __instance, ref bool __result)
+		{
+			try
+			{
+				bool isFishing = false;
+				try { isFishing = P2FishingPatch.IsFishingActive(); } catch { isFishing = false; }
+				if (!isFishing) return true;
+				bool anyBack = false;
+				try { if (Input.GetKeyDown(KeyCode.Escape)) anyBack = true; } catch {}
+				try { if (Input.GetKeyDown(KeyCode.Joystick1Button1)) anyBack = true; } catch {}
+				try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) anyBack = true; } catch {}
+				if (anyBack) { __result = true; return false; }
+				return true;
+			} catch { return true; }
+		}
+	}
 
-    [HarmonyPatch(typeof(PlayerController), "HasCompletedQuest", new Type[] { typeof(QuestType) })]
-    internal static class Patch_PlayerController_HasCompletedQuest_Guard
-    {
-        static bool Prefix(PlayerController __instance, QuestType questType, ref bool __result)
-        {
-            try
-            {
-                if (ReferenceEquals(__instance, null)) { __result = false; return false; }
-                // If this is P2 and quests null, delegate to P1 (host progress)
-                bool isP2 = false;
-                try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
-                if (isP2)
-                {
-                    FieldInfo fQuests = typeof(PlayerController).GetField("quests", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (!ReferenceEquals(fQuests, null))
-                    {
-                        object arrObj = null;
-                        try { arrObj = fQuests.GetValue(__instance); } catch { arrObj = null; }
-                        if (ReferenceEquals(arrObj, null))
-                        {
-                            PlayerController p1 = null;
-                            try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
-                            if (!ReferenceEquals(p1, null))
-                            {
-                                __result = p1.HasCompletedQuest(questType);
-                                return false;
-                            }
-                            __result = false;
-                            return false;
-                        }
-                        Array arr = arrObj as Array;
-                        if (ReferenceEquals(arr, null)) { __result = false; return false; }
-                        int idx = (int)questType;
-                        if (idx < 0 || idx >= arr.Length) { __result = false; return false; }
-                        // also check element null
-                        object elem = arr.GetValue(idx);
-                        if (ReferenceEquals(elem, null)) { __result = false; return false; }
-                    }
-                }
-                else
-                {
-                    FieldInfo fQuests = typeof(PlayerController).GetField("quests", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (!ReferenceEquals(fQuests, null))
-                    {
-                        object arrObj = null;
-                        try { arrObj = fQuests.GetValue(__instance); } catch { arrObj = null; }
-                        if (ReferenceEquals(arrObj, null)) { __result = false; return false; }
-                        Array arr = arrObj as Array;
-                        if (ReferenceEquals(arr, null)) { __result = false; return false; }
-                        int idx = (int)questType;
-                        if (idx < 0 || idx >= arr.Length) { __result = false; return false; }
-                    }
-                }
-            }
-            catch { }
-            return true;
-        }
-    }
+	[HarmonyPatch(typeof(InputController), "PollInput_MenuAffirmative")]
+	internal static class Patch_InputController_PollInput_MenuAffirmative_FishingP2
+	{
+		static bool Prefix(InputController __instance, ref bool __result)
+		{
+			try
+			{
+				bool isFishing = false;
+				try { isFishing = P2FishingPatch.IsFishingActive(); } catch { isFishing = false; }
+				if (!isFishing) return true;
+				bool any = false;
+				try { if (Input.GetKeyDown(KeyCode.Return)) any = true; } catch {}
+				try { if (Input.GetKeyDown(KeyCode.Space)) any = true; } catch {}
+				try { if (Input.GetKeyDown(KeyCode.Joystick1Button0)) any = true; } catch {}
+				try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) any = true; } catch {}
+				try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.JumpDown()) any = true; } catch {}
+				try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) any = true; } catch {}
+				if (any) { __result = true; return false; }
+				return true;
+			} catch { return true; }
+		}
+	}
 
-    [HarmonyPatch(typeof(Event_PlayerFishing), "SequenceStep1")]
-    internal static class Patch_Event_PlayerFishing_Step1_Guard
-    {
-        static bool Prefix(Event_PlayerFishing __instance)
-        {
-            try
-            {
-                if (ReferenceEquals(P2FishingPatch.CurrentFisher, null)) return true;
-                // Guard against null bobber due to missing pole — try to recover first
-                Transform bob = null;
-                Transform attach = null;
-                try { bob = P2FishingPatch.CurrentFisher.GetFishingToolBobber(); } catch { bob = null; }
-                try { attach = P2FishingPatch.CurrentFisher.GetFishingBobberAttachPoint(); } catch { attach = null; }
-                if (ReferenceEquals(bob, null) || ReferenceEquals(attach, null))
-                {
-                    try { P2FishingPatch.CurrentFisher.UpdateHeldTool(); } catch { }
-                    try { bob = P2FishingPatch.CurrentFisher.GetFishingToolBobber(); } catch { bob = null; }
-                    try { attach = P2FishingPatch.CurrentFisher.GetFishingBobberAttachPoint(); } catch { attach = null; }
-                    if (ReferenceEquals(bob, null) || ReferenceEquals(attach, null))
-                    {
-                        try { Debug.Log("[YonderMultiplayerMod] Fishing Step1 guard: bobber null for fisher, stopping"); } catch { }
-                        try { __instance.Stop(); } catch { }
-                        try { __instance.sequenceStep.Hold(true); } catch { }
-                        return false;
-                    }
-                }
-            }
-            catch { }
-            return true;
-        }
-    }
+	[HarmonyPatch(typeof(PlayerController), "IsAllowedToInteract")]
+	internal static class Patch_PlayerController_IsAllowedToInteract_P2Pole
+	{
+		static bool Prefix(PlayerController __instance, ref bool __result)
+		{
+			try
+			{
+				if ((object)__instance == null) return true;
+				bool isP2 = false;
+				try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
+				if (!isP2) return true;
+				bool hasPole = false;
+				try { hasPole = __instance.HasToolType(IngredientUsageClass.FISHINGPOLE); } catch { hasPole = false; }
+				if (hasPole) { __result = true; return false; }
+				return true;
+			} catch { return true; }
+		}
+	}
 
-    [HarmonyPatch(typeof(Event_PlayerFishing), "SequenceStep2")]
-    internal static class Patch_Event_PlayerFishing_Step2_Guard
-    {
-        static bool Prefix(Event_PlayerFishing __instance)
-        {
-            try
-            {
-                if (ReferenceEquals(P2FishingPatch.CurrentFisher, null)) return true;
-                // Ensure bobber exists before Step2 tries to move it
-                FieldInfo fBobber = typeof(Event_PlayerFishing).GetField("bobberTransform", BindingFlags.NonPublic | BindingFlags.Instance);
-                Transform bob = null;
-                if (!ReferenceEquals(fBobber, null))
-                {
-                    try { bob = fBobber.GetValue(__instance) as Transform; } catch { bob = null; }
-                }
-                if (ReferenceEquals(bob, null))
-                {
-                    try { bob = P2FishingPatch.CurrentFisher.GetFishingToolBobber(); } catch { bob = null; }
-                }
-                if (ReferenceEquals(bob, null))
-                {
-                    try { Debug.Log("[YonderMultiplayerMod] Fishing Step2 guard: bobber null, stopping"); } catch { }
-                    try { __instance.Stop(); } catch { }
-                    try { __instance.sequenceStep.Hold(false); } catch { }
-                    return false;
-                }
-            }
-            catch { }
-            return true;
-        }
-    }
+	[HarmonyPatch(typeof(OBJ_WaterBody), "AttemptHarvest")]
+	internal static class Patch_OBJWaterBody_AttemptHarvest_Fisher
+	{
+		static void Prefix(OBJ_WaterBody __instance, IngredientTypes fishType)
+		{
+			try
+			{
+				if ((object)P2FishingPatch.CurrentFisher != null && P2InputGuard.IsP2Instance(P2FishingPatch.CurrentFisher))
+				{
+					P2FishingPatch.TrySwapIn();
+				}
+			} catch {}
+		}
+		static void Postfix(OBJ_WaterBody __instance, IngredientTypes fishType)
+		{
+			try { P2FishingPatch.TrySwapOut(); } catch {}
+		}
+	}
 }
+

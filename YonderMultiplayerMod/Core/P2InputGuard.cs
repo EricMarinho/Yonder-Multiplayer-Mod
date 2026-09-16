@@ -381,10 +381,7 @@ namespace YonderMultiplayerMod.Core
                     catch { }
                     if (!p2Interact)
                     {
-                        try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) p2Interact = true; } catch { }
-                        try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) p2Interact = true; } catch { }
                         try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) p2Interact = true; } catch { }
-                        try { if (Input.GetKeyDown(KeyCode.Joystick2Button3)) p2Interact = true; } catch { }
                     }
                     if (!p2Interact)
                     {
@@ -412,10 +409,7 @@ namespace YonderMultiplayerMod.Core
                                                 System.Reflection.MethodInfo getBtnDown = joy2.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
                                                 if (!ReferenceEquals(getBtnDown, null))
                                                 {
-                                                    for (int bi = 0; bi < 4; bi++)
-                                                    {
-                                                        try { object r = getBtnDown.Invoke(joy2, new object[] { bi }); if (r is bool && (bool)r) { p2Interact = true; break; } } catch { }
-                                                    }
+                                                    try { object r = getBtnDown.Invoke(joy2, new object[] { 2 }); if (r is bool && (bool)r) p2Interact = true; } catch { }
                                                 }
                                             }
                                         }
