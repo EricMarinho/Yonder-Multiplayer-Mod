@@ -960,12 +960,20 @@ namespace YonderMultiplayerMod.Core
 						} catch { stuck = false; }
 						if (stuck)
 						{
-							bool p2Press = false;
-							try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) p2Press = true; } catch {}
-							try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) p2Press = true; } catch {}
-							try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) p2Press = true; } catch {}
-							try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.JumpDown()) p2Press = true; } catch {}
-							if (p2Press)
+							bool anyPress = false;
+							try { if (Input.GetKeyDown(KeyCode.Joystick1Button0)) anyPress = true; } catch {}
+							try { if (Input.GetKeyDown(KeyCode.Joystick1Button1)) anyPress = true; } catch {}
+							try { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) anyPress = true; } catch {}
+							try { if (Input.GetKeyDown(KeyCode.Return)) anyPress = true; } catch {}
+							try { if (Input.GetKeyDown(KeyCode.Space)) anyPress = true; } catch {}
+							try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) anyPress = true; } catch {}
+							try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) anyPress = true; } catch {}
+							try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) anyPress = true; } catch {}
+							try { if (Plugin.P1SourceStatic != null && Plugin.P1SourceStatic.InteractDown()) anyPress = true; } catch {}
+							try { if (Plugin.P1SourceStatic != null && Plugin.P1SourceStatic.JumpDown()) anyPress = true; } catch {}
+							try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) anyPress = true; } catch {}
+							try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.JumpDown()) anyPress = true; } catch {}
+							if (anyPress)
 							{
 								try { if (_bReturnField != null) _bReturnField.SetValue(__instance, true); } catch {}
 							}
@@ -1279,6 +1287,32 @@ namespace YonderMultiplayerMod.Core
 		}
 	}
 
+	[HarmonyPatch(typeof(InputController), "PollInput_MenuAffirmativeAndInteract")]
+	internal static class Patch_InputController_PollInput_MenuAffirmativeAndInteract_FishingP2
+	{
+		static bool Prefix(InputController __instance, ref bool __result)
+		{
+			try
+			{
+				bool isFishing = false;
+				try { isFishing = P2FishingPatch.IsFishingActive(); } catch { isFishing = false; }
+				if (!isFishing) return true;
+				bool any = false;
+				try { if (Input.GetKeyDown(KeyCode.Return)) any = true; } catch {}
+				try { if (Input.GetKeyDown(KeyCode.Space)) any = true; } catch {}
+				try { if (Input.GetKeyDown(KeyCode.Joystick1Button0)) any = true; } catch {}
+				try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) any = true; } catch {}
+				try { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) any = true; } catch {}
+				try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) any = true; } catch {}
+				try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.JumpDown()) any = true; } catch {}
+				try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) any = true; } catch {}
+				try { if (Plugin.P1SourceStatic != null && Plugin.P1SourceStatic.InteractDown()) any = true; } catch {}
+				if (any) { __result = true; return false; }
+				return true;
+			} catch { return true; }
+		}
+	}
+
 	[HarmonyPatch(typeof(PlayerController), "IsAllowedToInteract")]
 	internal static class Patch_PlayerController_IsAllowedToInteract_P2Pole
 	{
@@ -1301,19 +1335,39 @@ namespace YonderMultiplayerMod.Core
 	[HarmonyPatch(typeof(OBJ_WaterBody), "AttemptHarvest")]
 	internal static class Patch_OBJWaterBody_AttemptHarvest_Fisher
 	{
-		static void Prefix(OBJ_WaterBody __instance, IngredientTypes fishType)
+		static bool Prefix(OBJ_WaterBody __instance, IngredientTypes fishType)
 		{
 			try
 			{
-				if ((object)P2FishingPatch.CurrentFisher != null && P2InputGuard.IsP2Instance(P2FishingPatch.CurrentFisher))
+				if ((object)P2FishingPatch.CurrentFisher == null) return true;
+				bool isP2 = false;
+				try { isP2 = P2InputGuard.IsP2Instance(P2FishingPatch.CurrentFisher); } catch { isP2 = false; }
+				if (!isP2) return true;
+				PlayerController p1 = null;
+				try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+				if ((object)p1 == null) return true;
+				try { p1.AddItem(fishType, true); } catch {}
+				try { if ((object)SoundController.instance != null) SoundController.instance.Play_RandomPickupSound(); } catch {}
+				try
 				{
-					P2FishingPatch.TrySwapIn();
-				}
-			} catch {}
-		}
-		static void Postfix(OBJ_WaterBody __instance, IngredientTypes fishType)
-		{
-			try { P2FishingPatch.TrySwapOut(); } catch {}
+					FieldInfo fUses = typeof(OBJ_WaterBody).GetField("currentNumberOfUses", BindingFlags.Instance | BindingFlags.NonPublic);
+					FieldInfo fConsumed = typeof(OBJ_WaterBody).GetField("bConsumed", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+					FieldInfo fConsumedTime = typeof(OBJ_WaterBody).GetField("consumedTime", BindingFlags.Instance | BindingFlags.NonPublic);
+					if (fUses != null)
+					{
+						int uses = 0;
+						try { uses = (int)fUses.GetValue(__instance); } catch { uses = 0; }
+						uses--;
+						try { fUses.SetValue(__instance, uses); } catch {}
+						if (uses <= 0)
+						{
+							try { if (fConsumed != null) fConsumed.SetValue(__instance, true); } catch {}
+							try { if (fConsumedTime != null && (object)TimeController.instance != null) fConsumedTime.SetValue(__instance, TimeController.instance.GetGameTime()); } catch {}
+						}
+					}
+				} catch {}
+				return false;
+			} catch { return true; }
 		}
 	}
 }
