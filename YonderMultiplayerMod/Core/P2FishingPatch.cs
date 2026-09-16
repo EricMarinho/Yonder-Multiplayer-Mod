@@ -832,7 +832,11 @@ namespace YonderMultiplayerMod.Core
 					try { fisher = PlayerRegistry.P1; } catch { fisher = null; }
 					if ((object)fisher == null) fisher = targetActor as PlayerController;
 				}
-				if ((object)fisher == null) return true;
+				if ((object)fisher == null)
+				{
+					__result = false;
+					return false;
+				}
 				bool hasPole = false;
 				try { hasPole = fisher.HasToolType(IngredientUsageClass.FISHINGPOLE); } catch { hasPole = false; }
 				if (!hasPole)
@@ -1511,10 +1515,10 @@ namespace YonderMultiplayerMod.Core
 				bool isP2 = false;
 				try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
 				if (!isP2) return true;
-				bool hasPole = false;
-				try { hasPole = __instance.HasToolType(IngredientUsageClass.FISHINGPOLE); } catch { hasPole = false; }
-				if (hasPole) { __result = true; return false; }
-				return true;
+				bool res = false;
+				try { res = __instance.loco.bGrounded && !__instance.IsDrowning(); } catch { res = false; }
+				__result = res;
+				return false;
 			} catch { return true; }
 		}
 	}
