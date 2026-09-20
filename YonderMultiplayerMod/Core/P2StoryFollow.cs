@@ -142,6 +142,30 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (ReferenceEquals(__instance, null)) return;
+                // Statue fast-travel is per-player: never mirror. A recent statue
+                // interactor (Interact or light-collision trigger) means this
+                // GenericTeleport came from a statue, not story/ferry/boat.
+                try { if (P2FastTravelStatuePatch.HasRecentInteractor(10f)) return; } catch { }
+                // Hub travel is also per-player even without a recorded interactor.
+                try
+                {
+                    FieldInfo fh = typeof(Event_GenericPlayerTeleport).GetField("genericTeleportBody", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fh, null))
+                    {
+                        object hb = fh.GetValue(__instance);
+                        if (!ReferenceEquals(hb, null))
+                        {
+                            MethodInfo mToHub = hb.GetType().GetMethod("IsTravelToHub", BindingFlags.Public | BindingFlags.Instance);
+                            MethodInfo mFromHub = hb.GetType().GetMethod("IsTravelFromHub", BindingFlags.Public | BindingFlags.Instance);
+                            bool toHub = false;
+                            bool fromHub = false;
+                            try { object r = !ReferenceEquals(mToHub, null) ? mToHub.Invoke(hb, null) : null; if (r is bool) toHub = (bool)r; } catch { }
+                            try { object r2 = !ReferenceEquals(mFromHub, null) ? mFromHub.Invoke(hb, null) : null; if (r2 is bool) fromHub = (bool)r2; } catch { }
+                            if (toHub || fromHub) return;
+                        }
+                    }
+                }
+                catch { }
                 Vector3 dest = Vector3.zero;
                 Quaternion rot = Quaternion.identity;
                 bool got = false;
