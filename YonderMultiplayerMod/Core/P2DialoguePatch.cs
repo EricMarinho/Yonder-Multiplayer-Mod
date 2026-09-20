@@ -29,12 +29,12 @@ namespace YonderMultiplayerMod.Core
                         Harmony harmony = new Harmony("com.seuusuario.yondermultiplayer.p2dialogue");
                         try
                         {
-                            harmony.PatchAll();
+                            PatchCoordinator.EnsureAssemblyPatched(harmony);
                         }
                         catch (Exception ex)
                         {
                             try { Debug.Log(string.Format("[YonderMultiplayerMod] P2DialoguePatch patch skipped PatchAll: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
-                            try { harmony.PatchAll(typeof(P2DialoguePatch).Assembly); } catch (Exception ex2)
+                            try { PatchCoordinator.EnsureAssemblyPatched(harmony); } catch (Exception ex2)
                             {
                                 try { Debug.Log(string.Format("[YonderMultiplayerMod] P2DialoguePatch patch skipped PatchAll assembly: {0}: {1}", ex2.GetType().Name, ex2.Message)); } catch { }
                             }

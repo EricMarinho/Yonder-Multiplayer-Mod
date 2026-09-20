@@ -45,7 +45,7 @@ namespace YonderMultiplayerMod.Core
 					Harmony harmony = new Harmony("com.seuusuario.yondermultiplayer.p2fishing");
 					try
 					{
-						harmony.PatchAll();
+						PatchCoordinator.EnsureAssemblyPatched(harmony);
 					}
 					catch (Exception ex)
 					{
@@ -58,7 +58,7 @@ namespace YonderMultiplayerMod.Core
 						}
 						try
 						{
-							harmony.PatchAll(typeof(P2FishingPatch).Assembly);
+							PatchCoordinator.EnsureAssemblyPatched(harmony);
 						}
 						catch
 						{
@@ -992,6 +992,13 @@ namespace YonderMultiplayerMod.Core
 		}
 	}
 
+	// CAUSA RAIZ (documentada 20/09/2026, bug das quests sumindo / entrega impossível):
+	// Estes 3 guards usavam GetField("quests", Instance|NonPublic), mas o campo é
+	// PUBLIC (PlayerController.cs:4129 "public Quest[] quests"), então GetField retornava
+	// sempre null e os Prefixes respondiam false PARA TODO MUNDO (P1 incluso). Resultado:
+	// entrega travada (gates HasActive/HasQuestInQuestLog), save com 0 flags Quest_*,
+	// bússola/journal normais (leem o array direto). Correção: sem reflection — P2 responde
+	// pelo log do P1 (design de log compartilhado), P1 roda o original.
 	[HarmonyPatch(typeof(PlayerController), "HasCompletedQuest")]
 	internal static class Patch_PlayerController_HasCompletedQuest_Guard
 	{
@@ -1001,28 +1008,32 @@ namespace YonderMultiplayerMod.Core
 			{
 				int idx = (int)questType;
 				if (idx < 0 || idx >= 111) { __result = false; return false; }
-				if ((object)__instance == null)
+				if ((object)__instance == null) { __result = false; return false; }
+				bool isP2 = false;
+				try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
+				if (!isP2)
+				{
+					try
+					{
+						PlayerController p2 = null;
+						try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+						if (!ReferenceEquals(p2, null) && ReferenceEquals(__instance, p2)) isP2 = true;
+					}
+					catch { }
+				}
+				if (isP2)
 				{
 					try
 					{
 						PlayerController p1 = PlayerRegistry.P1;
-						if ((object)p1 != null) { __result = p1.HasCompletedQuest(questType); return false; }
-					} catch {}
+						if ((object)p1 != null && !ReferenceEquals(p1, __instance)) { __result = p1.HasCompletedQuest(questType); return false; }
+					}
+					catch { }
 					__result = false; return false;
 				}
-				FieldInfo f = null;
-				try { f = typeof(PlayerController).GetField("quests", BindingFlags.Instance | BindingFlags.NonPublic); } catch { f = null; }
-				if (f == null) { __result = false; return false; }
-				Quest[] arr = null;
-				try { arr = f.GetValue(__instance) as Quest[]; } catch { arr = null; }
-				if (arr == null)
-				{
-					try { if (P2InputGuard.IsP2Instance(__instance)) { PlayerController p1b = PlayerRegistry.P1; if ((object)p1b != null) { __result = p1b.HasCompletedQuest(questType); return false; } } } catch {}
-					__result = false; return false;
-				}
-				if (idx >= arr.Length) { __result = false; return false; }
 				return true;
-			} catch { __result = false; return false; }
+			}
+			catch { __result = false; return false; }
 		}
 	}
 
@@ -1035,28 +1046,32 @@ namespace YonderMultiplayerMod.Core
 			{
 				int idx = (int)questType;
 				if (idx < 0 || idx >= 111) { __result = false; return false; }
-				if ((object)__instance == null)
+				if ((object)__instance == null) { __result = false; return false; }
+				bool isP2 = false;
+				try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
+				if (!isP2)
+				{
+					try
+					{
+						PlayerController p2 = null;
+						try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+						if (!ReferenceEquals(p2, null) && ReferenceEquals(__instance, p2)) isP2 = true;
+					}
+					catch { }
+				}
+				if (isP2)
 				{
 					try
 					{
 						PlayerController p1 = PlayerRegistry.P1;
-						if ((object)p1 != null) { __result = p1.HasQuestInQuestLog(questType); return false; }
-					} catch {}
+						if ((object)p1 != null && !ReferenceEquals(p1, __instance)) { __result = p1.HasQuestInQuestLog(questType); return false; }
+					}
+					catch { }
 					__result = false; return false;
 				}
-				FieldInfo f = null;
-				try { f = typeof(PlayerController).GetField("quests", BindingFlags.Instance | BindingFlags.NonPublic); } catch { f = null; }
-				if (f == null) { __result = false; return false; }
-				Quest[] arr = null;
-				try { arr = f.GetValue(__instance) as Quest[]; } catch { arr = null; }
-				if (arr == null)
-				{
-					try { if (P2InputGuard.IsP2Instance(__instance)) { PlayerController p1b = PlayerRegistry.P1; if ((object)p1b != null) { __result = p1b.HasQuestInQuestLog(questType); return false; } } } catch {}
-					__result = false; return false;
-				}
-				if (idx >= arr.Length) { __result = false; return false; }
 				return true;
-			} catch { __result = false; return false; }
+			}
+			catch { __result = false; return false; }
 		}
 	}
 
@@ -1069,28 +1084,32 @@ namespace YonderMultiplayerMod.Core
 			{
 				int idx = (int)questType;
 				if (idx < 0 || idx >= 111) { __result = false; return false; }
-				if ((object)__instance == null)
+				if ((object)__instance == null) { __result = false; return false; }
+				bool isP2 = false;
+				try { isP2 = P2InputGuard.IsP2Instance(__instance); } catch { isP2 = false; }
+				if (!isP2)
+				{
+					try
+					{
+						PlayerController p2 = null;
+						try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+						if (!ReferenceEquals(p2, null) && ReferenceEquals(__instance, p2)) isP2 = true;
+					}
+					catch { }
+				}
+				if (isP2)
 				{
 					try
 					{
 						PlayerController p1 = PlayerRegistry.P1;
-						if ((object)p1 != null) { __result = p1.HasActiveQuestType(questType); return false; }
-					} catch {}
+						if ((object)p1 != null && !ReferenceEquals(p1, __instance)) { __result = p1.HasActiveQuestType(questType); return false; }
+					}
+					catch { }
 					__result = false; return false;
 				}
-				FieldInfo f = null;
-				try { f = typeof(PlayerController).GetField("quests", BindingFlags.Instance | BindingFlags.NonPublic); } catch { f = null; }
-				if (f == null) { __result = false; return false; }
-				Quest[] arr = null;
-				try { arr = f.GetValue(__instance) as Quest[]; } catch { arr = null; }
-				if (arr == null)
-				{
-					try { if (P2InputGuard.IsP2Instance(__instance)) { PlayerController p1b = PlayerRegistry.P1; if ((object)p1b != null) { __result = p1b.HasActiveQuestType(questType); return false; } } } catch {}
-					__result = false; return false;
-				}
-				if (idx >= arr.Length) { __result = false; return false; }
 				return true;
-			} catch { __result = false; return false; }
+			}
+			catch { __result = false; return false; }
 		}
 	}
 

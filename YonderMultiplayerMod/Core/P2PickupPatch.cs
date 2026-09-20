@@ -165,6 +165,26 @@ namespace YonderMultiplayerMod.Core
                 }
             }
             catch { }
+            try
+            {
+                // verificação: nunca sair daqui com o singleton apontando para o P2
+                // (se o restore falhou ou o original trocou de cena no meio, cura aqui)
+                PlayerController instNow = null;
+                try { instNow = PlayerController.instance; } catch { instNow = null; }
+                bool isP2 = false;
+                try
+                {
+                    PlayerController p2 = null;
+                    try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                    if (!ReferenceEquals(p2, null) && !ReferenceEquals(instNow, null) && ReferenceEquals(instNow, p2)) isP2 = true;
+                }
+                catch { }
+                if (isP2)
+                {
+                    try { SaveGuard.AssertSingletonP1("PickupSmash"); } catch { }
+                }
+            }
+            catch { }
             try { P2PickupPatchState.SavedInstance = null; P2PickupPatchState.Swapped = false; } catch { }
         }
     }

@@ -23,6 +23,9 @@ namespace YonderMultiplayerMod.Core
         /// <summary>Log verboso opcional para diagnóstico de input. Default false para evitar spam; habilitar manualmente para debug de P2 join.</summary>
         public static bool VerboseInputLog = false;
 
+        /// <summary>Log de diagnóstico do singleton (quem é o instance + contagem de quests). Default false; habilitar para investigar quests sumindo.</summary>
+        public static bool VerboseSingletonLog = true;
+
         /// <summary>Intervalo mínimo entre logs verbosos (segundos). Default 1.0f.</summary>
         public static float VerboseThrottleSec = 1.0f;
 

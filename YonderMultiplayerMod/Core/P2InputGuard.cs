@@ -24,14 +24,14 @@ namespace YonderMultiplayerMod.Core
                         Harmony harmony = new Harmony("com.seuusuario.yondermultiplayer.p2inputguard");
                         try
                         {
-                            harmony.PatchAll();
+                            PatchCoordinator.EnsureAssemblyPatched(harmony);
                         }
                         catch (Exception ex)
                         {
                             try { Debug.Log(string.Format("[YonderMultiplayerMod] P2InputGuard patch skipped PatchAll: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
                             try
                             {
-                                harmony.PatchAll(typeof(P2InputGuard).Assembly);
+                                PatchCoordinator.EnsureAssemblyPatched(harmony);
                             }
                             catch (Exception ex2)
                             {

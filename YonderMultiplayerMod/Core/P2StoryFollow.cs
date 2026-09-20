@@ -32,7 +32,7 @@ namespace YonderMultiplayerMod.Core
             {
                 if (!IsEnabled()) return;
                 Harmony harmony = new Harmony("com.seuusuario.yondermultiplayer.p2storyfollow");
-                try { harmony.PatchAll(typeof(P2StoryFollow).Assembly); } catch { try { harmony.PatchAll(); } catch { } }
+                try { PatchCoordinator.EnsureAssemblyPatched(harmony); } catch { }
             }
             catch { }
         }
