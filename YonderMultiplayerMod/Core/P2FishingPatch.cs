@@ -99,6 +99,54 @@ namespace YonderMultiplayerMod.Core
 			}
 		}
 
+		internal static bool IsFisherP2()
+		{
+			try
+			{
+				if ((object)CurrentFisher == null)
+				{
+					return false;
+				}
+				bool isP2 = false;
+				try { isP2 = P2InputGuard.IsP2Instance(CurrentFisher); } catch { isP2 = false; }
+				if (!isP2)
+				{
+					try
+					{
+						PlayerController p2 = null;
+						try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+						if (!ReferenceEquals(p2, null) && ReferenceEquals(CurrentFisher, p2)) isP2 = true;
+					}
+					catch { }
+				}
+				return isP2;
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
+		internal static bool IsFisherP1()
+		{
+			try
+			{
+				if ((object)CurrentFisher == null)
+				{
+					return false;
+				}
+				if (IsFisherP2())
+				{
+					return false;
+				}
+				return true;
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
 		internal static void SetFisher(PlayerController pc)
 		{
 			try
@@ -1277,10 +1325,21 @@ namespace YonderMultiplayerMod.Core
 				bool isFishing = false;
 				try { isFishing = P2FishingPatch.IsFishingActive(); } catch { isFishing = false; }
 				if (!isFishing) return true;
+				bool p1Fisher = false;
+				bool p2Fisher = false;
+				try { p1Fisher = P2FishingPatch.IsFisherP1(); } catch { p1Fisher = false; }
+				try { p2Fisher = P2FishingPatch.IsFisherP2(); } catch { p2Fisher = false; }
+				if (!p1Fisher && !p2Fisher) return true;
 				bool anyBack = false;
-				try { if (Input.GetKeyDown(KeyCode.Escape)) anyBack = true; } catch {}
-				try { if (Input.GetKeyDown(KeyCode.Joystick1Button1)) anyBack = true; } catch {}
-				try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) anyBack = true; } catch {}
+				if (p1Fisher)
+				{
+					try { if (Input.GetKeyDown(KeyCode.Escape)) anyBack = true; } catch {}
+					try { if (Input.GetKeyDown(KeyCode.Joystick1Button1)) anyBack = true; } catch {}
+				}
+				if (p2Fisher)
+				{
+					try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) anyBack = true; } catch {}
+				}
 				if (anyBack) { __result = true; return false; }
 				return true;
 			} catch { return true; }
@@ -1297,13 +1356,24 @@ namespace YonderMultiplayerMod.Core
 				bool isFishing = false;
 				try { isFishing = P2FishingPatch.IsFishingActive(); } catch { isFishing = false; }
 				if (!isFishing) return true;
+				bool p1Fisher = false;
+				bool p2Fisher = false;
+				try { p1Fisher = P2FishingPatch.IsFisherP1(); } catch { p1Fisher = false; }
+				try { p2Fisher = P2FishingPatch.IsFisherP2(); } catch { p2Fisher = false; }
+				if (!p1Fisher && !p2Fisher) return true;
 				bool any = false;
-				try { if (Input.GetKeyDown(KeyCode.Return)) any = true; } catch {}
-				try { if (Input.GetKeyDown(KeyCode.Space)) any = true; } catch {}
-				try { if (Input.GetKeyDown(KeyCode.Joystick1Button0)) any = true; } catch {}
-				try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) any = true; } catch {}
-				try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.JumpDown()) any = true; } catch {}
-				try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) any = true; } catch {}
+				if (p1Fisher)
+				{
+					try { if (Input.GetKeyDown(KeyCode.Return)) any = true; } catch {}
+					try { if (Input.GetKeyDown(KeyCode.Space)) any = true; } catch {}
+					try { if (Input.GetKeyDown(KeyCode.Joystick1Button0)) any = true; } catch {}
+				}
+				if (p2Fisher)
+				{
+					try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) any = true; } catch {}
+					try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.JumpDown()) any = true; } catch {}
+					try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) any = true; } catch {}
+				}
 				if (any) { __result = true; return false; }
 				return true;
 			} catch { return true; }
@@ -1320,16 +1390,27 @@ namespace YonderMultiplayerMod.Core
 				bool isFishing = false;
 				try { isFishing = P2FishingPatch.IsFishingActive(); } catch { isFishing = false; }
 				if (!isFishing) return true;
+				bool p1Fisher = false;
+				bool p2Fisher = false;
+				try { p1Fisher = P2FishingPatch.IsFisherP1(); } catch { p1Fisher = false; }
+				try { p2Fisher = P2FishingPatch.IsFisherP2(); } catch { p2Fisher = false; }
+				if (!p1Fisher && !p2Fisher) return true;
 				bool any = false;
-				try { if (Input.GetKeyDown(KeyCode.Return)) any = true; } catch {}
-				try { if (Input.GetKeyDown(KeyCode.Space)) any = true; } catch {}
-				try { if (Input.GetKeyDown(KeyCode.Joystick1Button0)) any = true; } catch {}
-				try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) any = true; } catch {}
-				try { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) any = true; } catch {}
-				try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) any = true; } catch {}
-				try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.JumpDown()) any = true; } catch {}
-				try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) any = true; } catch {}
-				try { if (Plugin.P1SourceStatic != null && Plugin.P1SourceStatic.InteractDown()) any = true; } catch {}
+				if (p1Fisher)
+				{
+					try { if (Input.GetKeyDown(KeyCode.Return)) any = true; } catch {}
+					try { if (Input.GetKeyDown(KeyCode.Space)) any = true; } catch {}
+					try { if (Input.GetKeyDown(KeyCode.Joystick1Button0)) any = true; } catch {}
+					try { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) any = true; } catch {}
+					try { if (Plugin.P1SourceStatic != null && Plugin.P1SourceStatic.InteractDown()) any = true; } catch {}
+				}
+				if (p2Fisher)
+				{
+					try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) any = true; } catch {}
+					try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) any = true; } catch {}
+					try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.JumpDown()) any = true; } catch {}
+					try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) any = true; } catch {}
+				}
 				if (any) { __result = true; return false; }
 				return true;
 			} catch { return true; }
@@ -1578,6 +1659,130 @@ namespace YonderMultiplayerMod.Core
 				} catch {}
 				return false;
 			} catch { return true; }
+		}
+	}
+
+	[HarmonyPatch(typeof(CameraController), "EnableFishingCamera")]
+	internal static class Patch_CameraController_EnableFishingCamera_CoopSkip
+	{
+		static bool Prefix(Vector3 fishingOriginPos)
+		{
+			try
+			{
+				bool split = false;
+				try { split = PlayerRegistry.IsP2Active; } catch { split = false; }
+				if (split)
+				{
+					return false;
+				}
+			}
+			catch { }
+			return true;
+		}
+	}
+
+	[HarmonyPatch(typeof(InputController), "AreControlsLocked")]
+	internal static class Patch_InputController_AreControlsLocked_FishingFreeP1
+	{
+		static bool Prefix(ref bool __result)
+		{
+			try
+			{
+				bool fishing = false;
+				try { fishing = P2FishingPatch.IsFishingActive(); } catch { fishing = false; }
+				if (!fishing) return true;
+				bool p1Fisher = false;
+				try { p1Fisher = P2FishingPatch.IsFisherP1(); } catch { p1Fisher = false; }
+				if (p1Fisher) return true;
+				__result = false;
+				return false;
+			}
+			catch { return true; }
+		}
+	}
+
+	[HarmonyPatch(typeof(PlayerController), "EvaluatePlayerInput")]
+	internal static class Patch_PlayerController_EvaluatePlayerInput_FishingFreeNonFisher
+	{
+		private static FieldInfo _lockFlagsField = null;
+		private static bool _lockFlagsTried = false;
+		private static object _savedFlags = null;
+		private static bool _cleared = false;
+
+		static void Prefix(PlayerController __instance)
+		{
+			try
+			{
+				_cleared = false;
+				_savedFlags = null;
+				if (ReferenceEquals(__instance, null)) return;
+				bool fishing = false;
+				try { fishing = P2FishingPatch.IsFishingActive(); } catch { fishing = false; }
+				if (!fishing) return;
+				bool isFisher = false;
+				try { isFisher = ReferenceEquals(__instance, P2FishingPatch.CurrentFisher); } catch { isFisher = false; }
+				if (isFisher) return;
+				InputController ic = null;
+				try { ic = InputController.instance; } catch { ic = null; }
+				if (ReferenceEquals(ic, null)) return;
+				if (!_lockFlagsTried)
+				{
+					_lockFlagsTried = true;
+					try { _lockFlagsField = typeof(InputController).GetField("inputLockedFlags", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public); } catch { _lockFlagsField = null; }
+				}
+				if (ReferenceEquals(_lockFlagsField, null)) return;
+				bool locked = false;
+				try { locked = ic.AreControlsLocked(); } catch { locked = false; }
+				if (!locked) return;
+				try
+				{
+					_savedFlags = _lockFlagsField.GetValue(ic);
+					_lockFlagsField.SetValue(ic, InputController.InputLockedFlags.None);
+					_cleared = true;
+				}
+				catch { _cleared = false; _savedFlags = null; }
+			}
+			catch { }
+		}
+
+		static void Postfix()
+		{
+			try
+			{
+				if (!_cleared) return;
+				_cleared = false;
+				InputController ic = null;
+				try { ic = InputController.instance; } catch { ic = null; }
+				if (ReferenceEquals(ic, null)) return;
+				if (ReferenceEquals(_lockFlagsField, null)) return;
+				if (ReferenceEquals(_savedFlags, null)) return;
+				try { _lockFlagsField.SetValue(ic, _savedFlags); } catch { }
+				_savedFlags = null;
+			}
+			catch { }
+		}
+	}
+
+	[HarmonyPatch(typeof(CoopPlayer), "ShouldPauseDrive")]
+	internal static class Patch_CoopPlayer_ShouldPauseDrive_FishingFisher
+	{
+		static bool Prefix(ref bool __result)
+		{
+			try
+			{
+				bool fishing = false;
+				try { fishing = P2FishingPatch.IsFishingActive(); } catch { fishing = false; }
+				if (!fishing) return true;
+				bool p2Fisher = false;
+				try { p2Fisher = P2FishingPatch.IsFisherP2(); } catch { p2Fisher = false; }
+				if (p2Fisher)
+				{
+					__result = true;
+					return false;
+				}
+				return true;
+			}
+			catch { return true; }
 		}
 	}
 }
