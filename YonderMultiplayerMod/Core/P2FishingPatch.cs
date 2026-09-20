@@ -147,6 +147,48 @@ namespace YonderMultiplayerMod.Core
 			}
 		}
 
+		internal static void RotatedP2FishingStick(float mx, float my, out float ox, out float oy)
+		{
+			ox = mx;
+			oy = my;
+			try
+			{
+				Transform p1t = null;
+				Transform p2t = null;
+				try
+				{
+					CameraController cc = CameraController.instance;
+					if (!ReferenceEquals(cc, null))
+					{
+						CameraRig rig = cc.GetActiveCameraObject();
+						if (!ReferenceEquals(rig, null)) p1t = rig.cameraTransform;
+					}
+				}
+				catch { p1t = null; }
+				try { p2t = SplitScreen.GetP2CameraTransform(); } catch { p2t = null; }
+				if (ReferenceEquals(p1t, null) || ReferenceEquals(p2t, null)) return;
+				Vector3 f1 = Vector3.zero;
+				Vector3 f2 = Vector3.zero;
+				try { f1 = p1t.forward; } catch { return; }
+				try { f2 = p2t.forward; } catch { return; }
+				f1.y = 0f;
+				f2.y = 0f;
+				if (f1.sqrMagnitude < 0.0001f || f2.sqrMagnitude < 0.0001f) return;
+				float yaw1 = 0f;
+				float yaw2 = 0f;
+				try { yaw1 = Mathf.Atan2(f1.x, f1.z); } catch { return; }
+				try { yaw2 = Mathf.Atan2(f2.x, f2.z); } catch { return; }
+				float d = yaw2 - yaw1;
+				float c = 1f;
+				float s = 0f;
+				try { c = Mathf.Cos(d); } catch { c = 1f; }
+				try { s = Mathf.Sin(d); } catch { s = 0f; }
+				ox = mx * c + my * s;
+				oy = -mx * s + my * c;
+			}
+			catch { ox = mx; oy = my; }
+		}
+
 		internal static void SetFisher(PlayerController pc)
 		{
 			try
@@ -1289,9 +1331,14 @@ namespace YonderMultiplayerMod.Core
 				bool isP2 = false;
 				try { isP2 = (object)P2FishingPatch.CurrentFisher != null && P2InputGuard.IsP2Instance(P2FishingPatch.CurrentFisher) && P2FishingPatch.IsFishingActive(); } catch { isP2 = false; }
 				if (!isP2) return true;
-				float v = 0f;
-				try { if (Plugin.P2SourceStatic != null) v = Plugin.P2SourceStatic.MoveX(); } catch { v = 0f; }
-				__result = v;
+				float mx = 0f;
+				float my = 0f;
+				try { if (Plugin.P2SourceStatic != null) mx = Plugin.P2SourceStatic.MoveX(); } catch { mx = 0f; }
+				try { if (Plugin.P2SourceStatic != null) my = Plugin.P2SourceStatic.MoveY(); } catch { my = 0f; }
+				float ox = mx;
+				float oy = my;
+				try { P2FishingPatch.RotatedP2FishingStick(mx, my, out ox, out oy); } catch { ox = mx; oy = my; }
+				__result = ox;
 				return false;
 			} catch { return true; }
 		}
@@ -1307,9 +1354,14 @@ namespace YonderMultiplayerMod.Core
 				bool isP2 = false;
 				try { isP2 = (object)P2FishingPatch.CurrentFisher != null && P2InputGuard.IsP2Instance(P2FishingPatch.CurrentFisher) && P2FishingPatch.IsFishingActive(); } catch { isP2 = false; }
 				if (!isP2) return true;
-				float v = 0f;
-				try { if (Plugin.P2SourceStatic != null) v = Plugin.P2SourceStatic.MoveY(); } catch { v = 0f; }
-				__result = v;
+				float mx = 0f;
+				float my = 0f;
+				try { if (Plugin.P2SourceStatic != null) mx = Plugin.P2SourceStatic.MoveX(); } catch { mx = 0f; }
+				try { if (Plugin.P2SourceStatic != null) my = Plugin.P2SourceStatic.MoveY(); } catch { my = 0f; }
+				float ox = mx;
+				float oy = my;
+				try { P2FishingPatch.RotatedP2FishingStick(mx, my, out ox, out oy); } catch { ox = mx; oy = my; }
+				__result = oy;
 				return false;
 			} catch { return true; }
 		}
