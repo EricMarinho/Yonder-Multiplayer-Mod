@@ -156,13 +156,14 @@ public class Plugin : BaseUnityPlugin
         try { SplitScreen.Tick(); } catch { }
         try { P2StoryFollow.Tick(); } catch { }
 
-        // PKG-4 — toggle F7 + Joy1Start+Joy2Start (Button7 ambos no mesmo frame) flipa SplitVertical + ApplyRects + log "split H/V" sem Destroy
+        // PKG-4 — toggle F7 + Joy1Start+Joy2Start (Button7 ambos no mesmo frame) + Share/Back (Button6 qualquer controle) flipa SplitVertical + ApplyRects + log "split H/V" sem Destroy
         try
         {
             bool toggle = false;
+            string toggleSrc = "";
             try
             {
-                if (Input.GetKeyDown(KeyCode.F7)) toggle = true;
+                if (Input.GetKeyDown(KeyCode.F7)) { toggle = true; toggleSrc = "F7"; }
             }
             catch { }
             try
@@ -171,7 +172,18 @@ public class Plugin : BaseUnityPlugin
                 bool j2 = false;
                 try { j1 = Input.GetKeyDown(KeyCode.Joystick1Button7); } catch { j1 = false; }
                 try { j2 = Input.GetKeyDown(KeyCode.Joystick2Button7); } catch { j2 = false; }
-                if (j1 && j2) toggle = true;
+                if (j1 && j2) { toggle = true; toggleSrc = "Start"; }
+            }
+            catch { }
+            try
+            {
+                bool s1 = false;
+                bool s2 = false;
+                try { s1 = Input.GetKeyDown(KeyCode.Joystick1Button6); } catch { s1 = false; }
+                try { s2 = Input.GetKeyDown(KeyCode.Joystick2Button6); } catch { s2 = false; }
+                try { if (!s1 && TryRewiredSplitToggleButtonDown(0)) s1 = true; } catch { }
+                try { if (!s2 && TryRewiredSplitToggleButtonDown(1)) s2 = true; } catch { }
+                if (s1 || s2) { toggle = true; toggleSrc = "Share"; }
             }
             catch { }
             if (toggle)
@@ -184,7 +196,7 @@ public class Plugin : BaseUnityPlugin
                     try { SplitScreen.ApplyRects(); } catch { }
                     string mode = "";
                     try { mode = CoopConfig.SplitVertical ? "V" : "H"; } catch { mode = "unknown"; }
-                    try { Logger.LogInfo(string.Format("[YonderMultiplayerMod] split H/V toggled -> {0} (SplitVertical={1})", mode, CoopConfig.SplitVertical)); } catch { }
+                    try { Logger.LogInfo(string.Format("[YonderMultiplayerMod] split H/V toggled -> {0} (SplitVertical={1}) via {2}", mode, CoopConfig.SplitVertical, toggleSrc)); } catch { }
                 }
                 catch { }
             }
@@ -334,6 +346,64 @@ public class Plugin : BaseUnityPlugin
             }
             LogDiagnostics();
         }
+    }
+
+    private static bool TryRewiredSplitToggleButtonDown(int joystickIndex)
+    {
+        try
+        {
+            Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+            if (ReferenceEquals(t, null)) return false;
+            System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+            if (ReferenceEquals(controllersProp, null)) return false;
+            object controllersObj = controllersProp.GetValue(null, null);
+            if (ReferenceEquals(controllersObj, null)) return false;
+            object joysticks = null;
+            try
+            {
+                System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                if (!ReferenceEquals(joysticksProp, null)) joysticks = joysticksProp.GetValue(controllersObj, null);
+            }
+            catch { joysticks = null; }
+            if (ReferenceEquals(joysticks, null)) return false;
+            int count = 0;
+            bool hasCount = false;
+            try
+            {
+                System.Reflection.PropertyInfo countProp = joysticks.GetType().GetProperty("Count");
+                if (!ReferenceEquals(countProp, null))
+                {
+                    object c = countProp.GetValue(joysticks, null);
+                    if (c is int) { count = (int)c; hasCount = true; }
+                }
+            }
+            catch { }
+            if (hasCount && joystickIndex >= count) return false;
+            object joy = null;
+            try
+            {
+                System.Reflection.MethodInfo getItem = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                if (!ReferenceEquals(getItem, null)) joy = getItem.Invoke(joysticks, new object[] { joystickIndex });
+            }
+            catch { joy = null; }
+            if (ReferenceEquals(joy, null)) return false;
+            int[] buttons = new int[] { 6, 8 };
+            for (int bi = 0; bi < buttons.Length; bi++)
+            {
+                try
+                {
+                    System.Reflection.MethodInfo getBtnDown = joy.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(getBtnDown, null))
+                    {
+                        object r = getBtnDown.Invoke(joy, new object[] { buttons[bi] });
+                        if (r is bool && (bool)r) return true;
+                    }
+                }
+                catch { }
+            }
+            return false;
+        }
+        catch { return false; }
     }
 
     private void LogDiagnostics()
