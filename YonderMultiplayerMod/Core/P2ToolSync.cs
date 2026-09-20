@@ -156,7 +156,8 @@ namespace YonderMultiplayerMod.Core
                 try { savedIdx = p2.selectedToolIndex; } catch { savedIdx = 0; }
                 try { savedType = p2.selectedCachedToolType; } catch { savedType = IngredientTypes.NONE; }
 
-                // union: P1 tools first (P1 counts), then P2-only carry-over (old counts)
+                // union: P1 tools first verbatim (NONE/hands included, vanilla keeps
+                // it at index 0), then P2-only carry-over (old counts)
                 List<IngredientTypes> newTools = new List<IngredientTypes>(p1Tools.Length + 2);
                 List<int> newNums = new List<int>(p1Tools.Length + 2);
                 List<IngredientTypes> added = null;
@@ -165,7 +166,6 @@ namespace YonderMultiplayerMod.Core
                     for (int i = 0; i < p1Tools.Length; i++)
                     {
                         IngredientTypes t = p1Tools[i];
-                        if (t == IngredientTypes.NONE) continue;
                         if (newTools.Contains(t)) continue;
                         newTools.Add(t);
                         int num = 1;
@@ -187,6 +187,16 @@ namespace YonderMultiplayerMod.Core
                             newNums.Add(num);
                         }
                     }
+                    // safety: vanilla always carries NONE (hands) at index 0
+                    try
+                    {
+                        if (!newTools.Contains(IngredientTypes.NONE))
+                        {
+                            newTools.Insert(0, IngredientTypes.NONE);
+                            newNums.Insert(0, 0);
+                        }
+                    }
+                    catch { }
                     // newly granted = in newTools but not in old P2 list
                     if (!ReferenceEquals(p1Tools, null))
                     {
@@ -266,7 +276,7 @@ namespace YonderMultiplayerMod.Core
                     try
                     {
                         bool hasSaved = false;
-                        try { hasSaved = (savedType != IngredientTypes.NONE) && newTools.Contains(savedType); }
+                        try { hasSaved = newTools.Contains(savedType); }
                         catch { hasSaved = false; }
                         if (hasSaved)
                         {
