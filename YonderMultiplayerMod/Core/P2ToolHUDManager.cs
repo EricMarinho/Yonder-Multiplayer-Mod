@@ -336,6 +336,7 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                try { P2ToolSync.Tick(); } catch { }
                 bool isSplit = false;
                 try { isSplit = PlayerRegistry.IsP2Active && !SplitScreen.IsCinematicNow(); } catch { isSplit = false; }
                 UIMenu_InGameHUD hud = null;

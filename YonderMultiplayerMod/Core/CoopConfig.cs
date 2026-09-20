@@ -24,7 +24,7 @@ namespace YonderMultiplayerMod.Core
         public static bool VerboseInputLog = false;
 
         /// <summary>Log de diagnóstico do singleton (quem é o instance + contagem de quests). Default false; habilitar para investigar quests sumindo.</summary>
-        public static bool VerboseSingletonLog = true;
+        public static bool VerboseSingletonLog = false;
 
         /// <summary>Intervalo mínimo entre logs verbosos (segundos). Default 1.0f.</summary>
         public static float VerboseThrottleSec = 1.0f;
