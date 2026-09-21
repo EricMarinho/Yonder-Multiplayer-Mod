@@ -200,15 +200,38 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (ReferenceEquals(traveler, null)) return false;
+                // Fresh overlay per trip start: kills every stale-rendering class at
+                // once (dead material instance, corrupted batch, disabled canvas,
+                // stale binding). Only when idle - never mid-fade.
+                bool wasIdle = false;
+                try { wasIdle = s_timer <= 0f; } catch { wasIdle = true; }
+                if (wasIdle)
+                {
+                    try
+                    {
+                        if (!ReferenceEquals(s_image, null))
+                        {
+                            try
+                            {
+                                Material oldMat = null;
+                                try { oldMat = s_image.material; } catch { oldMat = null; }
+                                if (!ReferenceEquals(oldMat, null)) try { UnityEngine.Object.Destroy(oldMat); } catch { }
+                            }
+                            catch { }
+                        }
+                    }
+                    catch { }
+                    try { if (!ReferenceEquals(s_root, null)) UnityEngine.Object.Destroy(s_root); } catch { }
+                    try { s_root = null; } catch { }
+                    try { s_canvas = null; } catch { }
+                    try { s_image = null; } catch { }
+                }
                 EnsureCreated();
                 if (ReferenceEquals(s_canvas, null) || ReferenceEquals(s_image, null)) return false;
                 Camera cam = null;
                 try { cam = ResolveCamera(traveler); } catch { cam = null; }
                 if (cam == null) return false;
                 try { s_canvas.worldCamera = cam; } catch { return false; }
-                // One line per fade start: proves where the overlay went (or didn't).
-                bool wasIdle = false;
-                try { wasIdle = s_timer <= 0f; } catch { wasIdle = true; }
                 Color target = new Color(col.x, col.y, col.z, col.w);
                 if (speed <= 0f)
                 {
@@ -240,9 +263,11 @@ namespace YonderMultiplayerMod.Core
                     }
                     try { s_canvas.enabled = true; } catch { }
                     try { if (!s_root.activeSelf) s_root.SetActive(true); } catch { }
+                    // Always log fade starts (2 lines per trip): silent restarts were
+                    // hiding evidence. Restart of an identical in-flight fade stays quiet.
                     try
                     {
-                        if (wasIdle)
+                        if (wasIdle || !same)
                         {
                             string who = "?";
                             try { who = P2FastTravelStatuePatch.IsP2Actor(traveler as Actor) ? "P2" : "P1"; } catch { who = "?"; }
@@ -256,7 +281,9 @@ namespace YonderMultiplayerMod.Core
                             try { cr = cam.rect.ToString(); } catch { cr = "?"; }
                             string spd = "?";
                             try { spd = speed.ToString("F2"); } catch { spd = "?"; }
-                            Debug.Log(string.Format("[YonderMultiplayerMod] teleport fade on {0} cam={1} active={2} enabled={3} rect={4} col={5} speed={6}", who, cn, ca, ce, cr, target, spd));
+                            string flt = "?";
+                            try { flt = P2FastTravelStatuePatch.s_teleportInFlight.ToString(); } catch { flt = "?"; }
+                            Debug.Log(string.Format("[YonderMultiplayerMod] teleport fade on {0} cam={1} active={2} enabled={3} rect={4} col={5} speed={6} inflight={7}", who, cn, ca, ce, cr, target, spd, flt));
                         }
                     }
                     catch { }
@@ -357,6 +384,16 @@ namespace YonderMultiplayerMod.Core
                     if (ReferenceEquals(target, null)) return false;
                     bool ok = false;
                     try { ok = RouteFade(target, col, speed); } catch { ok = false; }
+                    if (!ok)
+                    {
+                        try
+                        {
+                            string who2 = "?";
+                            try { who2 = P2FastTravelStatuePatch.IsP2Actor(target as Actor) ? "P2" : "P1"; } catch { who2 = "?"; }
+                            Debug.Log(string.Format("[YonderMultiplayerMod] teleport fade FALLBACK to global for {0} col={1}", who2, col));
+                        }
+                        catch { }
+                    }
                     return ok;
                 }
                 PlayerController drowner = null;
@@ -382,6 +419,10 @@ namespace YonderMultiplayerMod.Core
                 if (inflight) return true;
                 PlayerController d = null;
                 try { if (DrownerGate(out d) && !ReferenceEquals(d, null)) return true; } catch { }
+                // State, not flags: if our overlay is mid-fade, holds must wait for it
+                // regardless of how flags evolved (races, bypass paths, early Clear).
+                // Mirrors vanilla semantics (its fade-out tail also outlives the trip).
+                try { if (s_timer > 0f) return true; } catch { }
             }
             catch { }
             return false;
