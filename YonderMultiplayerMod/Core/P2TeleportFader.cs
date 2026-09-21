@@ -26,6 +26,8 @@ namespace YonderMultiplayerMod.Core
         private static Color s_current = new Color(0f, 0f, 0f, 0f);
         private static float s_timer;
         private static float s_speed = 1f;
+        private static float s_maxDt;
+        private static int s_frames;
 
         internal static void EnsureCreated()
         {
@@ -233,6 +235,8 @@ namespace YonderMultiplayerMod.Core
                         s_target = target;
                         s_timer = 1f;
                         s_speed = speed;
+                        try { s_maxDt = 0f; } catch { }
+                        try { s_frames = 0; } catch { }
                     }
                     try { s_canvas.enabled = true; } catch { }
                     try { if (!s_root.activeSelf) s_root.SetActive(true); } catch { }
@@ -250,7 +254,9 @@ namespace YonderMultiplayerMod.Core
                             try { ca = cam.gameObject.activeInHierarchy.ToString(); } catch { ca = "?"; }
                             try { ce = cam.enabled.ToString(); } catch { ce = "?"; }
                             try { cr = cam.rect.ToString(); } catch { cr = "?"; }
-                            Debug.Log(string.Format("[YonderMultiplayerMod] teleport fade on {0} cam={1} active={2} enabled={3} rect={4} col={5}", who, cn, ca, ce, cr, target));
+                            string spd = "?";
+                            try { spd = speed.ToString("F2"); } catch { spd = "?"; }
+                            Debug.Log(string.Format("[YonderMultiplayerMod] teleport fade on {0} cam={1} active={2} enabled={3} rect={4} col={5} speed={6}", who, cn, ca, ce, cr, target, spd));
                         }
                     }
                     catch { }
@@ -282,6 +288,13 @@ namespace YonderMultiplayerMod.Core
                         else dt = Time.deltaTime;
                     }
                     catch { try { dt = Time.deltaTime; } catch { dt = 0f; } }
+                    // Clamp: a loading hitch must stretch the fade, never skip it.
+                    // Unclamped, one hitch frame (bank loads, BindResourcePoint) eats
+                    // the whole timer and the warp lands on a clear screen.
+                    try { if (dt < 0f) dt = 0f; } catch { }
+                    try { if (dt > 0.1f) dt = 0.1f; } catch { }
+                    try { if (dt > s_maxDt) s_maxDt = dt; } catch { }
+                    try { s_frames = s_frames + 1; } catch { }
                     float sp = s_speed;
                     try { if (sp <= 0f) sp = 1f; } catch { sp = 1f; }
                     try { s_timer -= dt / sp; } catch { s_timer = 0f; }
@@ -294,6 +307,20 @@ namespace YonderMultiplayerMod.Core
                     }
                     try { s_current = Color.Lerp(s_target, s_prev, Mathf.Clamp01(num)); } catch { try { s_current = s_target; } catch { } }
                     try { Apply(); } catch { }
+                    if (s_timer <= 0f)
+                    {
+                        try
+                        {
+                            string fa = "?";
+                            try { fa = s_current.a.ToString("F2"); } catch { fa = "?"; }
+                            string md = "?";
+                            try { md = s_maxDt.ToString("F3"); } catch { md = "?"; }
+                            string fr = "?";
+                            try { fr = s_frames.ToString(); } catch { fr = "?"; }
+                            Debug.Log(string.Format("[YonderMultiplayerMod] teleport fade done alpha={0} frames={1} maxDt={2}", fa, fr, md));
+                        }
+                        catch { }
+                    }
                 }
             }
             catch { }
