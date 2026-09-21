@@ -1,0 +1,291 @@
+using System;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace YonderMultiplayerMod.Core
+{
+    /// <summary>
+    /// Per-player teleport fade. Vanilla PostController fader is a single fullscreen
+    /// overlay (UIElement_ScreenFade over Helpers.screenRect) shared by menus, pause,
+    /// dialogue and teleports, so it always covers BOTH split-screen halves.
+    /// This helper owns one ScreenSpaceCamera canvas re-targeted to the traveler's
+    /// camera per trip, driven with vanilla timings (CurveInOut over fadeSpeed).
+    /// Only statue-teleport fader calls are routed here (gated by s_teleportInFlight);
+    /// every other game fade keeps using the vanilla global fader untouched.
+    /// Net35 Unity 5.6 CLR2 - no ?. no interpolation no LINQ.
+    /// </summary>
+    public static class P2TeleportFader
+    {
+        private static GameObject s_root;
+        private static Canvas s_canvas;
+        private static Image s_image;
+        private static Color s_prev = new Color(0f, 0f, 0f, 0f);
+        private static Color s_target = new Color(0f, 0f, 0f, 0f);
+        private static Color s_current = new Color(0f, 0f, 0f, 0f);
+        private static float s_timer;
+        private static float s_speed = 1f;
+
+        internal static void EnsureCreated()
+        {
+            try
+            {
+                if (!ReferenceEquals(s_root, null) && !ReferenceEquals(s_canvas, null) && !ReferenceEquals(s_image, null)) return;
+                try
+                {
+                    if (!ReferenceEquals(s_root, null)) UnityEngine.Object.Destroy(s_root);
+                }
+                catch { }
+                s_root = null;
+                s_canvas = null;
+                s_image = null;
+
+                s_root = new GameObject("CoopTeleportFader");
+                try { UnityEngine.Object.DontDestroyOnLoad(s_root); } catch { }
+                s_canvas = s_root.AddComponent<Canvas>();
+                try { s_canvas.renderMode = RenderMode.ScreenSpaceCamera; } catch { }
+                try { s_canvas.planeDistance = 1f; } catch { }
+                try { s_canvas.sortingOrder = 100; } catch { }
+                try { s_canvas.enabled = false; } catch { }
+                GameObject imgGO = new GameObject("FadeImage");
+                try { imgGO.transform.SetParent(s_root.transform, false); } catch { try { imgGO.transform.parent = s_root.transform; } catch { } }
+                s_image = imgGO.AddComponent<Image>();
+                try
+                {
+                    RectTransform rt = imgGO.GetComponent<RectTransform>();
+                    if (!ReferenceEquals(rt, null))
+                    {
+                        rt.anchorMin = Vector2.zero;
+                        rt.anchorMax = Vector2.one;
+                        rt.offsetMin = Vector2.zero;
+                        rt.offsetMax = Vector2.zero;
+                    }
+                }
+                catch { }
+                try { s_image.color = new Color(0f, 0f, 0f, 0f); } catch { }
+                try { s_root.AddComponent<P2TeleportFaderDriver>(); } catch { }
+            }
+            catch { }
+        }
+
+        internal static Camera ResolveCamera(PlayerController traveler)
+        {
+            try
+            {
+                bool isP2 = false;
+                try { isP2 = P2FastTravelStatuePatch.IsP2Actor(traveler as Actor); } catch { isP2 = false; }
+                if (isP2)
+                {
+                    try
+                    {
+                        Camera p2cam = SplitScreen.GetP2Camera();
+                        if (!ReferenceEquals(p2cam, null)) return p2cam;
+                    }
+                    catch { }
+                    return null;
+                }
+                try
+                {
+                    CameraController cc = null;
+                    try { cc = CameraController.instance; } catch { cc = null; }
+                    if (!ReferenceEquals(cc, null))
+                    {
+                        try
+                        {
+                            Camera vc = cc.GetViewCamera();
+                            if (!ReferenceEquals(vc, null)) return vc;
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+                try
+                {
+                    Camera main = Camera.main;
+                    if (!ReferenceEquals(main, null)) return main;
+                }
+                catch { }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>
+        /// Drive the traveler-viewport fade. Returns false when routing is impossible
+        /// (no camera) so the caller falls back to the vanilla global fader.
+        /// </summary>
+        internal static bool RouteFade(PlayerController traveler, Vector4 col, float speed)
+        {
+            try
+            {
+                if (ReferenceEquals(traveler, null)) return false;
+                EnsureCreated();
+                if (ReferenceEquals(s_canvas, null) || ReferenceEquals(s_image, null)) return false;
+                Camera cam = null;
+                try { cam = ResolveCamera(traveler); } catch { cam = null; }
+                if (ReferenceEquals(cam, null)) return false;
+                try { s_canvas.worldCamera = cam; } catch { return false; }
+                Color target = new Color(col.x, col.y, col.z, col.w);
+                if (speed <= 0f)
+                {
+                    try
+                    {
+                        s_prev = target;
+                        s_target = target;
+                        s_current = target;
+                        s_timer = 0f;
+                        s_speed = 1f;
+                        Apply();
+                    }
+                    catch { return false; }
+                    return true;
+                }
+                try
+                {
+                    // Idempotent: same target while interpolating must not restart.
+                    bool same = false;
+                    try { same = s_timer > 0f && Mathf.Abs(s_target.r - target.r) + Mathf.Abs(s_target.g - target.g) + Mathf.Abs(s_target.b - target.b) + Mathf.Abs(s_target.a - target.a) < 0.001f && Mathf.Abs(s_speed - speed) < 0.001f; } catch { same = false; }
+                    if (!same)
+                    {
+                        s_prev = s_current;
+                        s_target = target;
+                        s_timer = 1f;
+                        s_speed = speed;
+                    }
+                    try { s_canvas.enabled = true; } catch { }
+                    try { if (!s_root.activeSelf) s_root.SetActive(true); } catch { }
+                }
+                catch { return false; }
+                return true;
+            }
+            catch { return false; }
+        }
+
+        internal static bool IsInterpolating()
+        {
+            try { return s_timer > 0f; } catch { return false; }
+        }
+
+        internal static void Tick()
+        {
+            try
+            {
+                if (ReferenceEquals(s_image, null) || ReferenceEquals(s_canvas, null)) return;
+                if (s_timer > 0f)
+                {
+                    float dt = 0f;
+                    try
+                    {
+                        TimeController tc = null;
+                        try { tc = TimeController.instance; } catch { tc = null; }
+                        if (!ReferenceEquals(tc, null)) dt = tc.GetAppTimeDelta();
+                        else dt = Time.deltaTime;
+                    }
+                    catch { try { dt = Time.deltaTime; } catch { dt = 0f; } }
+                    float sp = s_speed;
+                    try { if (sp <= 0f) sp = 1f; } catch { sp = 1f; }
+                    try { s_timer -= dt / sp; } catch { s_timer = 0f; }
+                    float num = 0f;
+                    try { num = Helpers.CurveInOut(Mathf.Max(0f, s_timer)); } catch { try { num = Mathf.Max(0f, s_timer); } catch { num = 0f; } }
+                    if (s_timer <= 0f)
+                    {
+                        num = 0f;
+                        s_timer = 0f;
+                    }
+                    try { s_current = Color.Lerp(s_target, s_prev, Mathf.Clamp01(num)); } catch { try { s_current = s_target; } catch { } }
+                    try { Apply(); } catch { }
+                }
+            }
+            catch { }
+        }
+
+        private static void Apply()
+        {
+            try
+            {
+                if (ReferenceEquals(s_image, null) || ReferenceEquals(s_canvas, null)) return;
+                try { s_image.color = s_current; } catch { }
+                bool visible = false;
+                try { visible = (s_current.r + s_current.g + s_current.b + s_current.a) > 0.003921569f; } catch { visible = true; }
+                try { s_canvas.enabled = visible || s_timer > 0f; } catch { }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Called by PostController.SetScreenFader patches. Returns true when the caller
+        /// must SKIP vanilla (routed to traveler viewport), false to run vanilla global.
+        /// </summary>
+        internal static bool TryRoute(Vector4 col, float speed)
+        {
+            try
+            {
+                bool inflight = false;
+                try { inflight = P2FastTravelStatuePatch.s_teleportInFlight; } catch { inflight = false; }
+                if (!inflight) return false;
+                PlayerController target = null;
+                try { target = P2FastTravelStatuePatch.ResolveTarget(); } catch { target = null; }
+                if (ReferenceEquals(target, null)) return false;
+                bool ok = false;
+                try { ok = RouteFade(target, col, speed); } catch { ok = false; }
+                return ok;
+            }
+            catch { return false; }
+        }
+    }
+
+    internal sealed class P2TeleportFaderDriver : MonoBehaviour
+    {
+        private void Update()
+        {
+            try { P2TeleportFader.Tick(); } catch { }
+        }
+    }
+
+    // Route BOTH SetScreenFader overloads used across the game. Only statue-teleport
+    // calls (s_teleportInFlight) are diverted; everything else runs vanilla global.
+    [HarmonyPatch(typeof(PostController), "SetScreenFader", new Type[] { typeof(Vector4), typeof(float), typeof(global::Sprite.DrawQueue) })]
+    internal static class Patch_PostController_SetScreenFader3
+    {
+        static bool Prefix(Vector4 targetCol, float speed)
+        {
+            try { if (P2TeleportFader.TryRoute(targetCol, speed)) return false; } catch { }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(PostController), "SetScreenFader", new Type[] { typeof(Vector4), typeof(float), typeof(float), typeof(global::Sprite.DrawQueue) })]
+    internal static class Patch_PostController_SetScreenFader4
+    {
+        static bool Prefix(Vector4 targetCol, float speed)
+        {
+            try { if (P2TeleportFader.TryRoute(targetCol, speed)) return false; } catch { }
+            return true;
+        }
+    }
+
+    // During a statue teleport, Hold() gates must wait for the TRAVELER's viewport
+    // fade, not the (idle) global one. Outside teleports, vanilla untouched.
+    [HarmonyPatch(typeof(PostController), "IsFadeInterpolating")]
+    internal static class Patch_PostController_IsFadeInterpolating
+    {
+        static bool Prefix(ref bool __result)
+        {
+            try
+            {
+                bool inflight = false;
+                try { inflight = P2FastTravelStatuePatch.s_teleportInFlight; } catch { inflight = false; }
+                if (inflight)
+                {
+                    bool v = false;
+                    try { v = P2TeleportFader.IsInterpolating(); } catch { v = false; }
+                    __result = v;
+                    return false;
+                }
+            }
+            catch { }
+            return true;
+        }
+    }
+}

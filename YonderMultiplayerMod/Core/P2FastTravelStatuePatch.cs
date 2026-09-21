@@ -139,6 +139,8 @@ namespace YonderMultiplayerMod.Core
             try { s_hasStatuePos = false; } catch { }
             try { s_skipWarp = false; } catch { }
             try { s_firstTickPending = false; } catch { }
+            try { s_teleportInFlight = false; } catch { }
+            try { s_step1Started = false; } catch { }
         }
 
         internal static bool IsP2Actor(Actor a)
@@ -165,6 +167,15 @@ namespace YonderMultiplayerMod.Core
         // before SequenceStep0). Consumed once by the Step0 P2 path as an OR with
         // reflection IsFirstTick - insurance if reflection ever regresses.
         internal static bool s_firstTickPending = false;
+
+        // A statue teleport is in flight from ExecuteAction until Step3 Clear().
+        // Re-fires while in flight (P2 standing in the trigger, CollideWith_Stay spam)
+        // are dropped: each restart would re-run first-tick SetTeleportPos and refresh
+        // StreamingController.lastLoadFrameCount, making IsWorldReady() false forever.
+        internal static bool s_teleportInFlight = false;
+        internal static float s_teleportStartTime = -999f;
+        internal static bool s_step1Started = false;
+        internal static float s_step1StartTime = -999f;
 
         /// <summary>
         /// DIAG-proven: "sequenceStep" is declared on base EventSequence, NOT on
@@ -570,12 +581,33 @@ namespace YonderMultiplayerMod.Core
     [HarmonyPatch(typeof(BehaviourActionTeleportPlayer), "ExecuteAction")]
     internal static class Patch_BehaviourActionTeleportPlayer_ExecuteAction
     {
-        static void Prefix(BehaviourActionTeleportPlayer __instance)
+        static bool Prefix(BehaviourActionTeleportPlayer __instance)
         {
             try
             {
+                float now0 = 0f;
+                try { now0 = Time.realtimeSinceStartup; } catch { try { now0 = Time.time; } catch { now0 = 0f; } }
+                // Debounce: the shared event instance runs ONE teleport at a time. A re-fire
+                // while one is in flight (trigger spam under a standing player) would restart
+                // the sequence and refresh SetTeleportPos, starving IsWorldReady forever.
+                try
+                {
+                    if (P2FastTravelStatuePatch.s_teleportInFlight)
+                    {
+                        if (now0 - P2FastTravelStatuePatch.s_teleportStartTime < 30f)
+                        {
+                            try { Debug.Log("[YonderMultiplayerMod] statue teleport dropped, another in flight"); } catch { }
+                            return false;
+                        }
+                        try { P2FastTravelStatuePatch.s_teleportInFlight = false; } catch { }
+                    }
+                }
+                catch { }
                 // Arm first-tick insurance: Step0 consumes this once (OR with reflection).
                 try { P2FastTravelStatuePatch.s_firstTickPending = true; } catch { }
+                try { P2FastTravelStatuePatch.s_teleportInFlight = true; } catch { }
+                try { P2FastTravelStatuePatch.s_teleportStartTime = now0; } catch { }
+                try { P2FastTravelStatuePatch.s_step1Started = false; } catch { }
                 try
                 {
                     if (!ReferenceEquals(__instance, null) && !ReferenceEquals(__instance.teleportBody, null))
@@ -604,12 +636,13 @@ namespace YonderMultiplayerMod.Core
                         object v = fLast.GetValue(null);
                         if (v is float) lastT = (float)v;
                     }
-                    if (now - lastT < 5f) return;
+                    if (now - lastT < 5f) return true;
                 }
                 catch { }
                 // otherwise infer nearest player to any statue? fallback to nearest player to hub? just keep P1.
             }
             catch { }
+            return true;
         }
     }
 
@@ -705,14 +738,6 @@ namespace YonderMultiplayerMod.Core
                     }
                     catch { }
 
-                    // DIAG-1 (temp): confirm the fixed lookup. No behavior change.
-                    try
-                    {
-                        string stepState = ReferenceEquals(stepObj, null) ? "null" : stepObj.GetType().FullName;
-                        try { Debug.Log(string.Format("[YonderMultiplayerMod][DIAG] Step0 P2 isFirst={0} stepObj={1}", isFirst, stepState)); } catch { }
-                    }
-                    catch { }
-
                     if (isFirst)
                     {
                         try { GameController.instance.Action_InGameNoMenu(); } catch { }
@@ -804,57 +829,6 @@ namespace YonderMultiplayerMod.Core
                                     {
                                         try { P2FastTravelStatuePatch.s_skipWarp = false; } catch { }
                                     }
-                                    // DIAG-2 (temp): hubContainer state + inactive-inclusive search. No behavior change.
-                                    try
-                                    {
-                                        string hcNull = ReferenceEquals(FastTravelHubContainer.hubContainer, null) ? "null" : "ok";
-                                        string hcActive = "?";
-                                        string hcPos = "?";
-                                        string hcKids = "?";
-                                        try
-                                        {
-                                            if (!ReferenceEquals(FastTravelHubContainer.hubContainer, null))
-                                            {
-                                                hcActive = FastTravelHubContainer.hubContainer.gameObject.activeInHierarchy.ToString();
-                                                hcPos = FastTravelHubContainer.hubContainer.transform.position.ToString();
-                                                try { hcKids = FastTravelHubContainer.hubContainer.transform.childCount.ToString(); } catch { hcKids = "err"; }
-                                            }
-                                        }
-                                        catch { }
-                                        string allFound = "?";
-                                        try
-                                        {
-                                            UnityEngine.Object[] all = Resources.FindObjectsOfTypeAll(typeof(Transform));
-                                            int n = 0;
-                                            string detail = "";
-                                            if (!ReferenceEquals(all, null))
-                                            {
-                                                for (int i = 0; i < all.Length; i++)
-                                                {
-                                                    try
-                                                    {
-                                                        Transform tr = all[i] as Transform;
-                                                        if (ReferenceEquals(tr, null)) continue;
-                                                        if (tr.name == "HubEntryLocation")
-                                                        {
-                                                            n++;
-                                                            bool act = false;
-                                                            try { act = tr.gameObject.activeInHierarchy; } catch { }
-                                                            string pp = "?";
-                                                            try { pp = tr.position.ToString(); } catch { }
-                                                            detail = detail + (act ? "active" : "inactive") + "@" + pp + ";";
-                                                        }
-                                                    }
-                                                    catch { }
-                                                }
-                                            }
-                                            allFound = n.ToString() + "[" + detail + "]";
-                                        }
-                                        catch (System.Exception exAll) { try { allFound = "err:" + exAll.GetType().Name; } catch { allFound = "err"; } }
-                                        bool goNull = ReferenceEquals(hubGO, null);
-                                        try { Debug.Log(string.Format("[YonderMultiplayerMod][DIAG] hubFind goNull={0} hubPos={1} container={2} active={3} cpos={4} kids={5} allMatches={6}", goNull, hubPos, hcNull, hcActive, hcPos, hcKids, allFound)); } catch { }
-                                    }
-                                    catch { }
                                     FieldInfo fHubPos = typeof(Event_GenericPlayerTeleport).GetField("hubInitialPos", BindingFlags.NonPublic | BindingFlags.Instance);
                                     if (!ReferenceEquals(fHubPos, null)) fHubPos.SetValue(__instance, hubPos);
                                     StreamingController.instance.SetTeleportPos(hubPos);
@@ -982,14 +956,37 @@ namespace YonderMultiplayerMod.Core
                     Event_GenericPlayerTeleport.GenericTeleportBody body = bodyObj as Event_GenericPlayerTeleport.GenericTeleportBody;
                     if (ReferenceEquals(body, null)) return true;
 
-                    // DIAG-3 (temp): what destination does the body resolve to? No behavior change.
+                    // Timeout escape: if Step1 stays held too long (dest never ready),
+                    // finish the event with the traveler in place instead of locking
+                    // the fade forever. Normal trips complete in seconds.
                     try
                     {
-                        string tt = "?";
-                        try { tt = body.teleDestType.ToString(); } catch { tt = "err"; }
-                        string dp = "?";
-                        try { dp = body.GetDestinationPos().ToString(); } catch (System.Exception exDp) { try { dp = "err:" + exDp.GetType().Name; } catch { dp = "err"; } }
-                        try { Debug.Log(string.Format("[YonderMultiplayerMod][DIAG] Step1 P2 teleDest={0} destPos={1}", tt, dp)); } catch { }
+                        float now1 = 0f;
+                        try { now1 = Time.realtimeSinceStartup; } catch { try { now1 = Time.time; } catch { now1 = 0f; } }
+                        bool started = false;
+                        try { started = P2FastTravelStatuePatch.s_step1Started; } catch { started = false; }
+                        if (!started)
+                        {
+                            try { P2FastTravelStatuePatch.s_step1Started = true; } catch { }
+                            try { P2FastTravelStatuePatch.s_step1StartTime = now1; } catch { }
+                        }
+                        else
+                        {
+                            float t0 = 0f;
+                            try { t0 = P2FastTravelStatuePatch.s_step1StartTime; } catch { t0 = now1; }
+                            if (now1 - t0 > 20f)
+                            {
+                                try { Debug.LogError("[YonderMultiplayerMod] statue teleport P2: Step1 timeout, staying in place"); } catch { }
+                                try
+                                {
+                                    object so = P2FastTravelStatuePatch.GetSequenceStep(__instance);
+                                    P2FastTravelStatuePatch.InvokeHold(so, false);
+                                }
+                                catch { }
+                                try { P2FastTravelStatuePatch.Clear(); } catch { }
+                                return false;
+                            }
+                        }
                     }
                     catch { }
 
@@ -1259,6 +1256,117 @@ namespace YonderMultiplayerMod.Core
                 P2FastTravelStatuePatch.Clear();
             }
             catch { }
+        }
+    }
+
+    // Vanilla FastTravelHubContainer.ExitHub() dereferences enviroOverride.goRef and
+    // UIAndActionBody.goRef, which are only set by EnterHub and nulled by ExitHub itself.
+    // Any second ExitHub without an EnterHub in between (unbalanced Enter/Exit across
+    // P1/P2 trips, or Step1 re-running while flag stays true) throws NRE BEFORE Hold(),
+    // softlocking the sequence in Step1 forever: fade stuck + per-frame error spam.
+    // This Prefix replicates ExitHub null-safely and skips the original for BOTH paths.
+    [HarmonyPatch(typeof(FastTravelHubContainer), "ExitHub")]
+    internal static class Patch_FastTravelHubContainer_ExitHub
+    {
+        static bool Prefix(FastTravelHubContainer __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return false;
+                object eob = null;
+                object uia = null;
+                try
+                {
+                    FieldInfo fEob = typeof(FastTravelHubContainer).GetField("enviroOverride", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fEob, null)) eob = fEob.GetValue(__instance);
+                }
+                catch { eob = null; }
+                try
+                {
+                    FieldInfo fUia = typeof(FastTravelHubContainer).GetField("UIAndActionBody", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fUia, null)) uia = fUia.GetValue(__instance);
+                }
+                catch { uia = null; }
+                bool unbalanced = ReferenceEquals(eob, null) || ReferenceEquals(uia, null);
+                try
+                {
+                    if (unbalanced) Debug.Log("[YonderMultiplayerMod] ExitHub unbalanced (no matching EnterHub), safe cleanup applied");
+                }
+                catch { }
+
+                try { FastTravelHubContainer.SetPhysicallyInHub(false); } catch { }
+                try { MusicMan.instance.RemoveMusicState(MusicMan.MusicState.WhiteVoid); } catch { }
+                try { WeatherController.instance.ResetAllWeather(true); } catch { }
+                try { DetailMeshController.instance.EnableDetailCritters(true); } catch { }
+                try { WeatherController.instance.EnableAmbientEmission(true); } catch { }
+                try { SceneController.instance.mapFoW.SetLock(false); } catch { }
+                try
+                {
+                    if (!ReferenceEquals(eob, null))
+                    {
+                        GameObject goRef = null;
+                        try
+                        {
+                            FieldInfo fGo = eob.GetType().GetField("goRef", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(fGo, null)) goRef = fGo.GetValue(eob) as GameObject;
+                        }
+                        catch { goRef = null; }
+                        if (!ReferenceEquals(goRef, null))
+                        {
+                            try { WorldFXController.instance.RemoveEnviroOverride(goRef); } catch { }
+                        }
+                    }
+                }
+                catch { }
+                try
+                {
+                    PlayerController p1 = null;
+                    try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+                    if (ReferenceEquals(p1, null)) try { p1 = PlayerController.instance; } catch { p1 = null; }
+                    if (!ReferenceEquals(p1, null) && !ReferenceEquals(p1.gameObject, null))
+                    {
+                        try { p1.SetLanternRequest(p1.gameObject, LanternRequestType.REMOVE_REQUEST); } catch { }
+                        try { GameController.instance.RemoveSaveDisable(p1.gameObject); } catch { }
+                        try { WeatherController.instance.SetWeatherRequest(p1.gameObject, WeatherRequestType.REMOVE_REQUEST, WeatherEventType.NORMAL_AMBIENT); } catch { }
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (!ReferenceEquals(uia, null))
+                    {
+                        GameObject goRef2 = null;
+                        try
+                        {
+                            FieldInfo fGo2 = uia.GetType().GetField("goRef", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(fGo2, null)) goRef2 = fGo2.GetValue(uia) as GameObject;
+                        }
+                        catch { goRef2 = null; }
+                        if (!ReferenceEquals(goRef2, null))
+                        {
+                            try { GameController.instance.RemoveUIAndActionsOverride(goRef2); } catch { }
+                        }
+                    }
+                }
+                catch { }
+                try
+                {
+                    FieldInfo fEob2 = typeof(FastTravelHubContainer).GetField("enviroOverride", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fEob2, null)) fEob2.SetValue(__instance, null);
+                }
+                catch { }
+                try
+                {
+                    FieldInfo fUia2 = typeof(FastTravelHubContainer).GetField("UIAndActionBody", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(fUia2, null)) fUia2.SetValue(__instance, null);
+                }
+                catch { }
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
         }
     }
 }
