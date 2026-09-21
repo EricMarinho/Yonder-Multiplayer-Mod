@@ -45,12 +45,33 @@ namespace YonderMultiplayerMod.Core
                 try { UnityEngine.Object.DontDestroyOnLoad(s_root); } catch { }
                 s_canvas = s_root.AddComponent<Canvas>();
                 try { s_canvas.renderMode = RenderMode.ScreenSpaceCamera; } catch { }
-                try { s_canvas.planeDistance = 1f; } catch { }
+                try { s_canvas.planeDistance = 0.3f; } catch { }
                 try { s_canvas.sortingOrder = 100; } catch { }
                 try { s_canvas.enabled = false; } catch { }
                 GameObject imgGO = new GameObject("FadeImage");
                 try { imgGO.transform.SetParent(s_root.transform, false); } catch { try { imgGO.transform.parent = s_root.transform; } catch { } }
                 s_image = imgGO.AddComponent<Image>();
+                // Depth-proof: world geometry closer than planeDistance (player body,
+                // near walls, foliage, particles) must not cover the fade. Disable
+                // depth testing and draw late (overlay queue), like the vanilla
+                // fader's late draw queue. Silent fallback to default UI material.
+                try
+                {
+                    Shader uiShader = null;
+                    try { uiShader = Shader.Find("UI/Default"); } catch { uiShader = null; }
+                    if (!ReferenceEquals(uiShader, null))
+                    {
+                        Material fadeMat = null;
+                        try { fadeMat = new Material(uiShader); } catch { fadeMat = null; }
+                        if (!ReferenceEquals(fadeMat, null))
+                        {
+                            try { fadeMat.SetInt("unity_GUIZTestMode", (int)UnityEngine.Rendering.CompareFunction.Always); } catch { }
+                            try { fadeMat.renderQueue = 4000; } catch { }
+                            try { s_image.material = fadeMat; } catch { }
+                        }
+                    }
+                }
+                catch { }
                 try
                 {
                     RectTransform rt = imgGO.GetComponent<RectTransform>();
