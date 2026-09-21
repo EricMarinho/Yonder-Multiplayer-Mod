@@ -785,33 +785,11 @@ namespace YonderMultiplayerMod.Core
 
                         if (!ReferenceEquals(body, null))
                         {
-                            try
-                            {
-                                // PostController.instance.SetScreenFader
-                                MethodInfo mFader = null;
-                                try
-                                {
-                                    Type pt = typeof(PostController);
-                                    object postInst = null;
-                                    try { postInst = typeof(PostController).GetProperty("instance", BindingFlags.Public | BindingFlags.Static).GetValue(null, null); } catch { }
-                                    if (!ReferenceEquals(postInst, null))
-                                    {
-                                        mFader = pt.GetMethod("SetScreenFader", BindingFlags.Public | BindingFlags.Instance);
-                                        if (!ReferenceEquals(mFader, null))
-                                        {
-                                            Vector4 fadeCol = body.fadeCol;
-                                            float fadeIn = body.fadeSpeedIn;
-                                            // use Sprite.DrawQueue.DPG0_PRE = 0? need enum
-                                            object drawQueue = 0;
-                                            try { drawQueue = Enum.Parse(Type.GetType("Sprite+DrawQueue, Assembly-CSharp") ?? typeof(object), "DPG0_PRE"); } catch { }
-                                            // fallback: use int 0
-                                            try { mFader.Invoke(postInst, new object[] { fadeCol, fadeIn, drawQueue }); } catch { try { mFader.Invoke(postInst, new object[] { fadeCol, fadeIn, 0 }); } catch { } }
-                                        }
-                                    }
-                                }
-                                catch { }
-                            }
-                            catch { }
+                            // Direct call (not reflection): PostController.instance is a
+                            // public static FIELD, so the old GetProperty("instance")
+                            // lookup returned null and this fade-in never ran for P2.
+                            // Routed by our Prefix to the traveler viewport.
+                            try { PostController.instance.SetScreenFader(body.fadeCol, body.fadeSpeedIn, global::Sprite.DrawQueue.DPG0_PRE); } catch { }
 
                             bool isToHub = false;
                             try { isToHub = body.IsTravelToHub(); } catch { isToHub = false; }
