@@ -100,8 +100,9 @@ namespace YonderMultiplayerMod.Core
                 {
                     try
                     {
+                        // NOTE: Unity ==null (not ReferenceEquals) to catch destroyed cameras.
                         Camera p2cam = SplitScreen.GetP2Camera();
-                        if (!ReferenceEquals(p2cam, null)) return p2cam;
+                        if (p2cam != null && p2cam.gameObject.activeInHierarchy && p2cam.enabled) return p2cam;
                     }
                     catch { }
                     return null;
@@ -110,12 +111,12 @@ namespace YonderMultiplayerMod.Core
                 {
                     CameraController cc = null;
                     try { cc = CameraController.instance; } catch { cc = null; }
-                    if (!ReferenceEquals(cc, null))
+                    if (cc != null)
                     {
                         try
                         {
                             Camera vc = cc.GetViewCamera();
-                            if (!ReferenceEquals(vc, null)) return vc;
+                            if (vc != null && vc.gameObject.activeInHierarchy && vc.enabled) return vc;
                         }
                         catch { }
                     }
@@ -124,12 +125,68 @@ namespace YonderMultiplayerMod.Core
                 try
                 {
                     Camera main = Camera.main;
-                    if (!ReferenceEquals(main, null)) return main;
+                    if (main != null && main.gameObject.activeInHierarchy && main.enabled) return main;
                 }
                 catch { }
             }
             catch { }
             return null;
+        }
+
+        private static FieldInfo s_fVanillaFadeInterp;
+
+        internal static bool VanillaInterpolating()
+        {
+            try
+            {
+                if (ReferenceEquals(s_fVanillaFadeInterp, null))
+                {
+                    try { s_fVanillaFadeInterp = typeof(PostController).GetField("bFadeInterpolating", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { s_fVanillaFadeInterp = null; }
+                }
+                if (ReferenceEquals(s_fVanillaFadeInterp, null)) return false;
+                PostController post = null;
+                try { post = PostController.instance; } catch { post = null; }
+                if (ReferenceEquals(post, null)) return false;
+                object v = null;
+                try { v = s_fVanillaFadeInterp.GetValue(post); } catch { v = null; }
+                if (v is bool) return (bool)v;
+            }
+            catch { }
+            return false;
+        }
+
+        internal static bool DrownerGate(out PlayerController drowner)
+        {
+            drowner = null;
+            try
+            {
+                PlayerController d = null;
+                float t = -999f;
+                try { d = s_lastDrowner; } catch { d = null; }
+                try { t = s_lastDrownTime; } catch { t = -999f; }
+                if (ReferenceEquals(d, null)) return false;
+                float now = 0f;
+                try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
+                if (now - t > 5f) return false;
+                drowner = d;
+                return true;
+            }
+            catch { drowner = null; return false; }
+        }
+
+        internal static PlayerController s_lastDrowner;
+        internal static float s_lastDrownTime = -999f;
+
+        internal static void RememberDrowner(PlayerController pc)
+        {
+            try
+            {
+                if (ReferenceEquals(pc, null)) return;
+                if (ReferenceEquals(pc.gameObject, null)) return;
+                s_lastDrowner = pc;
+                try { s_lastDrownTime = Time.realtimeSinceStartup; } catch { try { s_lastDrownTime = Time.time; } catch { s_lastDrownTime = 0f; } }
+            }
+            catch { }
         }
 
         /// <summary>
@@ -145,8 +202,11 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(s_canvas, null) || ReferenceEquals(s_image, null)) return false;
                 Camera cam = null;
                 try { cam = ResolveCamera(traveler); } catch { cam = null; }
-                if (ReferenceEquals(cam, null)) return false;
+                if (cam == null) return false;
                 try { s_canvas.worldCamera = cam; } catch { return false; }
+                // One line per fade start: proves where the overlay went (or didn't).
+                bool wasIdle = false;
+                try { wasIdle = s_timer <= 0f; } catch { wasIdle = true; }
                 Color target = new Color(col.x, col.y, col.z, col.w);
                 if (speed <= 0f)
                 {
@@ -176,6 +236,24 @@ namespace YonderMultiplayerMod.Core
                     }
                     try { s_canvas.enabled = true; } catch { }
                     try { if (!s_root.activeSelf) s_root.SetActive(true); } catch { }
+                    try
+                    {
+                        if (wasIdle)
+                        {
+                            string who = "?";
+                            try { who = P2FastTravelStatuePatch.IsP2Actor(traveler as Actor) ? "P2" : "P1"; } catch { who = "?"; }
+                            string cn = "?";
+                            string ca = "?";
+                            string ce = "?";
+                            string cr = "?";
+                            try { cn = cam.gameObject.name; } catch { cn = "?"; }
+                            try { ca = cam.gameObject.activeInHierarchy.ToString(); } catch { ca = "?"; }
+                            try { ce = cam.enabled.ToString(); } catch { ce = "?"; }
+                            try { cr = cam.rect.ToString(); } catch { cr = "?"; }
+                            Debug.Log(string.Format("[YonderMultiplayerMod] teleport fade on {0} cam={1} active={2} enabled={3} rect={4} col={5}", who, cn, ca, ce, cr, target));
+                        }
+                    }
+                    catch { }
                 }
                 catch { return false; }
                 return true;
@@ -237,6 +315,7 @@ namespace YonderMultiplayerMod.Core
         /// <summary>
         /// Called by PostController.SetScreenFader patches. Returns true when the caller
         /// must SKIP vanilla (routed to traveler viewport), false to run vanilla global.
+        /// Routes statue teleports (in-flight traveler) and death/respawn fades (drowner).
         /// </summary>
         internal static bool TryRoute(Vector4 col, float speed)
         {
@@ -244,15 +323,41 @@ namespace YonderMultiplayerMod.Core
             {
                 bool inflight = false;
                 try { inflight = P2FastTravelStatuePatch.s_teleportInFlight; } catch { inflight = false; }
-                if (!inflight) return false;
-                PlayerController target = null;
-                try { target = P2FastTravelStatuePatch.ResolveTarget(); } catch { target = null; }
-                if (ReferenceEquals(target, null)) return false;
-                bool ok = false;
-                try { ok = RouteFade(target, col, speed); } catch { ok = false; }
-                return ok;
+                if (inflight)
+                {
+                    PlayerController target = null;
+                    try { target = P2FastTravelStatuePatch.ResolveTarget(); } catch { target = null; }
+                    if (ReferenceEquals(target, null)) return false;
+                    bool ok = false;
+                    try { ok = RouteFade(target, col, speed); } catch { ok = false; }
+                    return ok;
+                }
+                PlayerController drowner = null;
+                bool hasDrowner = false;
+                try { hasDrowner = DrownerGate(out drowner); } catch { hasDrowner = false; }
+                if (hasDrowner && !ReferenceEquals(drowner, null))
+                {
+                    bool ok2 = false;
+                    try { ok2 = RouteFade(drowner, col, speed); } catch { ok2 = false; }
+                    return ok2;
+                }
+                return false;
             }
             catch { return false; }
+        }
+
+        internal static bool FadeGateActive()
+        {
+            try
+            {
+                bool inflight = false;
+                try { inflight = P2FastTravelStatuePatch.s_teleportInFlight; } catch { inflight = false; }
+                if (inflight) return true;
+                PlayerController d = null;
+                try { if (DrownerGate(out d) && !ReferenceEquals(d, null)) return true; } catch { }
+            }
+            catch { }
+            return false;
         }
     }
 
@@ -286,8 +391,9 @@ namespace YonderMultiplayerMod.Core
         }
     }
 
-    // During a statue teleport, Hold() gates must wait for the TRAVELER's viewport
-    // fade, not the (idle) global one. Outside teleports, vanilla untouched.
+    // While a routed fade is active (statue teleport or death/respawn), Hold()
+    // gates must wait for whichever fade is actually running: ours OR vanilla's.
+    // Outside those flows, vanilla untouched.
     [HarmonyPatch(typeof(PostController), "IsFadeInterpolating")]
     internal static class Patch_PostController_IsFadeInterpolating
     {
@@ -295,18 +401,46 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                bool inflight = false;
-                try { inflight = P2FastTravelStatuePatch.s_teleportInFlight; } catch { inflight = false; }
-                if (inflight)
+                bool gated = false;
+                try { gated = P2TeleportFader.FadeGateActive(); } catch { gated = false; }
+                if (gated)
                 {
-                    bool v = false;
-                    try { v = P2TeleportFader.IsInterpolating(); } catch { v = false; }
-                    __result = v;
+                    bool ours = false;
+                    bool vanilla = false;
+                    try { ours = P2TeleportFader.IsInterpolating(); } catch { ours = false; }
+                    try { vanilla = P2TeleportFader.VanillaInterpolating(); } catch { vanilla = false; }
+                    __result = ours || vanilla;
                     return false;
                 }
             }
             catch { }
             return true;
+        }
+    }
+
+    // Death/respawn fade (drowning state machine) belongs to whoever is drowning.
+    // Records only non-SAFE states so idle players never capture the gate.
+    [HarmonyPatch(typeof(PlayerController), "TickDrowning")]
+    internal static class Patch_PlayerController_TickDrowning
+    {
+        static void Prefix(PlayerController __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return;
+                if (ReferenceEquals(__instance.gameObject, null)) return;
+                FieldInfo fState = null;
+                try { fState = typeof(PlayerController).GetField("drownState", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { fState = null; }
+                if (ReferenceEquals(fState, null)) return;
+                object st = null;
+                try { st = fState.GetValue(__instance); } catch { st = null; }
+                if (ReferenceEquals(st, null)) return;
+                string s = "";
+                try { s = st.ToString(); } catch { s = ""; }
+                if (s == "SAFE" || s.Length == 0) return;
+                try { P2TeleportFader.RememberDrowner(__instance); } catch { }
+            }
+            catch { }
         }
     }
 }
