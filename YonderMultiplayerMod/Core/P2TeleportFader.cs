@@ -326,7 +326,7 @@ namespace YonderMultiplayerMod.Core
                 if (inflight)
                 {
                     PlayerController target = null;
-                    try { target = P2FastTravelStatuePatch.ResolveTarget(); } catch { target = null; }
+                    try { target = P2FastTravelStatuePatch.ResolveTripTarget(); } catch { target = null; }
                     if (ReferenceEquals(target, null)) return false;
                     bool ok = false;
                     try { ok = RouteFade(target, col, speed); } catch { ok = false; }

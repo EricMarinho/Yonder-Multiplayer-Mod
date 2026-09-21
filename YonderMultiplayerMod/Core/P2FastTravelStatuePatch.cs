@@ -50,6 +50,10 @@ namespace YonderMultiplayerMod.Core
             {
                 if (ReferenceEquals(a, null)) return;
                 if (ReferenceEquals(a.gameObject, null)) return;
+                // Frozen mid-trip: the trip stamp (s_tripTraveler) owns attribution until
+                // Step3 Clear(). Otherwise a player parked on any trigger keeps stealing
+                // ResolveTarget every frame and the fade/occupancy jumps screens/players.
+                try { if (s_teleportInFlight) return; } catch { }
                 s_lastInteractor = a;
                 try { s_lastTime = Time.realtimeSinceStartup; } catch { try { s_lastTime = Time.time; } catch { s_lastTime = 0f; } }
                 string who = "unknown";
@@ -141,6 +145,7 @@ namespace YonderMultiplayerMod.Core
             try { s_firstTickPending = false; } catch { }
             try { s_teleportInFlight = false; } catch { }
             try { s_step1Started = false; } catch { }
+            try { s_tripTraveler = null; } catch { }
         }
 
         internal static bool IsP2Actor(Actor a)
@@ -176,6 +181,29 @@ namespace YonderMultiplayerMod.Core
         internal static float s_teleportStartTime = -999f;
         internal static bool s_step1Started = false;
         internal static float s_step1StartTime = -999f;
+
+        // Trip attribution, frozen at trigger time (ExecuteAction passthrough).
+        // Like the death fade's direct instance: never re-resolved mid-trip, so a
+        // player parked on any trigger cannot steal ResolveTarget mid-flight and
+        // jump the fade/occupancy to the wrong screen/player.
+        internal static PlayerController s_tripTraveler;
+
+        internal static PlayerController ResolveTripTarget()
+        {
+            try
+            {
+                if (s_teleportInFlight && !ReferenceEquals(s_tripTraveler, null))
+                {
+                    try
+                    {
+                        if (!ReferenceEquals(s_tripTraveler.gameObject, null)) return s_tripTraveler;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            try { return ResolveTarget(); } catch { return null; }
+        }
 
         /// <summary>
         /// DIAG-proven: "sequenceStep" is declared on base EventSequence, NOT on
@@ -608,6 +636,9 @@ namespace YonderMultiplayerMod.Core
                 try { P2FastTravelStatuePatch.s_teleportInFlight = true; } catch { }
                 try { P2FastTravelStatuePatch.s_teleportStartTime = now0; } catch { }
                 try { P2FastTravelStatuePatch.s_step1Started = false; } catch { }
+                // Freeze trip attribution now: the trigger just recorded the true
+                // interactor (Collide/Interact ran in this same call stack).
+                try { P2FastTravelStatuePatch.s_tripTraveler = P2FastTravelStatuePatch.ResolveTarget(); } catch { }
                 try
                 {
                     if (!ReferenceEquals(__instance, null) && !ReferenceEquals(__instance.teleportBody, null))
@@ -657,7 +688,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (ReferenceEquals(__instance, null)) return;
-                PlayerController target = P2FastTravelStatuePatch.ResolveTarget();
+                PlayerController target = P2FastTravelStatuePatch.ResolveTripTarget();
                 bool isP2 = false;
                 try { isP2 = P2FastTravelStatuePatch.IsP2Actor(target); } catch { isP2 = false; }
                 if (!isP2) return;
@@ -712,7 +743,7 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                PlayerController target = P2FastTravelStatuePatch.ResolveTarget();
+                PlayerController target = P2FastTravelStatuePatch.ResolveTripTarget();
                 bool isP2 = false;
                 try { isP2 = P2FastTravelStatuePatch.IsP2Actor(target); } catch { isP2 = false; }
                 if (!isP2) return true; // P1 -> vanilla
@@ -943,7 +974,7 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                PlayerController target = P2FastTravelStatuePatch.ResolveTarget();
+                PlayerController target = P2FastTravelStatuePatch.ResolveTripTarget();
                 bool isP2 = false;
                 try { isP2 = P2FastTravelStatuePatch.IsP2Actor(target); } catch { isP2 = false; }
                 if (!isP2) return true;
@@ -1151,7 +1182,7 @@ namespace YonderMultiplayerMod.Core
                 if (!toHub) return;
                 try
                 {
-                    PlayerController target = P2FastTravelStatuePatch.ResolveTarget();
+                    PlayerController target = P2FastTravelStatuePatch.ResolveTripTarget();
                     if (ReferenceEquals(target, null)) return;
                     P2FastTravelStatuePatch.HubOccupancy.MarkEntered(target);
                     P2FastTravelStatuePatch.HubOccupancy.EnsureActive();
@@ -1181,7 +1212,7 @@ namespace YonderMultiplayerMod.Core
                 if (!toHub && !fromHub) return;
                 try
                 {
-                    PlayerController target = P2FastTravelStatuePatch.ResolveTarget();
+                    PlayerController target = P2FastTravelStatuePatch.ResolveTripTarget();
                     if (ReferenceEquals(target, null)) return;
                     if (toHub)
                     {
@@ -1223,7 +1254,7 @@ namespace YonderMultiplayerMod.Core
                             {
                                 try
                                 {
-                                    PlayerController target = P2FastTravelStatuePatch.ResolveTarget();
+                                    PlayerController target = P2FastTravelStatuePatch.ResolveTripTarget();
                                     if (!ReferenceEquals(target, null)) P2FastTravelStatuePatch.HubOccupancy.MarkExited(target);
                                 }
                                 catch { }
@@ -1246,7 +1277,7 @@ namespace YonderMultiplayerMod.Core
                 // (Step0 hid them on target, vanilla Step3 only restores P1).
                 try
                 {
-                    PlayerController target = P2FastTravelStatuePatch.ResolveTarget();
+                    PlayerController target = P2FastTravelStatuePatch.ResolveTripTarget();
                     if (!ReferenceEquals(target, null))
                     {
                         try { target.HideInteractionPromptIcons(false); } catch { }
