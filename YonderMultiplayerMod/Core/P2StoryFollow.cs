@@ -7,9 +7,10 @@ namespace YonderMultiplayerMod.Core
 {
     /// <summary>
     /// Auto-follow de historia: quando P1 teleporta via qualquer evento (GenericTeleport/fast-travel,
-    /// TeleportKnot, FerryRide, intro barco/caverna), P2 é levado junto (+1.2m offset).
+    /// TeleportKnot, intro barco/caverna), P2 é levado junto (+1.2m offset).
+    /// FerryRide é per-interactor (P2FerryRidePatch) e nunca espelha — cada jogador viaja sozinho.
     /// Unica excecao: revive (SetPlayerPos[..., bIsRespawn=true]) nunca entra — cada jogador respawna sozinho.
-    /// Whitelist ampla por pedido: tudo menos revive. Bypass cinematic.
+    /// Whitelist ampla por pedido: tudo menos revive e ferry. Bypass cinematic.
     /// </summary>
     public static class P2StoryFollow
     {
@@ -229,23 +230,9 @@ namespace YonderMultiplayerMod.Core
         }
     }
 
-    [HarmonyPatch(typeof(Event_032_FerryRide), "SequenceStep1")]
-    internal static class Patch_FerryRide_Step1
-    {
-        static void Postfix(Event_032_FerryRide __instance)
-        {
-            try
-            {
-                if (ReferenceEquals(__instance, null)) return;
-                FieldInfo f = typeof(Event_032_FerryRide).GetField("playerDestination", BindingFlags.Public | BindingFlags.Instance);
-                Transform t = null;
-                if (!ReferenceEquals(f, null)) t = f.GetValue(__instance) as Transform;
-                if (ReferenceEquals(t, null)) return;
-                P2StoryFollow.TryMirror(t.position, t.rotation, "FerryRide1");
-            }
-            catch { }
-        }
-    }
+    // FerryRide is per-interactor (P2FerryRidePatch) — never auto-mirror.
+    // This stub intentionally replaces the old Patch_FerryRide_Step1 postfix so
+    // no build or scene keeps dragging the other player along on ferry rides.
 
     [HarmonyPatch(typeof(Event_GameIntro_WakeUpScene), "SequenceStep8")]
     internal static class Patch_WakeUpScene_Step8

@@ -12,7 +12,8 @@ namespace YonderMultiplayerMod.Core
     /// dialogue and teleports, so it always covers BOTH split-screen halves.
     /// This helper owns one persistent ScreenSpaceCamera canvas PER traveler half
     /// (P1 top / P2 bottom), driven with vanilla timings (CurveInOut over fadeSpeed).
-    /// Only statue-teleport fader calls are routed here (gated by s_teleportInFlight);
+    /// Only statue/ferry-teleport fader calls are routed here (gated by s_teleportInFlight
+    /// on either P2FastTravelStatuePatch or P2FerryRidePatch);
     /// every other game fade keeps using the vanilla global fader untouched.
     /// Teleport path NEVER falls back to vanilla global: when in-flight, vanilla is
     /// always skipped (per-traveler half only, never fullscreen). If no camera is
@@ -652,10 +653,17 @@ namespace YonderMultiplayerMod.Core
             {
                 bool inflight = false;
                 try { inflight = P2FastTravelStatuePatch.s_teleportInFlight; } catch { inflight = false; }
-                if (inflight)
+                bool ferryFlight = false;
+                try { ferryFlight = P2FerryRidePatch.IsInFlight(); } catch { ferryFlight = false; }
+                if (inflight || ferryFlight)
                 {
                     PlayerController target = null;
-                    try { target = P2FastTravelStatuePatch.ResolveTripTarget(); } catch { target = null; }
+                    try
+                    {
+                        if (inflight) target = P2FastTravelStatuePatch.ResolveTripTarget();
+                        else target = P2FerryRidePatch.ResolveTripTarget();
+                    }
+                    catch { target = null; }
                     if (ReferenceEquals(target, null))
                     {
                         // Never fullscreen: suppress vanilla even with no target yet.
@@ -689,6 +697,7 @@ namespace YonderMultiplayerMod.Core
                 bool inflight = false;
                 try { inflight = P2FastTravelStatuePatch.s_teleportInFlight; } catch { inflight = false; }
                 if (inflight) return true;
+                try { if (P2FerryRidePatch.IsInFlight()) return true; } catch { }
                 PlayerController d = null;
                 try { if (DrownerGate(out d) && !ReferenceEquals(d, null)) return true; } catch { }
                 // State, not flags: if our overlay is mid-fade, holds must wait for it
