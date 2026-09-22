@@ -87,6 +87,7 @@
     <Compile Include="Core\P2WeatherFix.cs" />
     <Compile Include="Core\P2FastTravelStatuePatch.cs" />
     <Compile Include="Core\P2FerryRidePatch.cs" />
+    <Compile Include="Core\P2NPCStasisPatch.cs" />
     <Compile Include="Core\P2TeleportFader.cs" />
     <Compile Include="Core\SaveGuard.cs" />
     <Compile Include="Plugin.cs" />
