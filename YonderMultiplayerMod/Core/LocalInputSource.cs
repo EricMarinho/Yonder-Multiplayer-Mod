@@ -249,6 +249,45 @@ namespace YonderMultiplayerMod.Core
             }
         }
 
+        private bool TryGetRewiredJoystickIndexButtonDown(int joyIdx, int buttonIndex)
+        {
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return false;
+                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                if (ReferenceEquals(controllersProp, null)) return false;
+                object controllersObj = controllersProp.GetValue(null, null);
+                if (ReferenceEquals(controllersObj, null)) return false;
+                object joysticks = null;
+                System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { joysticks = null; }
+                if (ReferenceEquals(joysticks, null))
+                {
+                    var p2 = controllersObj.GetType().GetProperty("joysticks");
+                    if (!ReferenceEquals(p2, null)) try { joysticks = p2.GetValue(controllersObj, null); } catch { joysticks = null; }
+                }
+                if (ReferenceEquals(joysticks, null)) return false;
+                int count = 0; bool hasCount = false;
+                try { var cp = joysticks.GetType().GetProperty("Count"); if (!ReferenceEquals(cp, null)) { object c = cp.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } } } catch { }
+                if (!hasCount) try { var cp2 = joysticks.GetType().GetProperty("count"); if (!ReferenceEquals(cp2, null)) { object c = cp2.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } } } catch { }
+                if (hasCount && joyIdx >= count) return false;
+                if (hasCount && count <= joyIdx) return false;
+                object joy = null;
+                try { var gi = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) }); if (!ReferenceEquals(gi, null)) joy = gi.Invoke(joysticks, new object[] { joyIdx }); } catch { joy = null; }
+                if (ReferenceEquals(joy, null)) try { var gj = controllersObj.GetType().GetMethod("GetJoystick", new Type[] { typeof(int) }); if (!ReferenceEquals(gj, null)) joy = gj.Invoke(controllersObj, new object[] { joyIdx }); } catch { joy = null; }
+                if (ReferenceEquals(joy, null)) return false;
+                try
+                {
+                    var gbd = joy.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(gbd, null)) { object r = gbd.Invoke(joy, new object[] { buttonIndex }); if (r is bool && (bool)r) return true; }
+                }
+                catch { }
+                return false;
+            }
+            catch { return false; }
+        }
+
         public float MoveX()
         {
             try
@@ -784,6 +823,52 @@ namespace YonderMultiplayerMod.Core
                 try { Debug.Log(string.Format("[YonderMultiplayerMod] TriggerDump P{0}:{1}", PlayerIndex, dump)); } catch { }
             }
             catch { }
+        }
+
+        public bool PauseDown()
+        {
+            try
+            {
+                if (PlayerIndex == 0)
+                {
+                    try { if (Input.GetKeyDown(KeyCode.Escape)) return true; } catch { }
+                    try { if (TryGetRewiredJoystickIndexButtonDown(0, 7)) return true; } catch { }
+                    try { if (TryGetRewiredJoystickIndexButtonDown(0, 9)) return true; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.Joystick1Button7)) return true; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.Joystick1Button9)) return true; } catch { }
+                    return false;
+                }
+                else
+                {
+                    try { if (TryGetRewiredJoystick2ButtonDown(7)) return true; } catch { }
+                    try { if (TryGetRewiredJoystick2ButtonDown(9)) return true; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.Joystick2Button7)) return true; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.Joystick2Button9)) return true; } catch { }
+                    return false;
+                }
+            }
+            catch { return false; }
+        }
+
+        public bool MenuBackDown()
+        {
+            try
+            {
+                if (PlayerIndex == 0)
+                {
+                    try { if (Input.GetKeyDown(KeyCode.Escape)) return true; } catch { }
+                    try { if (TryGetRewiredJoystickIndexButtonDown(0, 1)) return true; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.Joystick1Button1)) return true; } catch { }
+                    return false;
+                }
+                else
+                {
+                    try { if (TryGetRewiredJoystick2ButtonDown(1)) return true; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) return true; } catch { }
+                    return false;
+                }
+            }
+            catch { return false; }
         }
 
         public bool TeleportDown()

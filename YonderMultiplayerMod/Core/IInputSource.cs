@@ -39,6 +39,12 @@ namespace YonderMultiplayerMod.Core
 
         /// <summary>R2 / Right Trigger — teleporte para o outro jogador (borda, com debounce no caller).</summary>
         bool TeleportDown();
+
+        /// <summary>Start / Options — pausa (Button7 / Button9).</summary>
+        bool PauseDown();
+
+        /// <summary>Back / Circle / B — voltar/cancelar menu.</summary>
+        bool MenuBackDown();
     }
 
     /// <summary>

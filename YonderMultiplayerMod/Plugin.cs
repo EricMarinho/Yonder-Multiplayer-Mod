@@ -63,6 +63,7 @@ public class Plugin : BaseUnityPlugin
             try { P1SourceStatic = _p1Source; } catch { }
             try { P2SourceStatic = _p2Source; } catch { }
             try { YonderMultiplayerMod.Core.P2DialoguePatch.SetP2Source(_p2Source); } catch { }
+            try { YonderMultiplayerMod.Core.P2PausePatch.SetP2Source(_p2Source); } catch { }
             _p2Watcher = new P2JoinWatcher(_p2Source, Logger);
             Logger.LogInfo("[YonderMultiplayerMod] WP1 Core wiring OK — P1Source(0) P2Source(1) P2JoinWatcher ready (F9 alternativo)");
         }
@@ -93,6 +94,10 @@ public class Plugin : BaseUnityPlugin
         try { YonderMultiplayerMod.Core.P2DialoguePatch.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2DialoguePatch wired — P1 OR P2 South advances dialogue"); } catch (Exception ex)
         {
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2DialoguePatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
+        try { YonderMultiplayerMod.Core.P2PausePatch.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2PausePatch wired — P2 Start opens/closes pause + menu move"); } catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2PausePatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
         }
 
         try
