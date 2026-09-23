@@ -41,6 +41,129 @@ namespace YonderMultiplayerMod.Core
         private bool _p1ContextRepositioned = false;
         private Rect _p1ContextOrigRect;
         private Rect _p1ContextAltOrigRect;
+        private Rect _p1TipRect15;
+        private Rect _p1TipRect16;
+        private Rect _p2TipRect15;
+        private Rect _p2TipRect16;
+        private bool _tipRectsInit = false;
+
+        private void GetExpectedContextTipRects(bool isP1, out Rect rect15, out Rect rect16)
+        {
+            float num11 = 20f;
+            try { num11 = 20f * Helpers.aspectRatioScaler; } catch { num11 = 20f; }
+            if (float.IsNaN(num11) || float.IsInfinity(num11) || num11 < 4f) num11 = 20f;
+            float s = 1f;
+            try { s = Helpers.aspectRatioScaler; } catch { s = 1f; }
+            if (float.IsNaN(s) || float.IsInfinity(s) || s < 0.1f) s = 1f;
+            rect15 = new Rect(0f, 0f, num11 * 64f, num11);
+            rect16 = rect15;
+            try
+            {
+                bool vertical = true;
+                try { vertical = CoopConfig.SplitVertical; } catch { vertical = true; }
+                float scrX = 0f;
+                float scrW = 1280f;
+                float scrYMax = 720f;
+                float scrH = 720f;
+                try { scrX = Helpers.screenRect.x; scrW = Helpers.screenRect.width; scrYMax = Helpers.screenRect.yMax; scrH = Helpers.screenRect.height; } catch { }
+                if (float.IsNaN(scrW) || float.IsInfinity(scrW) || scrW < 100f) scrW = 1280f;
+                if (float.IsNaN(scrH) || float.IsInfinity(scrH) || scrH < 100f) scrH = 720f;
+                if (float.IsNaN(scrYMax) || float.IsInfinity(scrYMax)) scrYMax = scrH;
+                if (float.IsNaN(scrX) || float.IsInfinity(scrX)) scrX = 0f;
+                if (!vertical)
+                {
+                    float cx = scrX + scrW * (isP1 ? 0.25f : 0.75f);
+                    float y = scrYMax - scrH / 4.5f;
+                    rect15.center = new Vector2(cx, rect15.center.y);
+                    rect15.y = y;
+                    rect16 = rect15;
+                    rect16.width = 0f;
+                    try { rect16.center = rect15.center; } catch { }
+                    try { rect16.y -= rect15.height * 2f; } catch { }
+                    try { rect15.y -= rect15.height + 4f * s * 2f; } catch { }
+                }
+                else
+                {
+                    float halfH = scrH * 0.5f;
+                    if (float.IsNaN(halfH) || float.IsInfinity(halfH)) halfH = 540f;
+                    float cx = scrX + scrW * 0.5f;
+                    float cyShift = isP1 ? halfH * 0.5f : 0f;
+                    float yOff = isP1 ? halfH : 0f;
+                    try
+                    {
+                        float baseCy = Helpers.screenRect.center.y - cyShift;
+                        if (float.IsNaN(baseCy) || float.IsInfinity(baseCy)) baseCy = scrYMax - scrH * 0.5f - cyShift;
+                        rect15.center = new Vector2(cx, baseCy);
+                    }
+                    catch { rect15.center = new Vector2(cx, rect15.center.y); }
+                    try { rect15.y = scrYMax - scrH / 4.5f - yOff; } catch { }
+                    rect16 = rect15;
+                    rect16.width = 0f;
+                    try { rect16.center = rect15.center; } catch { }
+                    try { rect16.y -= rect15.height * 2f; } catch { }
+                    try { rect15.y -= rect15.height + 4f * s * 2f; } catch { }
+                }
+            }
+            catch
+            {
+                try { rect15 = new Rect(0f, 0f, 200f, 20f); rect16 = rect15; } catch { }
+            }
+        }
+
+        private void ReanchorContextTips()
+        {
+            try
+            {
+                Rect eP1_15;
+                Rect eP1_16;
+                Rect eP2_15;
+                Rect eP2_16;
+                try { GetExpectedContextTipRects(true, out eP1_15, out eP1_16); } catch { return; }
+                try { GetExpectedContextTipRects(false, out eP2_15, out eP2_16); } catch { return; }
+                bool need1 = false;
+                bool need2 = false;
+                try
+                {
+                    if (!_tipRectsInit) { need1 = true; need2 = true; }
+                    else
+                    {
+                        if (Math.Abs(_p1TipRect15.x - eP1_15.x) > 1f || Math.Abs(_p1TipRect15.y - eP1_15.y) > 1f) need1 = true;
+                        if (Math.Abs(_p2TipRect15.x - eP2_15.x) > 1f || Math.Abs(_p2TipRect15.y - eP2_15.y) > 1f) need2 = true;
+                    }
+                }
+                catch { need1 = true; need2 = true; }
+                if (need1)
+                {
+                    try
+                    {
+                        if (!ReferenceEquals(_p1ContextTipAlt, null)) { try { _p1ContextTipAlt.UpdateRectBasis(eP1_15); } catch { } try { _p1ContextTipAlt.startRect = eP1_16; } catch { } try { _p1ContextTipAlt.targetRect = eP1_15; } catch { } }
+                    }
+                    catch { }
+                    try
+                    {
+                        if (!ReferenceEquals(_p1ContextTip, null)) { try { _p1ContextTip.UpdateRectBasis(eP1_15); } catch { } try { _p1ContextTip.startRect = eP1_16; } catch { } try { _p1ContextTip.targetRect = eP1_15; } catch { } }
+                    }
+                    catch { }
+                    try { _p1TipRect15 = eP1_15; _p1TipRect16 = eP1_16; } catch { }
+                }
+                if (need2)
+                {
+                    try
+                    {
+                        if (!ReferenceEquals(_p2ContextTipAlt, null)) { try { _p2ContextTipAlt.UpdateRectBasis(eP2_15); } catch { } try { _p2ContextTipAlt.startRect = eP2_16; } catch { } try { _p2ContextTipAlt.targetRect = eP2_15; } catch { } }
+                    }
+                    catch { }
+                    try
+                    {
+                        if (!ReferenceEquals(_p2ContextTip, null)) { try { _p2ContextTip.UpdateRectBasis(eP2_15); } catch { } try { _p2ContextTip.startRect = eP2_16; } catch { } try { _p2ContextTip.targetRect = eP2_15; } catch { } }
+                    }
+                    catch { }
+                    try { _p2TipRect15 = eP2_15; _p2TipRect16 = eP2_16; } catch { }
+                }
+                try { _tipRectsInit = true; } catch { }
+            }
+            catch { }
+        }
 
         public static void EnsureCreated()
         {
@@ -135,13 +258,12 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(hud, null)) return false;
                 if (ReferenceEquals(SC_GUISprite.instance, null)) return false;
                 if (ReferenceEquals(DynamicTextController.instance, null)) return false;
-                // create standalone InputPrompts not added to MenuTemplate tick - we manage rect manually at bottom half
+                // create standalone InputPrompts not added to MenuTemplate tick - we manage rect manually per split mode
                 float num11 = 20f * Helpers.aspectRatioScaler;
-                // P2 bottom half rect: vanilla at y = yMax - h/4.5 = bottom half middle; P2 should stay there, P1 will be moved to top half
                 Rect rect15 = new Rect(0f, 0f, num11 * 64f, num11);
-                try { rect15.center = Helpers.screenRect.center; rect15.y = Helpers.screenRect.yMax - Helpers.screenRect.height / 4.5f; } catch { rect15 = new Rect(0f, 0f, 200f, 20f); }
                 Rect rect16 = rect15;
-                try { rect16.width = 0f; rect16.center = rect15.center; rect16.y -= rect15.height * 2f; rect15.y -= rect15.height + 4f * Helpers.aspectRatioScaler * 2f; } catch { }
+                try { GetExpectedContextTipRects(false, out rect15, out rect16); } catch { }
+                try { num11 = 20f * Helpers.aspectRatioScaler; } catch { }
                 if (ReferenceEquals(_p2ContextTipAlt, null))
                 {
                     try
@@ -190,12 +312,9 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(SC_GUISprite.instance, null)) return false;
                 if (ReferenceEquals(DynamicTextController.instance, null)) return false;
                 float num11 = 20f * Helpers.aspectRatioScaler;
-                float halfH = 0f;
-                try { halfH = Helpers.screenRect.height * 0.5f; } catch { halfH = 540f; }
                 Rect rect15 = new Rect(0f, 0f, num11 * 64f, num11);
-                try { rect15.center = Helpers.screenRect.center; rect15.center = new Vector2(rect15.center.x, rect15.center.y - halfH * 0.5f); rect15.y = Helpers.screenRect.yMax - Helpers.screenRect.height / 4.5f - halfH; } catch { rect15 = new Rect(0f, 0f, 200f, 20f); }
                 Rect rect16 = rect15;
-                try { rect16.width = 0f; rect16.center = rect15.center; rect16.y -= rect15.height * 2f; rect15.y -= rect15.height + 4f * Helpers.aspectRatioScaler * 2f; } catch { }
+                try { GetExpectedContextTipRects(true, out rect15, out rect16); } catch { }
                 if (ReferenceEquals(_p1ContextTipAlt, null))
                 {
                     try
@@ -502,6 +621,7 @@ namespace YonderMultiplayerMod.Core
                 try { p2cam = SplitScreen.GetP2Camera(); } catch { p2cam = null; }
                 if (ReferenceEquals(p2cam, null)) return;
                 if (ReferenceEquals(SC_GUISprite.instance, null)) return;
+                try { ReanchorContextTips(); } catch { }
 
                 // P2 prompts
                 UpdateSpriteOne(_p2PromptSprite, _p2PromptType, _p2PromptGO, _promptOffset, p2cam, -1f, false);
