@@ -96,7 +96,15 @@ namespace YonderMultiplayerMod.Core
                         rect15.center = new Vector2(cx, baseCy);
                     }
                     catch { rect15.center = new Vector2(cx, rect15.center.y); }
-                    try { rect15.y = scrYMax - scrH / 4.5f - yOff; } catch { }
+                    try
+                    {
+                        float extra = 72f * s;
+                        if (float.IsNaN(extra) || float.IsInfinity(extra)) extra = 24f;
+                        rect15.y = scrYMax - scrH / 4.5f - yOff + extra;
+                        float maxY = scrYMax - rect15.height - 4f * s;
+                        if (!float.IsNaN(maxY) && !float.IsInfinity(maxY) && rect15.y > maxY) rect15.y = maxY;
+                    }
+                    catch { }
                     rect16 = rect15;
                     rect16.width = 0f;
                     try { rect16.center = rect15.center; } catch { }
