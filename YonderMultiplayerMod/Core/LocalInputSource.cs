@@ -825,6 +825,114 @@ namespace YonderMultiplayerMod.Core
             catch { }
         }
 
+        public void LogButtonDump()
+        {
+            // Sonda: quais botoes estao SEGURADOS agora (held, nao edge).
+            // Uso: segurar DPad-Up do pad 2 + F8 -> log mostra o indice real.
+            try
+            {
+                string dump = "";
+                try
+                {
+                    string heldR = "";
+                    for (int b = 0; b < 20; b++)
+                    {
+                        bool h = false;
+                        try { h = RewiredJoystickButton(PlayerIndex, b, true); } catch { h = false; }
+                        if (h) { try { heldR = heldR + b.ToString() + ","; } catch { } }
+                    }
+                    try { dump = dump + " RWheld=[" + heldR + "]"; } catch { }
+                }
+                catch { }
+                try
+                {
+                    string heldU = "";
+                    for (int b = 0; b < 20; b++)
+                    {
+                        bool h = false;
+                        try
+                        {
+                            KeyCode kc = (KeyCode)((int)(PlayerIndex == 0 ? KeyCode.Joystick1Button0 : KeyCode.Joystick2Button0) + b);
+                            h = Input.GetKey(kc);
+                        }
+                        catch { h = false; }
+                        if (h) { try { heldU = heldU + b.ToString() + ","; } catch { } }
+                    }
+                    try { dump = dump + " Uheld=[" + heldU + "]"; } catch { }
+                }
+                catch { }
+                try
+                {
+                    for (int ua = 1; ua <= 10; ua++)
+                    {
+                        float uv = 0f;
+                        bool got = false;
+                        try
+                        {
+                            string an = string.Format("Joystick {0} Axis {1}", PlayerIndex + 1, ua);
+                            uv = Input.GetAxis(an);
+                            got = true;
+                        }
+                        catch { got = false; }
+                        if (got && Math.Abs(uv) > 0.05f)
+                        {
+                            string vs = "";
+                            try { vs = uv.ToString("F2"); } catch { vs = "err"; }
+                            try { dump = dump + string.Format(" U{0}={1}", ua, vs); } catch { }
+                        }
+                    }
+                }
+                catch { }
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] ButtonDump P{0}:{1}", PlayerIndex, dump)); } catch { }
+            }
+            catch { }
+        }
+
+        private bool RewiredJoystickButton(int joyIdx, int buttonIndex, bool held)
+        {
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return false;
+                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                if (ReferenceEquals(controllersProp, null)) return false;
+                object controllersObj = controllersProp.GetValue(null, null);
+                if (ReferenceEquals(controllersObj, null)) return false;
+                object joysticks = null;
+                System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                if (!ReferenceEquals(joysticksProp, null))
+                {
+                    try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { joysticks = null; }
+                }
+                if (ReferenceEquals(joysticks, null)) return false;
+                int count = 0;
+                bool hasCount = false;
+                try
+                {
+                    var cp = joysticks.GetType().GetProperty("Count");
+                    if (!ReferenceEquals(cp, null)) { object c = cp.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } }
+                }
+                catch { }
+                if (hasCount && joyIdx >= count) return false;
+                object joy = null;
+                try
+                {
+                    var gi = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(gi, null)) joy = gi.Invoke(joysticks, new object[] { joyIdx });
+                }
+                catch { joy = null; }
+                if (ReferenceEquals(joy, null)) return false;
+                try
+                {
+                    var gm = joy.GetType().GetMethod(held ? "GetButton" : "GetButtonDown", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(gm, null)) { object r = gm.Invoke(joy, new object[] { buttonIndex }); if (r is bool && (bool)r) return true; }
+                }
+                catch { }
+                return false;
+            }
+            catch { return false; }
+        }
+
         public bool PauseDown()
         {
             try
@@ -867,6 +975,75 @@ namespace YonderMultiplayerMod.Core
                     try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) return true; } catch { }
                     return false;
                 }
+            }
+            catch { return false; }
+        }
+
+        public bool CompassDown()
+        {
+            try
+            {
+                // Primario: Rewired player action "Compass" (P0 = pad 1, P1 = pad 2 / Joy2 DPad-Up).
+                // Vanilla so usa ReInput.players.GetPlayer(0), por isso o P2 precisa deste caminho proprio.
+                try { if (TryGetRewiredPlayerActionDown(PlayerIndex == 0 ? 0 : 1, "Compass")) return true; } catch { }
+                if (PlayerIndex != 0)
+                {
+                    // Fallback: DPad-Up bruto no Joysticks[1] (indices variam por driver; 12-15 = DPad no XInput).
+                    try
+                    {
+                        int[] dpad = new int[] { 12, 13, 14, 15 };
+                        for (int i = 0; i < dpad.Length; i++)
+                        {
+                            try { if (TryGetRewiredJoystick2ButtonDown(dpad[i])) return true; } catch { }
+                        }
+                    }
+                    catch { }
+                    try
+                    {
+                        KeyCode[] kb = new KeyCode[] { KeyCode.Joystick2Button12, KeyCode.Joystick2Button13, KeyCode.Joystick2Button14, KeyCode.Joystick2Button15 };
+                        for (int i = 0; i < kb.Length; i++)
+                        {
+                            try { if (Input.GetKeyDown(kb[i])) return true; } catch { }
+                        }
+                    }
+                    catch { }
+                }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        private bool TryGetRewiredPlayerActionDown(int playerId, string actionName)
+        {
+            try
+            {
+                if (!RewiredHasPlayer(playerId)) return false;
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return false;
+                System.Reflection.PropertyInfo playersProp = t.GetProperty("players");
+                if (ReferenceEquals(playersProp, null)) return false;
+                object playersObj = playersProp.GetValue(null, null);
+                if (ReferenceEquals(playersObj, null)) return false;
+                object player = null;
+                try
+                {
+                    System.Reflection.MethodInfo getPlayer = playersObj.GetType().GetMethod("GetPlayer", new Type[] { typeof(int) });
+                    if (ReferenceEquals(getPlayer, null)) return false;
+                    player = getPlayer.Invoke(playersObj, new object[] { playerId });
+                }
+                catch { return false; }
+                if (ReferenceEquals(player, null)) return false;
+                try
+                {
+                    System.Reflection.MethodInfo getBtnDown = player.GetType().GetMethod("GetButtonDown", new Type[] { typeof(string) });
+                    if (!ReferenceEquals(getBtnDown, null))
+                    {
+                        object r = getBtnDown.Invoke(player, new object[] { actionName });
+                        if (r is bool && (bool)r) return true;
+                    }
+                }
+                catch { }
+                return false;
             }
             catch { return false; }
         }
@@ -1147,10 +1324,32 @@ namespace YonderMultiplayerMod.Core
             catch { }
         }
 
+        private static bool RewiredHasPlayer(int playerId)
+        {
+            // GetPlayer(id inexistente) faz o Rewired despejar o system info no log.
+            // Com playerCount=1 (caso real), nunca chama GetPlayer(1).
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return false;
+                System.Reflection.PropertyInfo playersProp = t.GetProperty("players");
+                if (ReferenceEquals(playersProp, null)) return false;
+                object playersObj = playersProp.GetValue(null, null);
+                if (ReferenceEquals(playersObj, null)) return false;
+                System.Reflection.PropertyInfo countProp = playersObj.GetType().GetProperty("playerCount");
+                if (ReferenceEquals(countProp, null)) return true;
+                object c = countProp.GetValue(playersObj, null);
+                if (c is int) return playerId < (int)c;
+                return true;
+            }
+            catch { return false; }
+        }
+
         private float TryGetRewiredAxis(string actionName)
         {
             try
             {
+                if (!RewiredHasPlayer(PlayerIndex)) return float.NaN;
                 Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
                 if (ReferenceEquals(t, null)) return float.NaN;
                 System.Reflection.PropertyInfo playersProp = t.GetProperty("players");

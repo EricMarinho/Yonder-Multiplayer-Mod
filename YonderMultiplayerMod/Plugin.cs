@@ -91,6 +91,10 @@ public class Plugin : BaseUnityPlugin
         {
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2FishingPatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
         }
+        try { YonderMultiplayerMod.Core.P2CompassPatch.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2CompassPatch wired — P2 DPad-Up opens compass, non-owner walks free"); } catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2CompassPatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
         try { YonderMultiplayerMod.Core.P2DialoguePatch.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2DialoguePatch wired — P1 OR P2 South advances dialogue"); } catch (Exception ex)
         {
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2DialoguePatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
@@ -215,10 +219,16 @@ public class Plugin : BaseUnityPlugin
             {
                 try { if (!ReferenceEquals(_p1Source, null)) ((LocalInputSource)_p1Source).LogTriggerDump(); } catch { }
                 try { if (!ReferenceEquals(_p2Source, null)) ((LocalInputSource)_p2Source).LogTriggerDump(); } catch { }
+                try { if (!ReferenceEquals(_p1Source, null)) ((LocalInputSource)_p1Source).LogButtonDump(); } catch { }
+                try { if (!ReferenceEquals(_p2Source, null)) ((LocalInputSource)_p2Source).LogButtonDump(); } catch { }
                 try { Logger.LogInfo("[YonderMultiplayerMod] F8 TriggerDump triggered"); } catch { }
             }
         }
         catch { }
+
+        // Bussola P2 (Joy2 DPad-Up) + P1 anda livre durante bussola do P2
+        try { YonderMultiplayerMod.Core.P2CompassPatch.PollP2Trigger(); } catch { }
+        try { YonderMultiplayerMod.Core.P2CompassPatch.TickP1Drive(); } catch { }
 
         // Teleporte simetrico R2 (P1->P2) + T fallback — bloqueia durante cinematic/menu
         try
