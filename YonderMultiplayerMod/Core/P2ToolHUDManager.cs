@@ -203,6 +203,55 @@ namespace YonderMultiplayerMod.Core
             catch { }
         }
 
+        private void ReanchorBackingChildren(ToolSet set, Rect backingRect)
+        {
+            try
+            {
+                if (ReferenceEquals(set, null)) return;
+                float s = 1f;
+                try { s = Helpers.aspectRatioScaler; } catch { s = 1f; }
+                if (float.IsNaN(s) || float.IsInfinity(s) || s < 0.1f) s = 1f;
+                float num = CommonScale * s;
+                Rect rect2 = new Rect(0f, 0f, num, num);
+                try { rect2.center = backingRect.center; } catch { }
+                try
+                {
+                    if (!ReferenceEquals(set.mainIcon, null))
+                    {
+                        try { set.mainIcon.UpdateRectBasis(rect2); } catch { }
+                        try { set.mainIcon.startRect = rect2; } catch { }
+                        try { set.mainIcon.targetRect = rect2; } catch { }
+                    }
+                }
+                catch { }
+                float iconW = 16f * s;
+                Rect r3 = new Rect(0f, 0f, iconW, iconW);
+                try { r3.center = new Vector2(backingRect.x + r3.width * 0.5f, backingRect.yMax + 4f * s); } catch { }
+                try
+                {
+                    if (!ReferenceEquals(set.left, null))
+                    {
+                        try { set.left.UpdateRectBasis(r3); } catch { }
+                        try { set.left.startRect = r3; } catch { }
+                        try { set.left.targetRect = r3; } catch { }
+                    }
+                }
+                catch { }
+                try { r3.center = new Vector2(backingRect.xMax - r3.width * 0.5f, backingRect.yMax + 4f * s); } catch { }
+                try
+                {
+                    if (!ReferenceEquals(set.right, null))
+                    {
+                        try { set.right.UpdateRectBasis(r3); } catch { }
+                        try { set.right.startRect = r3; } catch { }
+                        try { set.right.targetRect = r3; } catch { }
+                    }
+                }
+                catch { }
+            }
+            catch { }
+        }
+
         private void HideVanilla(bool hide)
         {
             try
@@ -410,6 +459,7 @@ namespace YonderMultiplayerMod.Core
                         _p2.backingRect = cur2;
                         try { _p2.backing.UpdateRectBasis(cur2); } catch { }
                         try { if (!ReferenceEquals(_p2.backing, null)) { _p2.backing.startRect = cur2; _p2.backing.targetRect = cur2; } } catch { }
+                        try { ReanchorBackingChildren(_p2, cur2); } catch { }
                     }
                 }
                 catch { }
