@@ -9,6 +9,7 @@ namespace YonderMultiplayerMod.Core
         private static bool _patched = false;
         private static readonly object _lock = new object();
         private static IInputSource _injectedP2Source = null;
+        private static float _nextDpadLogTime = 0f;
 
         public static void SetP2Source(IInputSource src)
         {
@@ -200,7 +201,7 @@ namespace YonderMultiplayerMod.Core
                     {
                         float v = 0f;
                         try { v = src.MoveX(); } catch { v = 0f; }
-                        if (Math.Abs(v) > 0.001f) return v;
+                        if (Math.Abs(v) > 0.001f) { TryLogDpad("X", v, "MoveX"); return v; }
                     }
                 }
                 catch { }
@@ -210,22 +211,54 @@ namespace YonderMultiplayerMod.Core
                 if (!float.IsNaN(joy) && Math.Abs(joy) > 0.001f)
                 {
                     float c = ApplyDeadzoneClamp(joy);
-                    if (Math.Abs(c) > 0.001f) return c;
-                    return 0f;
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("X", c, "joy0"); return c; }
                 }
                 float a = 0f;
                 try { a = Input.GetAxis("Joystick 2 Axis X"); } catch { a = 0f; }
                 if (Math.Abs(a) > 0.001f)
                 {
                     float c = ApplyDeadzoneClamp(a);
-                    if (Math.Abs(c) > 0.001f) return c;
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("X", c, "UAxisX"); return c; }
                 }
                 try { a = Input.GetAxis("Horizontal2"); } catch { a = 0f; }
                 if (Math.Abs(a) > 0.001f)
                 {
                     float c = ApplyDeadzoneClamp(a);
-                    if (Math.Abs(c) > 0.001f) return c;
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("X", c, "Horizontal2"); return c; }
                 }
+                // D-pad fallback — hat disjunto X (hat.x) + axis 6 raw (bypass axisCount) + Unity 6
+                float dpad = float.NaN;
+                try { dpad = TryGetRewiredHatX(); } catch { dpad = float.NaN; }
+                if (!float.IsNaN(dpad) && Math.Abs(dpad) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(dpad);
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("X", c, "hatX"); return c; }
+                }
+                try { dpad = TryGetRewiredJoystick2AxisRaw(6); } catch { dpad = float.NaN; }
+                if (!float.IsNaN(dpad) && Math.Abs(dpad) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(dpad);
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("X", c, "raw6"); return c; }
+                }
+                try { dpad = TryGetRewiredJoystick2Axis(6); } catch { dpad = float.NaN; }
+                if (!float.IsNaN(dpad) && Math.Abs(dpad) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(dpad);
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("X", c, "axis6"); return c; }
+                }
+                try { a = Input.GetAxis("Joystick 2 Axis 6"); } catch { a = 0f; }
+                if (Math.Abs(a) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(a);
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("X", c, "U6"); return c; }
+                }
+                // Botão disjunto X
+                try
+                {
+                    float btn = ScanDpadButtonHeldX();
+                    if (Math.Abs(btn) > 0.001f) { TryLogDpad("X", btn, "btnX"); return btn; }
+                }
+                catch { }
             }
             catch { }
             return 0f;
@@ -269,22 +302,59 @@ namespace YonderMultiplayerMod.Core
                 if (!float.IsNaN(joy) && Math.Abs(joy) > 0.001f)
                 {
                     float c = ApplyDeadzoneClamp(joy);
-                    if (Math.Abs(c) > 0.001f) return c;
-                    return 0f;
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("Y", c, "joy1"); return c; }
                 }
                 float a = 0f;
                 try { a = Input.GetAxis("Joystick 2 Axis Y"); } catch { a = 0f; }
                 if (Math.Abs(a) > 0.001f)
                 {
                     float c = ApplyDeadzoneClamp(a);
-                    if (Math.Abs(c) > 0.001f) return c;
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("Y", c, "UAxisY"); return c; }
                 }
                 try { a = Input.GetAxis("Vertical2"); } catch { a = 0f; }
                 if (Math.Abs(a) > 0.001f)
                 {
                     float c = ApplyDeadzoneClamp(a);
-                    if (Math.Abs(c) > 0.001f) return c;
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("Y", c, "Vertical2"); return c; }
                 }
+                // D-pad Y hat disjunto (hat.y) + axis 7 raw
+                try
+                {
+                    float hy = TryGetRewiredHatY();
+                    if (Math.Abs(hy) > 0.001f) { float c = ApplyDeadzoneClamp(hy); if (Math.Abs(c) > 0.001f) { TryLogDpad("Y", c, "hatY"); return c; } }
+                }
+                catch { }
+                float dpad = float.NaN;
+                try { dpad = TryGetRewiredJoystick2AxisRaw(7); } catch { dpad = float.NaN; }
+                if (!float.IsNaN(dpad) && Math.Abs(dpad) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(dpad);
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("Y", c, "raw7"); return c; }
+                }
+                try { dpad = TryGetRewiredJoystick2Axis(7); } catch { dpad = float.NaN; }
+                if (!float.IsNaN(dpad) && Math.Abs(dpad) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(dpad);
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("Y", c, "axis7"); return c; }
+                }
+                try { a = Input.GetAxis("Joystick 2 Axis 7"); } catch { a = 0f; }
+                if (Math.Abs(a) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(a);
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("Y", c, "U7"); return c; }
+                }
+                try
+                {
+                    float btn = ScanDpadButtonHeldY();
+                    if (Math.Abs(btn) > 0.001f) { TryLogDpad("Y", btn, "btnY"); return btn; }
+                }
+                catch { }
+                try
+                {
+                    float btn = ScanDpadButtonHeldY();
+                    if (Math.Abs(btn) > 0.001f) return btn;
+                }
+                catch { }
             }
             catch { }
             return 0f;
@@ -299,6 +369,166 @@ namespace YonderMultiplayerMod.Core
                 return clamped;
             }
             catch { return 0f; }
+        }
+
+        private static void TryLogDpad(string axis, float val, string src)
+        {
+            try
+            {
+                bool verbose = false;
+                try { verbose = CoopConfig.VerboseInputLog; } catch { verbose = false; }
+                bool inPause = false;
+                try { inPause = IsInPauseMenu(); } catch { inPause = false; }
+                if (!verbose && !inPause) return;
+                float now = 0f;
+                try { now = Time.realtimeSinceStartup; } catch { now = 0f; }
+                if (now < _nextDpadLogTime) return;
+                _nextDpadLogTime = now + 0.5f;
+                Vector2 hat = new Vector2(float.NaN, float.NaN);
+                try { hat = TryGetRewiredHatVector(); } catch { hat = new Vector2(float.NaN, float.NaN); }
+                float raw6 = float.NaN, raw7 = float.NaN, u6 = 0f, u7 = 0f;
+                try { raw6 = TryGetRewiredJoystick2AxisRaw(6); } catch { raw6 = float.NaN; }
+                try { raw7 = TryGetRewiredJoystick2AxisRaw(7); } catch { raw7 = float.NaN; }
+                try { u6 = Input.GetAxis("Joystick 2 Axis 6"); } catch { u6 = 0f; }
+                try { u7 = Input.GetAxis("Joystick 2 Axis 7"); } catch { u7 = 0f; }
+                string hatStr = "";
+                try { hatStr = string.Format("hat=({0:F2},{1:F2})", hat.x, hat.y); } catch { hatStr = "hat=?"; }
+                string rawStr = "";
+                try { rawStr = string.Format("raw6={0} raw7={1} U6={2:F2} U7={3:F2}", float.IsNaN(raw6) ? "NaN" : raw6.ToString("F2"), float.IsNaN(raw7) ? "NaN" : raw7.ToString("F2"), u6, u7); } catch { rawStr = "raw=?"; }
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] Dpad P2 {0}={1:F2} via {2} | {3} | {4}", axis, val, src, hatStr, rawStr)); } catch { }
+            }
+            catch { }
+        }
+
+        private static float ScanDpadButtonHeldX()
+        {
+            try
+            {
+                // Left = -1, Right = +1 — corrigido após logs: right físico=12, down=13, left=14 (rotação 90° observada)
+                int[] leftX = new int[] { 14, 15, 7 };
+                int[] rightX = new int[] { 12, 6 };
+                for (int i = 0; i < leftX.Length; i++)
+                {
+                    int b = leftX[i];
+                    try { if (TryGetRewiredJoystick2ButtonHeld(b)) return -1f; } catch { }
+                    try { if (Input.GetKey((KeyCode)((int)KeyCode.Joystick2Button0 + b))) return -1f; } catch { }
+                }
+                for (int i = 0; i < rightX.Length; i++)
+                {
+                    int b = rightX[i];
+                    try { if (TryGetRewiredJoystick2ButtonHeld(b)) return 1f; } catch { }
+                    try { if (Input.GetKey((KeyCode)((int)KeyCode.Joystick2Button0 + b))) return 1f; } catch { }
+                }
+            }
+            catch { }
+            return 0f;
+        }
+
+        private static float ScanDpadButtonHeldY()
+        {
+            try
+            {
+                int[] upY = new int[] { 11, 4 };
+                int[] downY = new int[] { 13, 5 };
+                for (int i = 0; i < upY.Length; i++)
+                {
+                    int b = upY[i];
+                    try { if (TryGetRewiredJoystick2ButtonHeld(b)) return 1f; } catch { }
+                    try { if (Input.GetKey((KeyCode)((int)KeyCode.Joystick2Button0 + b))) return 1f; } catch { }
+                }
+                for (int i = 0; i < downY.Length; i++)
+                {
+                    int b = downY[i];
+                    try { if (TryGetRewiredJoystick2ButtonHeld(b)) return -1f; } catch { }
+                    try { if (Input.GetKey((KeyCode)((int)KeyCode.Joystick2Button0 + b))) return -1f; } catch { }
+                }
+            }
+            catch { }
+            return 0f;
+        }
+
+        private static bool TryGetRewiredJoystick2ButtonHeld(int buttonIndex)
+        {
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return false;
+                var controllersProp = t.GetProperty("controllers");
+                if (ReferenceEquals(controllersProp, null)) return false;
+                object controllersObj = controllersProp.GetValue(null, null);
+                if (ReferenceEquals(controllersObj, null)) return false;
+                object joysticks = null;
+                var joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { joysticks = null; }
+                if (ReferenceEquals(joysticks, null))
+                {
+                    var p2 = controllersObj.GetType().GetProperty("joysticks");
+                    if (!ReferenceEquals(p2, null)) try { joysticks = p2.GetValue(controllersObj, null); } catch { joysticks = null; }
+                }
+                if (ReferenceEquals(joysticks, null)) return false;
+                int count = 0; bool hasCount = false;
+                try { var cp = joysticks.GetType().GetProperty("Count"); if (!ReferenceEquals(cp, null)) { object c = cp.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } } } catch { }
+                if (!hasCount) try { var cp2 = joysticks.GetType().GetProperty("count"); if (!ReferenceEquals(cp2, null)) { object c = cp2.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } } } catch { }
+                if (hasCount && count <= 1) return false;
+                object joy2 = null;
+                try { var gi = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) }); if (!ReferenceEquals(gi, null)) joy2 = gi.Invoke(joysticks, new object[] { 1 }); } catch { joy2 = null; }
+                if (ReferenceEquals(joy2, null)) try { var gj = controllersObj.GetType().GetMethod("GetJoystick", new Type[] { typeof(int) }); if (!ReferenceEquals(gj, null)) joy2 = gj.Invoke(controllersObj, new object[] { 1 }); } catch { joy2 = null; }
+                if (ReferenceEquals(joy2, null)) return false;
+                try
+                {
+                    var gb = joy2.GetType().GetMethod("GetButton", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(gb, null)) { object r = gb.Invoke(joy2, new object[] { buttonIndex }); if (r is bool && (bool)r) return true; }
+                }
+                catch { }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        private static float TryGetRewiredJoystick2AxisRaw(int axisIndex)
+        {
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return float.NaN;
+                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                if (ReferenceEquals(controllersProp, null)) return float.NaN;
+                object controllersObj = controllersProp.GetValue(null, null);
+                if (ReferenceEquals(controllersObj, null)) return float.NaN;
+                object joysticks = null;
+                System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { joysticks = null; }
+                if (ReferenceEquals(joysticks, null))
+                {
+                    var p2 = controllersObj.GetType().GetProperty("joysticks");
+                    if (!ReferenceEquals(p2, null)) try { joysticks = p2.GetValue(controllersObj, null); } catch { joysticks = null; }
+                }
+                if (ReferenceEquals(joysticks, null)) return float.NaN;
+                int count = 0; bool hasCount = false;
+                try { var cp = joysticks.GetType().GetProperty("Count"); if (!ReferenceEquals(cp, null)) { object c = cp.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } } } catch { }
+                if (!hasCount) try { var cp2 = joysticks.GetType().GetProperty("count"); if (!ReferenceEquals(cp2, null)) { object c = cp2.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } } } catch { }
+                if (hasCount && count <= 1) return float.NaN;
+                object joy2 = null;
+                try { var gi = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) }); if (!ReferenceEquals(gi, null)) joy2 = gi.Invoke(joysticks, new object[] { 1 }); } catch { joy2 = null; }
+                if (ReferenceEquals(joy2, null)) try { var gj = controllersObj.GetType().GetMethod("GetJoystick", new Type[] { typeof(int) }); if (!ReferenceEquals(gj, null)) joy2 = gj.Invoke(controllersObj, new object[] { 1 }); } catch { joy2 = null; }
+                if (ReferenceEquals(joy2, null)) return float.NaN;
+                float val = float.NaN;
+                try
+                {
+                    System.Reflection.MethodInfo getAxis = joy2.GetType().GetMethod("GetAxis", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(getAxis, null)) { object r = getAxis.Invoke(joy2, new object[] { axisIndex }); if (r is float) val = (float)r; }
+                }
+                catch { val = float.NaN; }
+                if (!float.IsNaN(val)) return val;
+                try
+                {
+                    System.Reflection.MethodInfo getAxisRaw = joy2.GetType().GetMethod("GetAxisRaw", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(getAxisRaw, null)) { object r = getAxisRaw.Invoke(joy2, new object[] { axisIndex }); if (r is float) val = (float)r; }
+                }
+                catch { }
+                return val;
+            }
+            catch { return float.NaN; }
         }
 
         private static bool TryGetRewiredJoystick2ButtonDown(int buttonIndex)
@@ -459,6 +689,89 @@ namespace YonderMultiplayerMod.Core
                 return val;
             }
             catch { return float.NaN; }
+        }
+
+        private static float TryGetRewiredHatX()
+        {
+            try
+            {
+                Vector2 hv = TryGetRewiredHatVector();
+                if (!float.IsNaN(hv.x)) return hv.x;
+                return 0f;
+            }
+            catch { return 0f; }
+        }
+
+        private static float TryGetRewiredHatY()
+        {
+            try
+            {
+                Vector2 hv = TryGetRewiredHatVector();
+                if (!float.IsNaN(hv.y)) return hv.y;
+                return 0f;
+            }
+            catch { return 0f; }
+        }
+
+        private static Vector2 TryGetRewiredHatVector()
+        {
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return new Vector2(float.NaN, float.NaN);
+                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                if (ReferenceEquals(controllersProp, null)) return new Vector2(float.NaN, float.NaN);
+                object controllersObj = controllersProp.GetValue(null, null);
+                if (ReferenceEquals(controllersObj, null)) return new Vector2(float.NaN, float.NaN);
+                object joysticks = null;
+                System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { joysticks = null; }
+                if (ReferenceEquals(joysticks, null))
+                {
+                    var p2 = controllersObj.GetType().GetProperty("joysticks");
+                    if (!ReferenceEquals(p2, null)) try { joysticks = p2.GetValue(controllersObj, null); } catch { joysticks = null; }
+                }
+                if (ReferenceEquals(joysticks, null)) return new Vector2(float.NaN, float.NaN);
+                int count = 0; bool hasCount = false;
+                try { var cp = joysticks.GetType().GetProperty("Count"); if (!ReferenceEquals(cp, null)) { object c = cp.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } } } catch { }
+                if (!hasCount) try { var cp2 = joysticks.GetType().GetProperty("count"); if (!ReferenceEquals(cp2, null)) { object c = cp2.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } } } catch { }
+                if (hasCount && count <= 1) return new Vector2(float.NaN, float.NaN);
+                object joy2 = null;
+                try { var gi = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) }); if (!ReferenceEquals(gi, null)) joy2 = gi.Invoke(joysticks, new object[] { 1 }); } catch { joy2 = null; }
+                if (ReferenceEquals(joy2, null)) try { var gj = controllersObj.GetType().GetMethod("GetJoystick", new Type[] { typeof(int) }); if (!ReferenceEquals(gj, null)) joy2 = gj.Invoke(controllersObj, new object[] { 1 }); } catch { joy2 = null; }
+                if (ReferenceEquals(joy2, null)) return new Vector2(float.NaN, float.NaN);
+                int hatCount = 0;
+                try
+                {
+                    System.Reflection.PropertyInfo hc = joy2.GetType().GetProperty("hatCount");
+                    if (ReferenceEquals(hc, null)) hc = joy2.GetType().GetProperty("HatCount");
+                    if (!ReferenceEquals(hc, null)) { object v = hc.GetValue(joy2, null); if (v is int) hatCount = (int)v; }
+                }
+                catch { hatCount = 0; }
+                if (hatCount <= 0) return new Vector2(float.NaN, float.NaN);
+                object hatVal = null;
+                try
+                {
+                    System.Reflection.MethodInfo ghv = joy2.GetType().GetMethod("GetHatValue", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(ghv, null)) hatVal = ghv.Invoke(joy2, new object[] { 0 });
+                }
+                catch { hatVal = null; }
+                if (ReferenceEquals(hatVal, null)) return new Vector2(float.NaN, float.NaN);
+                if (hatVal is Vector2) return (Vector2)hatVal;
+                try
+                {
+                    System.Reflection.PropertyInfo px = hatVal.GetType().GetProperty("x");
+                    System.Reflection.PropertyInfo py = hatVal.GetType().GetProperty("y");
+                    if (ReferenceEquals(px, null)) px = hatVal.GetType().GetProperty("X");
+                    if (ReferenceEquals(py, null)) py = hatVal.GetType().GetProperty("Y");
+                    float hx = float.NaN, hy = float.NaN;
+                    if (!ReferenceEquals(px, null)) { object vx = px.GetValue(hatVal, null); if (vx is float) hx = (float)vx; else if (vx is int) hx = (int)vx; }
+                    if (!ReferenceEquals(py, null)) { object vy = py.GetValue(hatVal, null); if (vy is float) hy = (float)vy; else if (vy is int) hy = (int)vy; }
+                    return new Vector2(hx, hy);
+                }
+                catch { return new Vector2(float.NaN, float.NaN); }
+            }
+            catch { return new Vector2(float.NaN, float.NaN); }
         }
     }
 
