@@ -57,6 +57,40 @@ namespace YonderMultiplayerMod.Core
             catch { return new Rect(20f, 20f, 64f, 64f); }
         }
 
+        private Rect GetExpectedP2Rect()
+        {
+            Rect baseRect = GetVanillaBackingRect();
+            try
+            {
+                bool vertical = true;
+                try { vertical = CoopConfig.SplitVertical; } catch { vertical = true; }
+                if (!vertical)
+                {
+                    // Side-by-side (SplitVertical=false, P1 left / P2 right): same Y as P1, shift right by half screen width.
+                    float halfW = 0f;
+                    try { halfW = Helpers.screenRect.width * 0.5f; } catch { halfW = 0f; }
+                    if (float.IsNaN(halfW) || float.IsInfinity(halfW)) halfW = 0f;
+                    baseRect.x += halfW;
+                    try
+                    {
+                        float maxX = Helpers.screenRect.xMax - baseRect.width;
+                        if (!float.IsNaN(maxX) && !float.IsInfinity(maxX) && baseRect.x > maxX) baseRect.x = maxX;
+                    }
+                    catch { }
+                }
+                else
+                {
+                    // Stacked (SplitVertical=true, P1 top / P2 bottom layout uses full-width viewports): keep current top behaviour.
+                    float halfH = 0f;
+                    try { halfH = Helpers.screenRect.height * 0.5f; } catch { halfH = 540f; }
+                    if (float.IsNaN(halfH) || float.IsInfinity(halfH)) halfH = 540f;
+                    baseRect.y += halfH;
+                }
+            }
+            catch { }
+            return baseRect;
+        }
+
         private bool EnsureSet(ToolSet set, bool isP1)
         {
             try
@@ -72,13 +106,7 @@ namespace YonderMultiplayerMod.Core
                 Rect backingRect = GetVanillaBackingRect();
                 if (isP1)
                 {
-                    try
-                    {
-                        float halfH = Helpers.screenRect.height * 0.5f;
-                        if (float.IsNaN(halfH) || float.IsInfinity(halfH)) halfH = 540f;
-                        backingRect.y += halfH;
-                    }
-                    catch { }
+                    try { backingRect = GetExpectedP2Rect(); } catch { }
                 }
                 set.backingRect = backingRect;
 
@@ -369,7 +397,8 @@ namespace YonderMultiplayerMod.Core
                 try
                 {
                     Rect cur1 = GetVanillaBackingRect();
-                    Rect cur2 = GetVanillaBackingRect(); cur2.y += Helpers.screenRect.height * 0.5f;
+                    Rect cur2 = GetVanillaBackingRect();
+                    try { cur2 = GetExpectedP2Rect(); } catch { }
                     if (ok1 && (Math.Abs(_p1.backingRect.x - cur1.x) > 1f || Math.Abs(_p1.backingRect.y - cur1.y) > 1f))
                     {
                         _p1.backingRect = cur1;
@@ -380,6 +409,7 @@ namespace YonderMultiplayerMod.Core
                     {
                         _p2.backingRect = cur2;
                         try { _p2.backing.UpdateRectBasis(cur2); } catch { }
+                        try { if (!ReferenceEquals(_p2.backing, null)) { _p2.backing.startRect = cur2; _p2.backing.targetRect = cur2; } } catch { }
                     }
                 }
                 catch { }

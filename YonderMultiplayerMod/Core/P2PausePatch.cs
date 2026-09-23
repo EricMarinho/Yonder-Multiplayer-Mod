@@ -404,9 +404,9 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                // Left = -1, Right = +1 — corrigido após logs: right físico=12, down=13, left=14 (rotação 90° observada)
-                int[] leftX = new int[] { 14, 15, 7 };
-                int[] rightX = new int[] { 12, 6 };
+                // Left = -1, Right = +1 — invertido esquerda/direita (logs: right→X-1, left→X+1) → swap
+                int[] leftX = new int[] { 12, 15, 7 };
+                int[] rightX = new int[] { 14, 6 };
                 for (int i = 0; i < leftX.Length; i++)
                 {
                     int b = leftX[i];
@@ -920,6 +920,237 @@ namespace YonderMultiplayerMod.Core
             catch (Exception ex)
             {
                 try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_MenuMoveYRight postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    // Slider / menu UI – qualquer necessidade do menu (qualquer necessidade pra UI do menu)
+    [HarmonyPatch(typeof(InputController), "PollInput_Slider")]
+    internal static class Patch_InputController_PollInput_Slider_P2
+    {
+        static void Postfix(ref float __result)
+        {
+            try
+            {
+                if (Math.Abs(__result) > 0.001f) return;
+                float p2 = 0f;
+                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                if (Math.Abs(p2) > 0.001f) __result = p2;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_Slider postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_SliderVertical")]
+    internal static class Patch_InputController_PollInput_SliderVertical_P2
+    {
+        static void Postfix(ref float __result)
+        {
+            try
+            {
+                if (Math.Abs(__result) > 0.001f) return;
+                float p2 = 0f;
+                try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
+                if (Math.Abs(p2) > 0.001f) __result = p2;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_SliderVertical postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_SliderLeft")]
+    internal static class Patch_InputController_PollInput_SliderLeft_P2
+    {
+        static void Postfix(ref float __result)
+        {
+            try
+            {
+                if (Math.Abs(__result) > 0.001f) return;
+                float p2 = 0f;
+                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                // SliderLeft espera -1 para left; GetP2MenuMoveX já retorna -1 para left
+                if (Math.Abs(p2) > 0.001f) __result = p2;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_SliderLeft postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_SliderRight")]
+    internal static class Patch_InputController_PollInput_SliderRight_P2
+    {
+        static void Postfix(ref float __result)
+        {
+            try
+            {
+                if (Math.Abs(__result) > 0.001f) return;
+                float p2 = 0f;
+                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                if (Math.Abs(p2) > 0.001f) __result = p2;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_SliderRight postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_SliderLeftVertical")]
+    internal static class Patch_InputController_PollInput_SliderLeftVertical_P2
+    {
+        static void Postfix(ref float __result)
+        {
+            try
+            {
+                if (Math.Abs(__result) > 0.001f) return;
+                float p2 = 0f;
+                try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
+                if (Math.Abs(p2) > 0.001f) __result = p2;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_SliderLeftVertical postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_SliderRightVertical")]
+    internal static class Patch_InputController_PollInput_SliderRightVertical_P2
+    {
+        static void Postfix(ref float __result)
+        {
+            try
+            {
+                if (Math.Abs(__result) > 0.001f) return;
+                float p2 = 0f;
+                try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
+                if (Math.Abs(p2) > 0.001f) __result = p2;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_SliderRightVertical postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    // Cobertura extra: navegação genérica e paginação/tab usadas em alguns menus
+    [HarmonyPatch(typeof(InputController), "PollInput_MenuTabLeft")]
+    internal static class Patch_InputController_PollInput_MenuTabLeft_P2
+    {
+        static void Postfix(ref bool __result)
+        {
+            try
+            {
+                if (__result) return;
+                float p2 = 0f;
+                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                if (p2 < -0.5f) __result = true;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_MenuTabLeft postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_MenuTabRight")]
+    internal static class Patch_InputController_PollInput_MenuTabRight_P2
+    {
+        static void Postfix(ref bool __result)
+        {
+            try
+            {
+                if (__result) return;
+                float p2 = 0f;
+                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                if (p2 > 0.5f) __result = true;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_MenuTabRight postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_MenuPageUp")]
+    internal static class Patch_InputController_PollInput_MenuPageUp_P2
+    {
+        static void Postfix(ref bool __result)
+        {
+            try
+            {
+                if (__result) return;
+                float p2 = 0f;
+                try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
+                if (p2 > 0.5f) __result = true;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_MenuPageUp postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_MenuPageDown")]
+    internal static class Patch_InputController_PollInput_MenuPageDown_P2
+    {
+        static void Postfix(ref bool __result)
+        {
+            try
+            {
+                if (__result) return;
+                float p2 = 0f;
+                try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
+                if (p2 < -0.5f) __result = true;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_MenuPageDown postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_MenuFilterLeft")]
+    internal static class Patch_InputController_PollInput_MenuFilterLeft_P2
+    {
+        static void Postfix(ref bool __result)
+        {
+            try
+            {
+                if (__result) return;
+                float p2 = 0f;
+                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                if (p2 < -0.5f) __result = true;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_MenuFilterLeft postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_MenuFilterRight")]
+    internal static class Patch_InputController_PollInput_MenuFilterRight_P2
+    {
+        static void Postfix(ref bool __result)
+        {
+            try
+            {
+                if (__result) return;
+                float p2 = 0f;
+                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                if (p2 > 0.5f) __result = true;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_MenuFilterRight postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
             }
         }
     }
