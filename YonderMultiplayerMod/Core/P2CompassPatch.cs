@@ -130,6 +130,25 @@ namespace YonderMultiplayerMod.Core
             catch { return false; }
         }
 
+        /// <summary>
+        /// True quando os polls de menu devem carregar SOMENTE o input do P2,
+        /// descartando o do P1/vanilla: sessao de bussola com dono P2.
+        /// (BlockP2MenuInput cobre a direcao oposta; gate nao basta aqui porque
+        /// o P1 chega pelos polls vanilla, nao pelos ORs do mod.)
+        /// </summary>
+        internal static bool RouteMenuToP2Only()
+        {
+            try
+            {
+                if (!IsCompassActive()) return false;
+                if ((object)CurrentCompassUser == null) return false;
+                bool ownerP2 = false;
+                try { ownerP2 = IsOwnerP2(); } catch { ownerP2 = false; }
+                return ownerP2;
+            }
+            catch { return false; }
+        }
+
         internal static void ShareQuestLog(PlayerController p2)
         {
             // O clone nao herda o array quests de forma confiavel (Step3 NRE);
