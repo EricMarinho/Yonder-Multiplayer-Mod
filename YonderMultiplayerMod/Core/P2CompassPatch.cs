@@ -112,6 +112,24 @@ namespace YonderMultiplayerMod.Core
 
         internal static int _step3Fails = 0;
 
+        /// <summary>
+        /// True quando o P2 NAO deve dirigir polls de menu compartilhados:
+        /// sessao de bussola ativa com dono conhecido que nao e o P2.
+        /// P2 dono => false (opera o proprio menu). Sem sessao/cine => false.
+        /// </summary>
+        internal static bool BlockP2MenuInput()
+        {
+            try
+            {
+                if (!IsCompassActive()) return false;
+                if ((object)CurrentCompassUser == null) return false;
+                bool ownerP2 = false;
+                try { ownerP2 = IsOwnerP2(); } catch { ownerP2 = false; }
+                return !ownerP2;
+            }
+            catch { return false; }
+        }
+
         internal static void ShareQuestLog(PlayerController p2)
         {
             // O clone nao herda o array quests de forma confiavel (Step3 NRE);

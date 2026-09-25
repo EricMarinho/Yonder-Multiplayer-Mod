@@ -162,6 +162,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 try { if (P2DialoguePatch.IsP2DialogueAdvanceDown()) __result = true; } catch { }
             }
             catch (Exception ex)
@@ -179,6 +180,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 try { if (P2DialoguePatch.IsP2DialogueAdvanceDown()) __result = true; } catch { }
             }
             catch (Exception ex)
@@ -196,6 +198,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 try { if (P2DialoguePatch.IsP2DialogueAdvanceDown()) __result = true; } catch { }
             }
             catch (Exception ex)

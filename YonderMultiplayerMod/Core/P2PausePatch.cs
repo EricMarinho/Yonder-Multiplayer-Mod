@@ -783,6 +783,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 try { if (P2PausePatch.IsP2PauseDown()) __result = true; } catch { }
             }
             catch (Exception ex)
@@ -800,6 +801,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 try { if (P2PausePatch.IsP2MenuBackDown()) { __result = true; return; } } catch { }
                 try { if (P2PausePatch.IsInPauseMenu() && P2PausePatch.IsP2PauseDown()) __result = true; } catch { }
             }
@@ -818,6 +820,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (Math.Abs(__result) > 0.001f) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
@@ -837,6 +840,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (Math.Abs(__result) > 0.001f) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
@@ -856,6 +860,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (Math.Abs(__result) > 0.001f) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
@@ -875,6 +880,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (Math.Abs(__result) > 0.001f) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
@@ -894,6 +900,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (Math.Abs(__result) > 0.001f) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
@@ -913,6 +920,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (Math.Abs(__result) > 0.001f) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
@@ -933,6 +941,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (Math.Abs(__result) > 0.001f) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
@@ -952,6 +961,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (Math.Abs(__result) > 0.001f) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
@@ -971,6 +981,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (Math.Abs(__result) > 0.001f) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
                 // SliderLeft espera -1 para left; GetP2MenuMoveX já retorna -1 para left
@@ -991,6 +1002,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (Math.Abs(__result) > 0.001f) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
@@ -1010,6 +1022,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (Math.Abs(__result) > 0.001f) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
@@ -1029,6 +1042,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (Math.Abs(__result) > 0.001f) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
@@ -1049,6 +1063,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
                 if (p2 < -0.5f) __result = true;
@@ -1068,6 +1083,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
                 if (p2 > 0.5f) __result = true;
@@ -1087,6 +1103,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
                 if (p2 > 0.5f) __result = true;
@@ -1106,6 +1123,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
                 if (p2 < -0.5f) __result = true;
@@ -1125,6 +1143,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
                 if (p2 < -0.5f) __result = true;
@@ -1144,6 +1163,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
                 if (p2 > 0.5f) __result = true;
