@@ -294,8 +294,11 @@ namespace YonderMultiplayerMod.Core
             {
                 if (PlayerIndex == 0)
                 {
-                    float rewired = TryGetRewiredAxis("Move Horizontal");
-                    if (!float.IsNaN(rewired) && Math.Abs(rewired) > 0.001f) return ApplyDeadzoneClamp(rewired);
+                    // Pad-1 exclusivo: joystick[0] bruto + teclado + Unity.
+                    // NUNCA a action de player ("MoveX") — ela agrega os dois pads
+                    // (playerCount=1) e misturaria o P2 no P1.
+                    float rw0 = TryGetRewiredJoystickAxis(0, 0);
+                    if (!float.IsNaN(rw0) && Math.Abs(rw0) > 0.001f) return ApplyDeadzoneClamp(rw0);
 
                     float kb = 0f;
                     try
@@ -370,8 +373,8 @@ namespace YonderMultiplayerMod.Core
             {
                 if (PlayerIndex == 0)
                 {
-                    float rewired = TryGetRewiredAxis("Move Vertical");
-                    if (!float.IsNaN(rewired) && Math.Abs(rewired) > 0.001f) return ApplyDeadzoneClamp(rewired);
+                    float rw0 = TryGetRewiredJoystickAxis(0, 1);
+                    if (!float.IsNaN(rw0) && Math.Abs(rw0) > 0.001f) return ApplyDeadzoneClamp(rw0);
 
                     float kb = 0f;
                     try
@@ -979,38 +982,106 @@ namespace YonderMultiplayerMod.Core
             catch { return false; }
         }
 
+        private bool _prevCompassHatUp = false;
+
         public bool CompassDown()
         {
             try
             {
-                // Primario: Rewired player action "Compass" (P0 = pad 1, P1 = pad 2 / Joy2 DPad-Up).
-                // Vanilla so usa ReInput.players.GetPlayer(0), por isso o P2 precisa deste caminho proprio.
-                try { if (TryGetRewiredPlayerActionDown(PlayerIndex == 0 ? 0 : 1, "Compass")) return true; } catch { }
-                if (PlayerIndex != 0)
+                // DPad-Up do pad 2: mesmos canais provados do menu de pausa
+                // (P2PausePatch.ScanDpadButtonHeldY: up = botoes 11/4 + hat Y).
+                // Rewired player action nao existe p/ P2 (playerCount=1), entao
+                // eh o unico caminho. Edge (Down), nao held.
+                if (PlayerIndex == 0)
                 {
-                    // Fallback: DPad-Up bruto no Joysticks[1] (indices variam por driver; 12-15 = DPad no XInput).
-                    try
-                    {
-                        int[] dpad = new int[] { 12, 13, 14, 15 };
-                        for (int i = 0; i < dpad.Length; i++)
-                        {
-                            try { if (TryGetRewiredJoystick2ButtonDown(dpad[i])) return true; } catch { }
-                        }
-                    }
-                    catch { }
-                    try
-                    {
-                        KeyCode[] kb = new KeyCode[] { KeyCode.Joystick2Button12, KeyCode.Joystick2Button13, KeyCode.Joystick2Button14, KeyCode.Joystick2Button15 };
-                        for (int i = 0; i < kb.Length; i++)
-                        {
-                            try { if (Input.GetKeyDown(kb[i])) return true; } catch { }
-                        }
-                    }
-                    catch { }
+                    try { if (TryGetRewiredPlayerActionDown(0, "Compass")) return true; } catch { }
+                    return false;
                 }
+                try { if (TryGetRewiredJoystick2ButtonDown(11)) return true; } catch { }
+                try { if (TryGetRewiredJoystick2ButtonDown(4)) return true; } catch { }
+                try { if (Input.GetKeyDown(KeyCode.Joystick2Button11)) return true; } catch { }
+                try { if (Input.GetKeyDown(KeyCode.Joystick2Button4)) return true; } catch { }
+                try
+                {
+                    bool hatUp = false;
+                    try { hatUp = GetRewiredJoystick2HatY() > 0.5f; } catch { hatUp = false; }
+                    bool edge = hatUp && !_prevCompassHatUp;
+                    try { _prevCompassHatUp = hatUp; } catch { }
+                    if (edge) return true;
+                }
+                catch { }
                 return false;
             }
             catch { return false; }
+        }
+
+        private float GetRewiredJoystick2HatY()
+        {
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return float.NaN;
+                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                if (ReferenceEquals(controllersProp, null)) return float.NaN;
+                object controllersObj = controllersProp.GetValue(null, null);
+                if (ReferenceEquals(controllersObj, null)) return float.NaN;
+                object joysticks = null;
+                System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                if (!ReferenceEquals(joysticksProp, null))
+                {
+                    try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { joysticks = null; }
+                }
+                if (ReferenceEquals(joysticks, null)) return float.NaN;
+                int count = 0;
+                bool hasCount = false;
+                try
+                {
+                    var cp = joysticks.GetType().GetProperty("Count");
+                    if (!ReferenceEquals(cp, null)) { object c = cp.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } }
+                }
+                catch { }
+                if (hasCount && count <= 1) return float.NaN;
+                object joy2 = null;
+                try
+                {
+                    var gi = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(gi, null)) joy2 = gi.Invoke(joysticks, new object[] { 1 });
+                }
+                catch { joy2 = null; }
+                if (ReferenceEquals(joy2, null)) return float.NaN;
+                int hatCount = 0;
+                try
+                {
+                    var hc = joy2.GetType().GetProperty("hatCount");
+                    if (ReferenceEquals(hc, null)) hc = joy2.GetType().GetProperty("HatCount");
+                    if (!ReferenceEquals(hc, null)) { object v = hc.GetValue(joy2, null); if (v is int) hatCount = (int)v; }
+                }
+                catch { hatCount = 0; }
+                if (hatCount <= 0) return float.NaN;
+                object hatVal = null;
+                try
+                {
+                    var ghv = joy2.GetType().GetMethod("GetHatValue", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(ghv, null)) hatVal = ghv.Invoke(joy2, new object[] { 0 });
+                }
+                catch { hatVal = null; }
+                if (ReferenceEquals(hatVal, null)) return float.NaN;
+                if (hatVal is Vector2) return ((Vector2)hatVal).y;
+                try
+                {
+                    var py = hatVal.GetType().GetProperty("y");
+                    if (ReferenceEquals(py, null)) py = hatVal.GetType().GetProperty("Y");
+                    if (!ReferenceEquals(py, null))
+                    {
+                        object vy = py.GetValue(hatVal, null);
+                        if (vy is float) return (float)vy;
+                        if (vy is int) return (float)(int)vy;
+                    }
+                }
+                catch { }
+                return float.NaN;
+            }
+            catch { return float.NaN; }
         }
 
         private bool TryGetRewiredPlayerActionDown(int playerId, string actionName)
@@ -1576,6 +1647,59 @@ namespace YonderMultiplayerMod.Core
             {
                 return float.NaN;
             }
+        }
+
+        private float TryGetRewiredJoystickAxis(int joyIdx, int axisIndex)
+        {
+            // Versao indexada e enxuta: le eixo bruto de UM joystick especifico.
+            // Usada pelo P1 (joyIdx 0) para nao misturar os dois pads — a action
+            // de player ("MoveX") agrega todos os joysticks do player 0.
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return float.NaN;
+                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                if (ReferenceEquals(controllersProp, null)) return float.NaN;
+                object controllersObj = controllersProp.GetValue(null, null);
+                if (ReferenceEquals(controllersObj, null)) return float.NaN;
+                object joysticks = null;
+                System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                if (!ReferenceEquals(joysticksProp, null))
+                {
+                    try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { joysticks = null; }
+                }
+                if (ReferenceEquals(joysticks, null)) return float.NaN;
+                int count = 0;
+                bool hasCount = false;
+                try
+                {
+                    var cp = joysticks.GetType().GetProperty("Count");
+                    if (!ReferenceEquals(cp, null)) { object c = cp.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } }
+                }
+                catch { }
+                if (hasCount && joyIdx >= count) return float.NaN;
+                object joy = null;
+                try
+                {
+                    var gi = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(gi, null)) joy = gi.Invoke(joysticks, new object[] { joyIdx });
+                }
+                catch { joy = null; }
+                if (ReferenceEquals(joy, null)) return float.NaN;
+                float val = float.NaN;
+                try
+                {
+                    var getAxis = joy.GetType().GetMethod("GetAxis", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(getAxis, null))
+                    {
+                        object r = getAxis.Invoke(joy, new object[] { axisIndex });
+                        if (r is float) val = (float)r;
+                    }
+                }
+                catch { val = float.NaN; }
+                return val;
+            }
+            catch { return float.NaN; }
         }
     }
 }

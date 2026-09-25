@@ -90,8 +90,96 @@ namespace YonderMultiplayerMod.Core
                 if ((object)CurrentCompassUser != null) Debug.Log(string.Format("[YonderMultiplayerMod] Compass user cleared was {0}", CurrentCompassUser.GetInstanceID()));
             }
             catch { }
+            try
+            {
+                // Devolve selecao do P2 ao log compartilhado (menu escreve no P1
+                // na maior parte dos ticks; isto cobre escritas do lado do evento).
+                if ((object)CurrentCompassUser != null && P2InputGuard.IsP2Instance(CurrentCompassUser))
+                {
+                    PlayerController p1 = null;
+                    try { p1 = ResolveP1(); } catch { p1 = null; }
+                    if ((object)p1 != null && !ReferenceEquals(p1, CurrentCompassUser))
+                    {
+                        try { p1.selectedQuest = CurrentCompassUser.selectedQuest; } catch { }
+                    }
+                }
+            }
+            catch { }
             try { CurrentCompassUser = null; } catch { }
             try { _savedInstance = null; } catch { }
+            try { _step3Fails = 0; } catch { }
+        }
+
+        internal static int _step3Fails = 0;
+
+        internal static void ShareQuestLog(PlayerController p2)
+        {
+            // O clone nao herda o array quests de forma confiavel (Step3 NRE);
+            // compartilha a referencia do P1 (design de log compartilhado).
+            try
+            {
+                if ((object)p2 == null) return;
+                PlayerController p1 = null;
+                try { p1 = ResolveP1(); } catch { p1 = null; }
+                if ((object)p1 == null || ReferenceEquals(p1, p2)) return;
+                int n = -1;
+                try
+                {
+                    if (!ReferenceEquals(p1.quests, null)) { p2.quests = p1.quests; n = p1.quests.Length; }
+                }
+                catch { n = -1; }
+                try { p2.selectedQuest = p1.selectedQuest; } catch { }
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] Compass quest log shared to P2 quests={0}", n)); } catch { }
+            }
+            catch { }
+        }
+
+        internal static PlayerController ResolveP1()
+        {
+            // PlayerRegistry.P1 == PlayerController.instance, que durante o swap
+            // aponta para o P2. Aqui resolve o P1 real: o que NAO e P2.
+            try
+            {
+                PlayerController p2 = null;
+                try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                PlayerController inst = null;
+                try { inst = PlayerRegistry.P1; } catch { inst = null; }
+                if ((object)inst != null)
+                {
+                    bool isP2 = false;
+                    try
+                    {
+                        if (!ReferenceEquals(p2, null) && ReferenceEquals(inst, p2)) isP2 = true;
+                        else isP2 = P2InputGuard.IsP2Instance(inst);
+                    }
+                    catch { isP2 = false; }
+                    if (!isP2) return inst;
+                }
+                try
+                {
+                    UnityEngine.Object[] all = UnityEngine.Object.FindObjectsOfType(typeof(PlayerController));
+                    if (!ReferenceEquals(all, null))
+                    {
+                        for (int i = 0; i < all.Length; i++)
+                        {
+                            PlayerController pc = null;
+                            try { pc = all[i] as PlayerController; } catch { pc = null; }
+                            if ((object)pc == null) continue;
+                            bool isP2b = false;
+                            try
+                            {
+                                if (!ReferenceEquals(p2, null) && ReferenceEquals(pc, p2)) isP2b = true;
+                                else isP2b = P2InputGuard.IsP2Instance(pc);
+                            }
+                            catch { isP2b = false; }
+                            if (!isP2b) return pc;
+                        }
+                    }
+                }
+                catch { }
+            }
+            catch { }
+            return null;
         }
 
         internal static bool TrySwapIn()
@@ -100,6 +188,18 @@ namespace YonderMultiplayerMod.Core
             {
                 if ((object)CurrentCompassUser == null) return false;
                 if (!IsCompassActive()) { ClearCompassUser(); return false; }
+                // Menu escreve selectedQuest no P1; evento le no dono (P2).
+                // Espelha a cada tick para a trilha acompanhar a selecao.
+                try
+                {
+                    if (P2InputGuard.IsP2Instance(CurrentCompassUser))
+                    {
+                        PlayerController p1 = null;
+                        try { p1 = ResolveP1(); } catch { p1 = null; }
+                        if ((object)p1 != null) { try { CurrentCompassUser.selectedQuest = p1.selectedQuest; } catch { } }
+                    }
+                }
+                catch { }
                 if (_instanceField == null)
                 {
                     try { _instanceField = typeof(PlayerController).GetField("instance", BindingFlags.Static | BindingFlags.Public); } catch { _instanceField = null; }
@@ -107,8 +207,33 @@ namespace YonderMultiplayerMod.Core
                 }
                 PlayerController cur = null;
                 try { cur = (PlayerController)_instanceField.GetValue(null); } catch { cur = null; }
-                if ((object)cur == null) { try { cur = PlayerRegistry.P1; } catch { cur = null; } }
+                if ((object)cur == null) { try { cur = ResolveP1(); } catch { cur = null; } }
+                // Auto-cura: instance presa no P2 de sessao anterior.
+                try
+                {
+                    bool curIsP2 = false;
+                    try { curIsP2 = (object)cur != null && P2InputGuard.IsP2Instance(cur); } catch { curIsP2 = false; }
+                    if (curIsP2)
+                    {
+                        PlayerController healed = null;
+                        try { healed = ResolveP1(); } catch { healed = null; }
+                        if ((object)healed != null)
+                        {
+                            try { _instanceField.SetValue(null, healed); } catch { }
+                            try { Debug.Log("[YonderMultiplayerMod] Compass healed stuck P2 instance back to P1"); } catch { }
+                            cur = healed;
+                        }
+                    }
+                }
+                catch { }
                 if ((object)cur == CurrentCompassUser) return false;
+                try
+                {
+                    bool curIsP2b = false;
+                    try { curIsP2b = (object)cur != null && P2InputGuard.IsP2Instance(cur); } catch { curIsP2b = false; }
+                    if (curIsP2b) return false;
+                }
+                catch { }
                 _savedInstance = cur;
                 try { _instanceField.SetValue(null, CurrentCompassUser); } catch { return false; }
                 return true;
@@ -129,7 +254,13 @@ namespace YonderMultiplayerMod.Core
                 try { isStuckP2 = (object)cur != null && P2InputGuard.IsP2Instance(cur) && !IsCompassActive(); } catch { isStuckP2 = false; }
                 if (!isOwner && !isStuckP2) { _savedInstance = null; return; }
                 PlayerController restore = _savedInstance;
-                if ((object)restore == null) { try { restore = PlayerRegistry.P1; } catch { restore = null; } }
+                try
+                {
+                    bool badRestore = false;
+                    try { badRestore = (object)restore == null || P2InputGuard.IsP2Instance(restore); } catch { badRestore = false; }
+                    if (badRestore) restore = ResolveP1();
+                }
+                catch { }
                 if ((object)restore != null) { try { _instanceField.SetValue(null, restore); } catch { } }
                 _savedInstance = null;
                 try { if (!IsCompassActive()) ClearCompassUser(); } catch { }
@@ -202,6 +333,8 @@ namespace YonderMultiplayerMod.Core
                 try { canOpen = p2.CanOpenCompass(); } catch { canOpen = false; }
                 if (!canUse || !canOpen) return;
                 try { SetCompassUser(p2); } catch { }
+                try { ShareQuestLog(p2); } catch { }
+                try { _step3Fails = 0; } catch { }
                 bool swapped = false;
                 try
                 {
@@ -212,8 +345,31 @@ namespace YonderMultiplayerMod.Core
                         try { cur = _instanceField.GetValue(null); } catch { cur = null; }
                         if ((object)cur != (object)p2)
                         {
+                            // Self-heal: se a instance ficou presa no P2, resolve o P1 real.
+                            bool curIsP2 = false;
+                            try { curIsP2 = (object)cur != null && P2InputGuard.IsP2Instance(cur as PlayerController); } catch { curIsP2 = false; }
+                            if (curIsP2)
+                            {
+                                try
+                                {
+                                    PlayerController healed = ResolveP1();
+                                    if ((object)healed != null)
+                                    {
+                                        _instanceField.SetValue(null, healed);
+                                        cur = healed;
+                                        try { Debug.Log("[YonderMultiplayerMod] Compass healed stuck P2 instance before P2 open"); } catch { }
+                                    }
+                                }
+                                catch { }
+                            }
                             _savedInstance = cur as PlayerController;
-                            if ((object)_savedInstance == null) { try { _savedInstance = PlayerRegistry.P1; } catch { } }
+                            try
+                            {
+                                bool badBase = false;
+                                try { badBase = (object)_savedInstance == null || P2InputGuard.IsP2Instance(_savedInstance); } catch { badBase = false; }
+                                if (badBase) _savedInstance = ResolveP1();
+                            }
+                            catch { }
                             _instanceField.SetValue(null, p2);
                             swapped = true;
                         }
@@ -235,7 +391,13 @@ namespace YonderMultiplayerMod.Core
                             try
                             {
                                 PlayerController restore = _savedInstance;
-                                if ((object)restore == null) restore = PlayerRegistry.P1;
+                                try
+                                {
+                                    bool badR = false;
+                                    try { badR = (object)restore == null || P2InputGuard.IsP2Instance(restore); } catch { badR = false; }
+                                    if (badR) restore = ResolveP1();
+                                }
+                                catch { }
                                 if ((object)restore != null) _instanceField.SetValue(null, restore);
                             }
                             catch { }
@@ -258,7 +420,7 @@ namespace YonderMultiplayerMod.Core
                 if ((object)CurrentCompassUser == null) return;
                 if (!IsOwnerP2()) return;
                 PlayerController p1 = null;
-                try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+                try { p1 = ResolveP1(); } catch { p1 = null; }
                 if ((object)p1 == null) return;
                 if (ReferenceEquals(p1, CurrentCompassUser)) return;
                 float mx = 0f;
@@ -324,9 +486,42 @@ namespace YonderMultiplayerMod.Core
             {
                 if ((object)__instance == null) return;
                 if (__instance.type != EventSequence.EventSequenceType.PLAYER_COMPASS) return;
+                // Restaura ANTES de limpar: Clear zera _savedInstance e o fallback
+                // PlayerRegistry.P1 aponta para o P2 durante o swap.
+                try { P2CompassPatch.TrySwapOut(); } catch { }
                 P2CompassPatch.ClearCompassUser();
             }
             catch { }
+        }
+    }
+
+    [HarmonyPatch(typeof(Event_Compass), "SequenceStep3")]
+    internal static class Patch_EventCompass_Step3_Guard
+    {
+        static Exception Finalizer(Exception __exception, Event_Compass __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__exception, null))
+                {
+                    try { P2CompassPatch._step3Fails = 0; } catch { }
+                    return null;
+                }
+                bool ours = false;
+                try { ours = P2CompassPatch.IsCompassActive() && (object)P2CompassPatch.CurrentCompassUser != null && P2CompassPatch.IsOwnerP2(); } catch { ours = false; }
+                if (!ours) return __exception;
+                int n = 0;
+                try { n = ++P2CompassPatch._step3Fails; } catch { n = 99; }
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] Compass Step3 fault x{0} (P2 owner): {1}: {2}", n, __exception.GetType().Name, __exception.Message)); } catch { }
+                if (n >= 3)
+                {
+                    try { Debug.Log("[YonderMultiplayerMod] Compass Step3 closing event after repeated faults"); } catch { }
+                    try { if (!ReferenceEquals(__instance, null)) __instance.EndEvent(); } catch { }
+                    try { P2CompassPatch.ClearCompassUser(); } catch { }
+                }
+                return null;
+            }
+            catch { return __exception; }
         }
     }
 

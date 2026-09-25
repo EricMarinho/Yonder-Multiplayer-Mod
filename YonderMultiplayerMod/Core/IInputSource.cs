@@ -46,7 +46,7 @@ namespace YonderMultiplayerMod.Core
         /// <summary>Back / Circle / B — voltar/cancelar menu.</summary>
         bool MenuBackDown();
 
-        /// <summary>DPad-Up — bussola (P1: Rewired p0 Compass; P2: Rewired p1 Compass).</summary>
+        /// <summary>DPad-Up da bussola. P1: via vanilla. P2: botoes 11/4 + hat Y do pad 2 (sem Rewired player 1).</summary>
         bool CompassDown();
     }
 
