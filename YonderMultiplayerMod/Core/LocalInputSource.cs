@@ -294,9 +294,10 @@ namespace YonderMultiplayerMod.Core
             {
                 if (PlayerIndex == 0)
                 {
-                    // Pad-1 exclusivo: joystick[0] bruto + teclado + Unity.
+                    // Pad-1 exclusivo: joystick[0] bruto + teclado.
                     // NUNCA a action de player ("MoveX") — ela agrega os dois pads
-                    // (playerCount=1) e misturaria o P2 no P1.
+                    // (playerCount=1) — e NUNCA o eixo Unity generico ("Horizontal",
+                    // joyNum 0 = todos os joysticks), que tambem misturava o P2 no P1.
                     float rw0 = TryGetRewiredJoystickAxis(0, 0);
                     if (!float.IsNaN(rw0) && Math.Abs(rw0) > 0.001f) return ApplyDeadzoneClamp(rw0);
 
@@ -307,13 +308,7 @@ namespace YonderMultiplayerMod.Core
                         if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) kb += 1f;
                     }
                     catch { }
-
-                    float axis = 0f;
-                    try { axis = Input.GetAxis(_hAxis); } catch { axis = 0f; }
-                    float axisClamped = ApplyDeadzoneClamp(axis);
-                    float kbClamped = ApplyDeadzoneClamp(kb);
-                    if (Math.Abs(axisClamped) > Math.Abs(kbClamped)) return axisClamped;
-                    return kbClamped;
+                    return ApplyDeadzoneClamp(kb);
                 }
                 else
                 {
@@ -373,6 +368,7 @@ namespace YonderMultiplayerMod.Core
             {
                 if (PlayerIndex == 0)
                 {
+                    // Pad-1 exclusivo (ver MoveX): sem action agregada, sem eixo Unity generico.
                     float rw0 = TryGetRewiredJoystickAxis(0, 1);
                     if (!float.IsNaN(rw0) && Math.Abs(rw0) > 0.001f) return ApplyDeadzoneClamp(rw0);
 
@@ -383,13 +379,7 @@ namespace YonderMultiplayerMod.Core
                         if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) kb += 1f;
                     }
                     catch { }
-
-                    float axis = 0f;
-                    try { axis = Input.GetAxis(_vAxis); } catch { axis = 0f; }
-                    float axisClamped = ApplyDeadzoneClamp(axis);
-                    float kbClamped = ApplyDeadzoneClamp(kb);
-                    if (Math.Abs(axisClamped) > Math.Abs(kbClamped)) return axisClamped;
-                    return kbClamped;
+                    return ApplyDeadzoneClamp(kb);
                 }
                 else
                 {
@@ -600,8 +590,7 @@ namespace YonderMultiplayerMod.Core
                 {
                     try { if (Input.GetKeyDown(KeyCode.Space)) return true; } catch { }
                     try { if (Input.GetKeyDown(KeyCode.Joystick1Button0)) return true; } catch { }
-                    // Rewired fallback for P1 as well
-                    try { if (TryGetRewiredJoystick2ButtonDown(0)) return true; } catch { }
+                    // P0 nunca le o pad 2 (era vazamento: botao A do P2 levantava o P1).
                     return false;
                 }
                 else
