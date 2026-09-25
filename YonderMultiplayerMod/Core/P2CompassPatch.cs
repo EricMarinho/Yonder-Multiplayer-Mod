@@ -468,17 +468,93 @@ namespace YonderMultiplayerMod.Core
             }
             catch { }
         }
+
+        internal static bool TryGetP1ForP2(PlayerController inst, out PlayerController p1)
+        {
+            p1 = null;
+            try
+            {
+                if ((object)inst == null) return false;
+                bool isP2 = false;
+                try { isP2 = P2InputGuard.IsP2Instance(inst); } catch { isP2 = false; }
+                if (!isP2) return false;
+                try { p1 = ResolveP1(); } catch { p1 = null; }
+                if ((object)p1 == null) return false;
+                if (ReferenceEquals(p1, inst)) return false;
+                return true;
+            }
+            catch { p1 = null; return false; }
+        }
     }
 
     [HarmonyPatch(typeof(EventSequence), "TickSequence")]
     internal static class Patch_EventSequence_TickSequence_CompassSwap
     {
+        private static int _lastLogStep = -999;
+        private static float _nextTickLogTime = 0f;
+
+        static void LogTickProbe(EventSequence ev)
+        {
+            // Diagnostico temporario: passo/instancia por tick da bussola.
+            try
+            {
+                int step = -1;
+                bool first = false;
+                try
+                {
+                    FieldInfo f = typeof(EventSequence).GetField("sequenceStep", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null))
+                    {
+                        object ss = null;
+                        try { ss = f.GetValue(ev); } catch { ss = null; }
+                        if (!ReferenceEquals(ss, null))
+                        {
+                            MethodInfo gm = ss.GetType().GetMethod("GetCurrentStepNum", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(gm, null))
+                            {
+                                object sv = null;
+                                try { sv = gm.Invoke(ss, null); } catch { sv = null; }
+                                if (sv is int) step = (int)sv;
+                            }
+                            MethodInfo fm = ss.GetType().GetMethod("IsFirstTick", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(fm, null))
+                            {
+                                object fv = null;
+                                try { fv = fm.Invoke(ss, null); } catch { fv = null; }
+                                if (fv is bool) first = (bool)fv;
+                            }
+                        }
+                    }
+                }
+                catch { }
+                string instName = "?";
+                try
+                {
+                    PlayerController inst = PlayerController.instance;
+                    if (!ReferenceEquals(inst, null) && !ReferenceEquals(inst.gameObject, null)) instName = inst.gameObject.name;
+                }
+                catch { instName = "err"; }
+                float now = 0f;
+                try { now = Time.realtimeSinceStartup; } catch { now = 0f; }
+                bool changed = false;
+                try { changed = step != _lastLogStep; } catch { changed = true; }
+                if (changed || now >= _nextTickLogTime)
+                {
+                    try { _lastLogStep = step; } catch { }
+                    try { _nextTickLogTime = now + 2f; } catch { }
+                    try { Debug.Log(string.Format("[YonderMultiplayerMod] Compass tick step={0} first={1} inst={2}", step, first, instName)); } catch { }
+                }
+            }
+            catch { }
+        }
+
         static void Prefix(EventSequence __instance)
         {
             try
             {
                 if ((object)__instance == null) return;
                 if (__instance.type != EventSequence.EventSequenceType.PLAYER_COMPASS) return;
+                try { LogTickProbe(__instance); } catch { }
                 P2CompassPatch.TrySwapIn();
             }
             catch { }
@@ -540,6 +616,136 @@ namespace YonderMultiplayerMod.Core
                 return null;
             }
             catch { return __exception; }
+        }
+    }
+
+    // Leituras de inventario/quest delegadas ao P1 quando o receptor e o P2.
+    // O clone nao herda inventarios validos; qualquer leitor global via
+    // singleton (ticks de quest, HUD, menu) NRE quando instance == P2.
+    // Mesmo padrao dos guards de quest do P2FishingPatch. So leitura.
+    [HarmonyPatch(typeof(PlayerController), "HasItem", new Type[] { typeof(IngredientTypes) })]
+    internal static class Patch_PlayerController_HasItem_P2Delegate
+    {
+        static bool Prefix(PlayerController __instance, IngredientTypes item, ref bool __result)
+        {
+            try
+            {
+                PlayerController p1 = null;
+                if (P2CompassPatch.TryGetP1ForP2(__instance, out p1))
+                {
+                    try { __result = p1.HasItem(item); return false; } catch { __result = false; return false; }
+                }
+            }
+            catch { }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerController), "HasItem", new Type[] { typeof(IngredientTypes), typeof(int) })]
+    internal static class Patch_PlayerController_HasItemMin_P2Delegate
+    {
+        static bool Prefix(PlayerController __instance, IngredientTypes item, int minNum, ref bool __result)
+        {
+            try
+            {
+                PlayerController p1 = null;
+                if (P2CompassPatch.TryGetP1ForP2(__instance, out p1))
+                {
+                    try { __result = p1.HasItem(item, minNum); return false; } catch { __result = false; return false; }
+                }
+            }
+            catch { }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerController), "ItemCount", new Type[] { typeof(IngredientTypes) })]
+    internal static class Patch_PlayerController_ItemCount_P2Delegate
+    {
+        static bool Prefix(PlayerController __instance, IngredientTypes item, ref int __result)
+        {
+            try
+            {
+                PlayerController p1 = null;
+                if (P2CompassPatch.TryGetP1ForP2(__instance, out p1))
+                {
+                    try { __result = p1.ItemCount(item); return false; } catch { __result = 0; return false; }
+                }
+            }
+            catch { }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerController), "HasToolType", new Type[] { typeof(IngredientUsageClass) })]
+    internal static class Patch_PlayerController_HasToolType_P2Delegate
+    {
+        static bool Prefix(PlayerController __instance, IngredientUsageClass classType, ref bool __result)
+        {
+            try
+            {
+                PlayerController p1 = null;
+                if (P2CompassPatch.TryGetP1ForP2(__instance, out p1))
+                {
+                    try { __result = p1.HasToolType(classType); return false; } catch { __result = false; return false; }
+                }
+            }
+            catch { }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerController), "GetInventoryForType", new Type[] { typeof(IngredientTypes) })]
+    internal static class Patch_PlayerController_GetInventoryForType_P2Delegate
+    {
+        static bool Prefix(PlayerController __instance, IngredientTypes type, ref Inventory __result)
+        {
+            try
+            {
+                PlayerController p1 = null;
+                if (P2CompassPatch.TryGetP1ForP2(__instance, out p1))
+                {
+                    try { __result = p1.GetInventoryForType(type); return false; } catch { return true; }
+                }
+            }
+            catch { }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerController), "GetItemInventory", new Type[] { })]
+    internal static class Patch_PlayerController_GetItemInventory_P2Delegate
+    {
+        static bool Prefix(PlayerController __instance, ref Inventory __result)
+        {
+            try
+            {
+                PlayerController p1 = null;
+                if (P2CompassPatch.TryGetP1ForP2(__instance, out p1))
+                {
+                    try { __result = p1.GetItemInventory(); return false; } catch { return true; }
+                }
+            }
+            catch { }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerController), "GetKeyItemInventory", new Type[] { })]
+    internal static class Patch_PlayerController_GetKeyItemInventory_P2Delegate
+    {
+        static bool Prefix(PlayerController __instance, ref Inventory __result)
+        {
+            try
+            {
+                PlayerController p1 = null;
+                if (P2CompassPatch.TryGetP1ForP2(__instance, out p1))
+                {
+                    try { __result = p1.GetKeyItemInventory(); return false; } catch { return true; }
+                }
+            }
+            catch { }
+            return true;
         }
     }
 
