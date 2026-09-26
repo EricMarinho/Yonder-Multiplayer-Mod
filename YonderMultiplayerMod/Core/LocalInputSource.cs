@@ -977,8 +977,9 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                // DPad-Up do pad 2: mesmos canais provados do menu de pausa
-                // (P2PausePatch.ScanDpadButtonHeldY: up = botoes 11/4 + hat Y).
+                // DPad-Up do pad 2: botao 11 + hat Y (edge, nao held).
+                // Botao 4 (L1/LB) reservado para ToolPrev — nao pode abrir bussola,
+                // senao todo L1 do P2 em mundo aberto abre bussola em vez de trocar ferramenta.
                 // Rewired player action nao existe p/ P2 (playerCount=1), entao
                 // eh o unico caminho. Edge (Down), nao held.
                 if (PlayerIndex == 0)
@@ -987,9 +988,7 @@ namespace YonderMultiplayerMod.Core
                     return false;
                 }
                 try { if (TryGetRewiredJoystick2ButtonDown(11)) return true; } catch { }
-                try { if (TryGetRewiredJoystick2ButtonDown(4)) return true; } catch { }
                 try { if (Input.GetKeyDown(KeyCode.Joystick2Button11)) return true; } catch { }
-                try { if (Input.GetKeyDown(KeyCode.Joystick2Button4)) return true; } catch { }
                 try
                 {
                     bool hatUp = false;
