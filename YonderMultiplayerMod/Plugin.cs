@@ -230,6 +230,10 @@ public class Plugin : BaseUnityPlugin
         try { YonderMultiplayerMod.Core.P2CompassPatch.PollP2Trigger(); } catch { }
         try { YonderMultiplayerMod.Core.P2CompassPatch.TickP1Drive(); } catch { }
 
+        // Pesca: camera livre do pescador (orbita P1) + nao-pescador anda livre
+        try { YonderMultiplayerMod.Core.P2FishingPatch.TickFisherCamera(); } catch { }
+        try { YonderMultiplayerMod.Core.P2FishingPatch.TickP1DriveWhileP2Fishing(); } catch { }
+
         // Teleporte simetrico R2 (P1->P2) + T fallback — bloqueia durante cinematic/menu
         try
         {

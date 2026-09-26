@@ -24,6 +24,12 @@ namespace YonderMultiplayerMod.Core
 
 		private static string _lastBreakKey = "";
 
+		internal static bool _fixedTickFreePass = false;
+
+		private static System.Reflection.MethodInfo _animUpdateMethod = null;
+
+		private static bool _animUpdateTried = false;
+
 		public static void EnsurePatched()
 		{
 			try
@@ -260,6 +266,85 @@ namespace YonderMultiplayerMod.Core
 			{
 				return false;
 			}
+		}
+
+		internal static void RunAnimUpdate(PlayerController pc)
+		{
+			try
+			{
+				if (!_animUpdateTried)
+				{
+					_animUpdateTried = true;
+					try { _animUpdateMethod = typeof(PlayerController).GetMethod("AnimUpdate", BindingFlags.NonPublic | BindingFlags.Instance); } catch { _animUpdateMethod = null; }
+				}
+				if (ReferenceEquals(_animUpdateMethod, null)) return;
+				try { _animUpdateMethod.Invoke(pc, null); } catch { }
+			}
+			catch { }
+		}
+
+		public static void TickFisherCamera()
+		{
+			try
+			{
+				bool fishing = false;
+				try { fishing = IsFishingActive(); } catch { fishing = false; }
+				if (!fishing) return;
+				if ((object)CurrentFisher == null) return;
+				CameraController cc = null;
+				try { cc = CameraController.instance; } catch { cc = null; }
+				if (ReferenceEquals(cc, null)) return;
+				InputController ic = null;
+				try { ic = InputController.instance; } catch { ic = null; }
+				if (ReferenceEquals(ic, null)) return;
+				bool paused = false;
+				try { if ((object)TimeController.instance != null) paused = TimeController.instance.IsGamePaused(); } catch { paused = false; }
+				if (paused) return;
+				float rx = 0f;
+				float ry = 0f;
+				try { rx = ic.PollInput_CameraRotateX(); } catch { rx = 0f; }
+				try { ry = ic.PollInput_CameraRotateY(); } catch { ry = 0f; }
+				try
+				{
+					if (!ic.GetCameraSmoothMode())
+					{
+						rx *= 8f;
+						ry *= 8f;
+					}
+				}
+				catch { }
+				try { cc.GameCamera_RotateCameraX(rx); } catch { }
+				try { cc.GameCamera_RotateCameraY(ry); } catch { }
+			}
+			catch { }
+		}
+
+		public static void TickP1DriveWhileP2Fishing()
+		{
+			try
+			{
+				bool fishing = false;
+				try { fishing = IsFishingActive(); } catch { fishing = false; }
+				if (!fishing) return;
+				if ((object)CurrentFisher == null) return;
+				bool p2Fisher = false;
+				try { p2Fisher = IsFisherP2(); } catch { p2Fisher = false; }
+				if (!p2Fisher) return;
+				PlayerController p1 = null;
+				try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+				if ((object)p1 == null) return;
+				if (ReferenceEquals(p1, CurrentFisher)) return;
+				float mx = 0f;
+				float my = 0f;
+				try { if (Plugin.P1SourceStatic != null) mx = Plugin.P1SourceStatic.MoveX(); } catch { mx = 0f; }
+				try { if (Plugin.P1SourceStatic != null) my = Plugin.P1SourceStatic.MoveY(); } catch { my = 0f; }
+				try { mx = Mathf.Clamp(mx, -1f, 1f); my = Mathf.Clamp(my, -1f, 1f); } catch { }
+				try { p1.Action_SetHorVertAxis(mx, my); } catch { }
+				bool jump = false;
+				try { if (Plugin.P1SourceStatic != null) jump = Plugin.P1SourceStatic.JumpDown(); } catch { jump = false; }
+				if (jump) { try { if (!ReferenceEquals(p1.loco, null)) p1.loco.QueueJump(); } catch { } }
+			}
+			catch { }
 		}
 
 		internal static bool TrySwapIn()
@@ -1721,15 +1806,18 @@ namespace YonderMultiplayerMod.Core
 		{
 			try
 			{
+				bool fishing = false;
+				try { fishing = P2FishingPatch.IsFishingActive(); } catch { fishing = false; }
+				if (fishing) return false;
 				bool split = false;
 				try { split = PlayerRegistry.IsP2Active; } catch { split = false; }
 				if (split)
 				{
 					return false;
 				}
+				return false;
 			}
-			catch { }
-			return true;
+			catch { return false; }
 		}
 	}
 
@@ -1835,6 +1923,81 @@ namespace YonderMultiplayerMod.Core
 				return true;
 			}
 			catch { return true; }
+		}
+	}
+
+	[HarmonyPatch(typeof(PlayerController), "Tick")]
+	internal static class Patch_PlayerController_Tick_FishingFreeNonFisher
+	{
+		static void Postfix(PlayerController __instance)
+		{
+			try
+			{
+				if (ReferenceEquals(__instance, null)) return;
+				bool fishing = false;
+				try { fishing = P2FishingPatch.IsFishingActive(); } catch { fishing = false; }
+				if (!fishing) return;
+				if ((object)P2FishingPatch.CurrentFisher == null) return;
+				bool isFisher = false;
+				try { isFisher = ReferenceEquals(__instance, P2FishingPatch.CurrentFisher); } catch { isFisher = false; }
+				if (isFisher) return;
+				bool normal = false;
+				try { if ((object)GameController.instance != null) normal = GameController.instance.IsGamePhase_Normal(); } catch { normal = false; }
+				if (normal) return;
+				bool paused = false;
+				try { if ((object)TimeController.instance != null) paused = TimeController.instance.IsGamePaused(); } catch { paused = false; }
+				if (paused) return;
+				float dt = 0f;
+				try { dt = TimeController.instance.GetGameTimeDelta(); } catch { dt = 0f; }
+				if (dt <= 0f) return;
+				try { if (!ReferenceEquals(__instance.loco, null)) __instance.loco.LocomoteUpdate(dt); } catch { }
+				try { P2FishingPatch.RunAnimUpdate(__instance); } catch { }
+				try { __instance.UpdateInteractionTarget(); } catch { }
+			}
+			catch { }
+		}
+	}
+
+	[HarmonyPatch(typeof(PlayerController), "FixedTick")]
+	internal static class Patch_PlayerController_FixedTick_FishingFreeNonFisher
+	{
+		static void Prefix(PlayerController __instance)
+		{
+			try
+			{
+				P2FishingPatch._fixedTickFreePass = false;
+				if (ReferenceEquals(__instance, null)) return;
+				bool fishing = false;
+				try { fishing = P2FishingPatch.IsFishingActive(); } catch { fishing = false; }
+				if (!fishing) return;
+				if ((object)P2FishingPatch.CurrentFisher == null) return;
+				bool isFisher = false;
+				try { isFisher = ReferenceEquals(__instance, P2FishingPatch.CurrentFisher); } catch { isFisher = false; }
+				if (isFisher) return;
+				P2FishingPatch._fixedTickFreePass = true;
+			}
+			catch { try { P2FishingPatch._fixedTickFreePass = false; } catch { } }
+		}
+
+		static void Postfix()
+		{
+			try { P2FishingPatch._fixedTickFreePass = false; } catch { }
+		}
+	}
+
+	[HarmonyPatch(typeof(GameController), "IsGamePhase_Normal")]
+	internal static class Patch_GameController_IsGamePhase_Normal_FishingFreePass
+	{
+		static void Postfix(ref bool __result)
+		{
+			try
+			{
+				if (__result) return;
+				bool pass = false;
+				try { pass = P2FishingPatch._fixedTickFreePass; } catch { pass = false; }
+				if (pass) __result = true;
+			}
+			catch { }
 		}
 	}
 }
