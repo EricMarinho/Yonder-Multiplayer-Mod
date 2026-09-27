@@ -13,7 +13,15 @@ namespace YonderMultiplayerMod.Core
     /// (same pattern as P2ToolHUDManager clones), centers it on PlayerRegistry.P2,
     /// and keeps map icons ticking near either player via instance-swap cull fix.
     /// Vanilla P1 element is re-anchored to the P1 viewport while split; everything
-    /// is restored when P2 leaves. Quest pointer/line stay P1-driven (documented).
+    /// is restored when P2 leaves.
+    /// Per-camera anchor swap (MinimapRenderSwap, below): vanilla UpdateMapPos bakes
+    /// ONE shared state per tick (miniMapNorthT, quest pointer/mark/line, gMapPos
+    /// shader anchor — always from P1), which both RTTs would inherit, making P2's
+    /// map background scroll with P1. The swap re-applies those objects per camera
+    /// in OnPreRender from each camera's owner and restores the P1 baseline in
+    /// P2 OnPostRender, so main view / full map never see P2 values. The quest
+    /// mark spin is intentionally NOT replicated (vanilla tick owns the animation;
+    /// replicating it per camera would multiply its speed).
     /// net35 Unity 5.6 CLR2 — try/catch + ReferenceEquals em tudo.
     /// </summary>
     public class P2MinimapManager : MonoBehaviour
@@ -104,6 +112,7 @@ namespace YonderMultiplayerMod.Core
                 try { UpdateP2CameraPos(); } catch { }
                 try { EnsureP2HUD(); } catch { }
                 try { ReanchorVanillaForP1(); } catch { }
+                try { EnsureP1Swap(); } catch { }
                 try { TickP2HUD(); } catch { }
             }
             catch { }
@@ -147,6 +156,13 @@ namespace YonderMultiplayerMod.Core
                 try { go.transform.rotation = src.transform.rotation; } catch { }
                 _p2MiniCamGO = go;
                 _p2MiniCam = cam;
+                try
+                {
+                    MinimapRenderSwap swap = go.GetComponent<MinimapRenderSwap>();
+                    if (ReferenceEquals(swap, null)) swap = go.AddComponent<MinimapRenderSwap>();
+                    if (!ReferenceEquals(swap, null)) swap.isP2 = true;
+                }
+                catch { }
                 try { Debug.Log("[YonderMultiplayerMod] P2 minimap camera created"); } catch { }
             }
             catch { }
@@ -464,6 +480,46 @@ namespace YonderMultiplayerMod.Core
             catch { }
         }
 
+        private void EnsureP1Swap()
+        {
+            // Guarantees the P1 camera also bakes P1-anchored state even if the
+            // vanilla tick was skipped this frame. Vanilla-identical math.
+            try
+            {
+                if (ReferenceEquals(SceneController.instance, null)) return;
+                Camera p1cam = null;
+                try { p1cam = SceneController.instance.miniMapCamera; } catch { p1cam = null; }
+                if (ReferenceEquals(p1cam, null)) return;
+                if (ReferenceEquals(p1cam.gameObject, _p2MiniCamGO)) return;
+                MinimapRenderSwap swap = null;
+                try { swap = p1cam.gameObject.GetComponent<MinimapRenderSwap>(); } catch { swap = null; }
+                if (ReferenceEquals(swap, null))
+                {
+                    try { swap = p1cam.gameObject.AddComponent<MinimapRenderSwap>(); } catch { swap = null; }
+                }
+                if (!ReferenceEquals(swap, null))
+                {
+                    try { swap.isP2 = false; } catch { }
+                }
+            }
+            catch { }
+        }
+
+        private static void RemoveP1Swap()
+        {
+            try
+            {
+                if (ReferenceEquals(SceneController.instance, null)) return;
+                Camera p1cam = null;
+                try { p1cam = SceneController.instance.miniMapCamera; } catch { p1cam = null; }
+                if (ReferenceEquals(p1cam, null)) return;
+                MinimapRenderSwap swap = null;
+                try { swap = p1cam.gameObject.GetComponent<MinimapRenderSwap>(); } catch { swap = null; }
+                if (!ReferenceEquals(swap, null)) { try { UnityEngine.Object.Destroy(swap); } catch { } }
+            }
+            catch { }
+        }
+
         private void TickP2HUD()
         {
             try
@@ -577,6 +633,7 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
                 try { _p2MapCtrl = null; _p2RectInit = false; } catch { }
+                try { RemoveP1Swap(); } catch { }
                 try
                 {
                     if (_vanillaReanchored)
@@ -749,6 +806,295 @@ namespace YonderMultiplayerMod.Core
         static void Postfix()
         {
             try { P2MinimapManager.CullPostfix(); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// Per-camera minimap anchor swap. Attached to the P1 minimap camera
+    /// (isP2=false) and the P2 clone (isP2=true). OnPreRender re-applies the
+    /// shared map state (north marker, quest pointer/mark/line, gMapPos) from
+    /// this camera's owner; P2 OnPostRender restores the P1 baseline so the
+    /// main view, full map and later systems never observe P2 values.
+    /// Math mirrors MapController.UpdateMapPos exactly, except the quest-mark
+    /// spin (cumulative *= rotation — replicating it per camera would speed up
+    /// the animation; the vanilla tick remains its sole driver).
+    /// </summary>
+    internal class MinimapRenderSwap : MonoBehaviour
+    {
+        internal bool isP2 = false;
+
+        private Vector3 _questPos = Vector3.zero;
+
+        private bool _hasSaved = false;
+        private Vector3 _savedNorthPos;
+        private Vector3 _savedPtrPos;
+        private Vector3 _savedPtrScale;
+        private bool _savedPtrActive;
+        private Vector3 _savedMarkPos;
+        private Vector3 _savedMarkScale;
+        private bool _savedMarkActive;
+        private Vector3 _savedLine0;
+        private Vector3 _savedLine1;
+        private bool _savedLineActive;
+        private Vector4 _savedMapPos;
+
+        private void OnPreRender()
+        {
+            try
+            {
+                if (!P2MinimapManager.IsSplitMinimap()) return;
+                if (ReferenceEquals(SceneController.instance, null)) return;
+                Camera selfCam = null;
+                try { selfCam = gameObject.GetComponent<Camera>(); } catch { selfCam = null; }
+                if (ReferenceEquals(selfCam, null)) return;
+                PlayerController owner = null;
+                if (isP2)
+                {
+                    try { owner = PlayerRegistry.P2; } catch { owner = null; }
+                }
+                else
+                {
+                    // Match vanilla UpdateMapPos exactly, including P2MapPatch /
+                    // P2CompassPatch instance swaps during their sessions.
+                    try { owner = PlayerController.instance; } catch { owner = null; }
+                }
+                if (ReferenceEquals(owner, null)) return;
+                if (isP2)
+                {
+                    try { SaveState(); } catch { }
+                }
+                try { ApplyForOwner(selfCam, owner); } catch { }
+            }
+            catch { }
+        }
+
+        private void OnPostRender()
+        {
+            try
+            {
+                if (!isP2) return;
+                if (!_hasSaved) return;
+                try { RestoreState(); } catch { }
+            }
+            catch { }
+        }
+
+        private void SaveState()
+        {
+            try { _hasSaved = false; } catch { }
+            try
+            {
+                Transform north = null;
+                Transform ptr = null;
+                Transform mark = null;
+                LineRenderer line = null;
+                try { north = SceneController.instance.miniMapNorthT; } catch { north = null; }
+                try { ptr = SceneController.instance.miniMapPointerT; } catch { ptr = null; }
+                try { mark = SceneController.instance.miniMapPointerMarkT; } catch { mark = null; }
+                try { line = SceneController.instance.miniMapPointerLine; } catch { line = null; }
+                try { if (!ReferenceEquals(north, null)) _savedNorthPos = north.localPosition; } catch { }
+                try
+                {
+                    if (!ReferenceEquals(ptr, null))
+                    {
+                        _savedPtrPos = ptr.localPosition;
+                        _savedPtrScale = ptr.localScale;
+                        _savedPtrActive = ptr.gameObject.activeSelf;
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (!ReferenceEquals(mark, null))
+                    {
+                        _savedMarkPos = mark.localPosition;
+                        _savedMarkScale = mark.localScale;
+                        _savedMarkActive = mark.gameObject.activeSelf;
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (!ReferenceEquals(line, null))
+                    {
+                        _savedLine0 = line.GetPosition(0);
+                        _savedLine1 = line.GetPosition(1);
+                        _savedLineActive = line.gameObject.activeSelf;
+                    }
+                }
+                catch { }
+                try { _savedMapPos = Shader.GetGlobalVector("gMapPos"); } catch { }
+                try { _hasSaved = true; } catch { }
+            }
+            catch { try { _hasSaved = false; } catch { } }
+        }
+
+        private void RestoreState()
+        {
+            try
+            {
+                try { _hasSaved = false; } catch { }
+                Transform north = null;
+                Transform ptr = null;
+                Transform mark = null;
+                LineRenderer line = null;
+                try { north = SceneController.instance.miniMapNorthT; } catch { north = null; }
+                try { ptr = SceneController.instance.miniMapPointerT; } catch { ptr = null; }
+                try { mark = SceneController.instance.miniMapPointerMarkT; } catch { mark = null; }
+                try { line = SceneController.instance.miniMapPointerLine; } catch { line = null; }
+                try { if (!ReferenceEquals(north, null)) north.localPosition = _savedNorthPos; } catch { }
+                try
+                {
+                    if (!ReferenceEquals(ptr, null))
+                    {
+                        ptr.localPosition = _savedPtrPos;
+                        ptr.localScale = _savedPtrScale;
+                        if (ptr.gameObject.activeSelf != _savedPtrActive) ptr.gameObject.SetActive(_savedPtrActive);
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (!ReferenceEquals(mark, null))
+                    {
+                        mark.localPosition = _savedMarkPos;
+                        mark.localScale = _savedMarkScale;
+                        if (mark.gameObject.activeSelf != _savedMarkActive) mark.gameObject.SetActive(_savedMarkActive);
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (!ReferenceEquals(line, null))
+                    {
+                        line.SetPosition(0, _savedLine0);
+                        line.SetPosition(1, _savedLine1);
+                        if (line.gameObject.activeSelf != _savedLineActive) line.gameObject.SetActive(_savedLineActive);
+                    }
+                }
+                catch { }
+                try { Shader.SetGlobalVector("gMapPos", _savedMapPos); } catch { }
+            }
+            catch { }
+        }
+
+        private void ApplyForOwner(Camera selfCam, PlayerController owner)
+        {
+            try
+            {
+                Vector3 ownerPos;
+                try { ownerPos = owner.transform.position; } catch { return; }
+                ownerPos.y = 0f;
+                Transform north = null;
+                Transform ptr = null;
+                Transform mark = null;
+                LineRenderer line = null;
+                try { north = SceneController.instance.miniMapNorthT; } catch { north = null; }
+                try { ptr = SceneController.instance.miniMapPointerT; } catch { ptr = null; }
+                try { mark = SceneController.instance.miniMapPointerMarkT; } catch { mark = null; }
+                try { line = SceneController.instance.miniMapPointerLine; } catch { line = null; }
+                try { if (!ReferenceEquals(north, null)) north.localPosition = ownerPos; } catch { }
+                bool fullMap = false;
+                try
+                {
+                    if (!ReferenceEquals(SceneController.instance.mapCamera, null)) fullMap = SceneController.instance.mapCamera.enabled;
+                }
+                catch { fullMap = false; }
+                Camera scaleCam = selfCam;
+                try
+                {
+                    if (!isP2 && !ReferenceEquals(SceneController.instance.CurrentMapCamera, null)) scaleCam = SceneController.instance.CurrentMapCamera;
+                }
+                catch { scaleCam = selfCam; }
+                if (ReferenceEquals(scaleCam, null)) scaleCam = selfCam;
+                bool hasQuest = false;
+                try
+                {
+                    if (!ReferenceEquals(QuestsCollection.instance, null)) hasQuest = QuestsCollection.instance.GetActiveQuestPos(ref _questPos);
+                }
+                catch { hasQuest = false; }
+                if (hasQuest)
+                {
+                    try
+                    {
+                        _questPos.y = 0f;
+                        Vector3 dir = _questPos - ownerPos;
+                        float mag = 0f;
+                        try { mag = dir.magnitude; } catch { mag = 0f; }
+                        try { dir.Normalize(); } catch { }
+                        Vector3 dest;
+                        try { dest = ownerPos + dir * ((!fullMap) ? Mathf.Min(128f, mag) : mag); } catch { dest = ownerPos; }
+                        float scale = 8f;
+                        try
+                        {
+                            float d = 0f;
+                            try { d = (scaleCam.transform.position - dest).magnitude; } catch { d = 0f; }
+                            scale = Mathf.Lerp(8f, d * 0.025f, (!fullMap) ? 1f : 0.5f);
+                        }
+                        catch { scale = 8f; }
+                        Vector3 camFwd;
+                        try { camFwd = scaleCam.transform.forward; } catch { camFwd = new Vector3(0f, 0f, 1f); }
+                        try { camFwd.Normalize(); } catch { }
+                        Vector3 lookAt;
+                        try
+                        {
+                            Vector3 pp = ptr.position;
+                            lookAt = pp - camFwd;
+                        }
+                        catch { lookAt = dest; }
+                        try
+                        {
+                            if (!ReferenceEquals(ptr, null))
+                            {
+                                ptr.localPosition = dest;
+                                ptr.localScale = Vector3.one * scale;
+                                ptr.LookAt(lookAt, Vector3.up);
+                                bool showPtr = true;
+                                try
+                                {
+                                    Quest sq = null;
+                                    try { sq = owner.selectedQuest; } catch { sq = null; }
+                                    showPtr = sq == null || sq.Type != QuestType.PATH_TO_DEST;
+                                }
+                                catch { showPtr = true; }
+                                if (ptr.gameObject.activeSelf != showPtr) ptr.gameObject.SetActive(showPtr);
+                            }
+                        }
+                        catch { }
+                        try
+                        {
+                            if (!ReferenceEquals(mark, null))
+                            {
+                                mark.localPosition = dest;
+                                mark.localScale = Vector3.one * scale * 2f;
+                                mark.LookAt(lookAt, Vector3.up);
+                                // NOTE: vanilla spin (localRotation *= ...) skipped on purpose.
+                                if (!mark.gameObject.activeSelf) mark.gameObject.SetActive(true);
+                            }
+                        }
+                        catch { }
+                        try
+                        {
+                            if (!ReferenceEquals(line, null))
+                            {
+                                line.SetPosition(0, ownerPos);
+                                line.SetPosition(1, dest);
+                                if (!line.gameObject.activeSelf) line.gameObject.SetActive(true);
+                            }
+                        }
+                        catch { }
+                    }
+                    catch { }
+                }
+                else
+                {
+                    try { if (!ReferenceEquals(ptr, null) && ptr.gameObject.activeSelf) ptr.gameObject.SetActive(false); } catch { }
+                    try { if (!ReferenceEquals(mark, null) && mark.gameObject.activeSelf) mark.gameObject.SetActive(false); } catch { }
+                    try { if (!ReferenceEquals(line, null) && line.gameObject.activeSelf) line.gameObject.SetActive(false); } catch { }
+                }
+                try { Shader.SetGlobalVector("gMapPos", ownerPos); } catch { }
+            }
+            catch { }
         }
     }
 }
