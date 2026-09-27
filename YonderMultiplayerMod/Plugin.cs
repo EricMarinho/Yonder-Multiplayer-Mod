@@ -87,6 +87,11 @@ public class Plugin : BaseUnityPlugin
         try { GlobalUIRenderer.EnsureCreated(); } catch { }
         try { P2WorldIconManager.EnsureCreated(); } catch { }
         try { P2ToolHUDManager.EnsureCreated(); } catch { }
+        try { YonderMultiplayerMod.Core.P2MinimapManager.EnsureCreated(); } catch { }
+        try { YonderMultiplayerMod.Core.P2MinimapManager.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2MinimapManager wired — per-player minimaps, P2 marker stays on P2 map"); } catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2MinimapManager wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
         try { YonderMultiplayerMod.Core.P2FishingPatch.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2FishingPatch wired — P2 sequential fishing (one at a time)"); } catch (Exception ex)
         {
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2FishingPatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));

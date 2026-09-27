@@ -1,0 +1,754 @@
+using System;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+
+namespace YonderMultiplayerMod.Core
+{
+    /// <summary>
+    /// Per-player minimaps (P1 + P2 separated). Vanilla has 1 miniMapCamera + 1 RTT
+    /// centered on PlayerController.instance (P1), and MapLocation culls icons >150u
+    /// from instance — so a far P2 dot freezes/leaves the map.
+    /// This manager clones a P2 minimap camera + RTT + standalone HUD texture
+    /// (same pattern as P2ToolHUDManager clones), centers it on PlayerRegistry.P2,
+    /// and keeps map icons ticking near either player via instance-swap cull fix.
+    /// Vanilla P1 element is re-anchored to the P1 viewport while split; everything
+    /// is restored when P2 leaves. Quest pointer/line stay P1-driven (documented).
+    /// net35 Unity 5.6 CLR2 — try/catch + ReferenceEquals em tudo.
+    /// </summary>
+    public class P2MinimapManager : MonoBehaviour
+    {
+        private static P2MinimapManager _instance;
+        public static P2MinimapManager Instance { get { return _instance; } }
+
+        private static bool _patched = false;
+        private static readonly object _lock = new object();
+        private static FieldInfo _instanceField = null;
+
+        private Camera _p2MiniCam = null;
+        private GameObject _p2MiniCamGO = null;
+        private RenderTexture _p2RTT = null;
+        private UIElement_Texture _p2MapCtrl = null;
+        private Rect _p2TargetRect = new Rect(0f, 0f, 64f, 64f);
+        private bool _p2RectInit = false;
+        private bool _vanillaReanchored = false;
+
+        private static PlayerController _cullSaved = null;
+        private static bool _cullSwapped = false;
+        private const float CullDist = 150f;
+
+        public static void EnsureCreated()
+        {
+            try
+            {
+                if (!ReferenceEquals(_instance, null)) return;
+                GameObject go = new GameObject("P2MinimapManager");
+                try { GameObject.DontDestroyOnLoad(go); } catch { }
+                _instance = go.AddComponent<P2MinimapManager>();
+            }
+            catch { }
+        }
+
+        public static void EnsurePatched()
+        {
+            try
+            {
+                lock (_lock)
+                {
+                    if (_patched) return;
+                    try { _instanceField = typeof(PlayerController).GetField("instance", BindingFlags.Static | BindingFlags.Public); } catch { _instanceField = null; }
+                    Harmony harmony = new Harmony("com.seuusuario.yondermultiplayer.p2minimap");
+                    try { PatchCoordinator.EnsureAssemblyPatched(harmony); }
+                    catch (Exception ex)
+                    {
+                        try { Debug.Log("[YonderMultiplayerMod] P2MinimapPatch PatchAll failed: " + ex.GetType().Name + ": " + ex.Message); } catch { }
+                        try { PatchCoordinator.EnsureAssemblyPatched(harmony); } catch { }
+                    }
+                    _patched = true;
+                    try { Debug.Log("[YonderMultiplayerMod] P2MinimapManager Harmony patches applied"); } catch { }
+                }
+            }
+            catch { }
+        }
+
+        internal static bool IsDualEnabled()
+        {
+            try { return CoopConfig.DualMinimap; } catch { return true; }
+        }
+
+        internal static bool IsSplitMinimap()
+        {
+            try
+            {
+                if (!IsDualEnabled()) return false;
+                if (!PlayerRegistry.IsP2Active) return false;
+                if (SplitScreen.IsCinematicNow()) return false;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private void Update()
+        {
+            try
+            {
+                if (!IsSplitMinimap())
+                {
+                    try { TeardownP2(); } catch { }
+                    return;
+                }
+                if (ReferenceEquals(SceneController.instance, null)) return;
+                if (ReferenceEquals(SceneController.instance.miniMapCamera, null)) return;
+                try { EnsureP2Camera(); } catch { }
+                try { EnsureP2RTT(); } catch { }
+                try { UpdateP2CameraPos(); } catch { }
+                try { EnsureP2HUD(); } catch { }
+                try { ReanchorVanillaForP1(); } catch { }
+                try { TickP2HUD(); } catch { }
+            }
+            catch { }
+        }
+
+        private void EnsureP2Camera()
+        {
+            try
+            {
+                if (!ReferenceEquals(_p2MiniCam, null) && !ReferenceEquals(_p2MiniCamGO, null)) return;
+                Camera src = null;
+                try { src = SceneController.instance.miniMapCamera; } catch { src = null; }
+                if (ReferenceEquals(src, null)) return;
+                try
+                {
+                    if (!ReferenceEquals(_p2MiniCamGO, null)) { try { UnityEngine.Object.Destroy(_p2MiniCamGO); } catch { } }
+                }
+                catch { }
+                _p2MiniCam = null;
+                _p2MiniCamGO = null;
+                GameObject go = new GameObject("P2MiniMapCamera");
+                try { GameObject.DontDestroyOnLoad(go); } catch { }
+                Camera cam = null;
+                try { cam = go.AddComponent<Camera>(); } catch { cam = null; }
+                if (ReferenceEquals(cam, null)) { try { UnityEngine.Object.Destroy(go); } catch { } return; }
+                try { cam.cullingMask = src.cullingMask; } catch { }
+                try { cam.clearFlags = src.clearFlags; } catch { }
+                try { cam.backgroundColor = src.backgroundColor; } catch { }
+                try { cam.nearClipPlane = src.nearClipPlane; } catch { }
+                try { cam.farClipPlane = src.farClipPlane; } catch { }
+                try { cam.orthographic = src.orthographic; } catch { }
+                try { if (src.orthographic) cam.orthographicSize = src.orthographicSize; } catch { }
+                try { cam.fieldOfView = src.fieldOfView; } catch { }
+                try { cam.depth = src.depth; } catch { }
+                try { cam.renderingPath = src.renderingPath; } catch { }
+                try { cam.useOcclusionCulling = src.useOcclusionCulling; } catch { }
+                try { cam.allowHDR = src.allowHDR; } catch { }
+                try { cam.rect = new Rect(0f, 0f, 1f, 1f); } catch { }
+                try { cam.enabled = src.enabled; } catch { cam.enabled = true; }
+                try { go.transform.position = src.transform.position; } catch { }
+                try { go.transform.rotation = src.transform.rotation; } catch { }
+                _p2MiniCamGO = go;
+                _p2MiniCam = cam;
+                try { Debug.Log("[YonderMultiplayerMod] P2 minimap camera created"); } catch { }
+            }
+            catch { }
+        }
+
+        private void EnsureP2RTT()
+        {
+            try
+            {
+                if (ReferenceEquals(_p2MiniCam, null)) return;
+                int want = 0;
+                try { want = Mathf.FloorToInt(UIMenu_InGameHUD.GetMiniMapPixelSize()); } catch { want = 0; }
+                if (want <= 0) want = 190;
+                bool rebuild = false;
+                try
+                {
+                    if (ReferenceEquals(_p2RTT, null)) rebuild = true;
+                    else if (_p2RTT.width != want) rebuild = true;
+                    else if (ReferenceEquals(_p2MiniCam.targetTexture, null)) rebuild = true;
+                    else if (!ReferenceEquals(_p2MiniCam.targetTexture, _p2RTT)) rebuild = true;
+                }
+                catch { rebuild = true; }
+                if (!rebuild) return;
+                try
+                {
+                    if (!ReferenceEquals(_p2RTT, null))
+                    {
+                        try { _p2MiniCam.targetTexture = null; } catch { }
+                        try { _p2RTT.Release(); } catch { }
+                        try { UnityEngine.Object.Destroy(_p2RTT); } catch { }
+                        _p2RTT = null;
+                    }
+                }
+                catch { _p2RTT = null; }
+                RenderTexture rt = null;
+                try { rt = new RenderTexture(want, want, 16, RenderTextureFormat.ARGB32); } catch { rt = null; }
+                if (ReferenceEquals(rt, null)) return;
+                try { rt.Create(); } catch { }
+                try { _p2MiniCam.targetTexture = rt; } catch { }
+                _p2RTT = rt;
+                try
+                {
+                    if (!ReferenceEquals(_p2MapCtrl, null)) _p2MapCtrl.SetTexture(_p2RTT);
+                }
+                catch { }
+                try { Debug.Log("[YonderMultiplayerMod] P2 minimap RTT created size=" + want); } catch { }
+            }
+            catch { }
+        }
+
+        private void UpdateP2CameraPos()
+        {
+            try
+            {
+                if (ReferenceEquals(_p2MiniCam, null)) return;
+                PlayerController p2 = null;
+                try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                if (ReferenceEquals(p2, null)) return;
+                Vector3 p2pos;
+                try { p2pos = p2.transform.position; } catch { return; }
+                p2pos.y = 0f;
+                Vector3 fwd = Vector3.zero;
+                bool hasFwd = false;
+                try
+                {
+                    Camera p2view = SplitScreen.GetP2Camera();
+                    if (!ReferenceEquals(p2view, null) && !ReferenceEquals(p2view.transform, null))
+                    {
+                        fwd = p2view.transform.forward;
+                        hasFwd = true;
+                    }
+                }
+                catch { hasFwd = false; }
+                if (!hasFwd)
+                {
+                    try
+                    {
+                        if (!ReferenceEquals(SceneController.instance.gameCamera, null))
+                        {
+                            fwd = SceneController.instance.gameCamera.transform.forward;
+                            hasFwd = true;
+                        }
+                    }
+                    catch { hasFwd = false; }
+                }
+                if (!hasFwd) fwd = new Vector3(0f, 0f, 1f);
+                fwd.y = 0f;
+                try
+                {
+                    if (fwd.sqrMagnitude < 1e-4f) fwd = new Vector3(0f, 0f, 1f);
+                    else fwd.Normalize();
+                }
+                catch { fwd = new Vector3(0f, 0f, 1f); }
+                Vector3 campos;
+                try { campos = p2pos + new Vector3(0f, 300f, 0f) - fwd * 200f; } catch { return; }
+                try { _p2MiniCam.transform.position = campos; } catch { }
+                try { _p2MiniCam.transform.LookAt(p2pos, fwd); } catch { }
+                // Mirror vanilla render flag (TransitionInMap/DestroyMenu toggle it).
+                try
+                {
+                    bool want = false;
+                    try { want = SceneController.instance.miniMapCamera.enabled; } catch { want = true; }
+                    if (_p2MiniCam.enabled != want) _p2MiniCam.enabled = want;
+                }
+                catch { }
+            }
+            catch { }
+        }
+
+        private static float SafeScaler()
+        {
+            try
+            {
+                float s = Helpers.aspectRatioScaler;
+                if (float.IsNaN(s) || float.IsInfinity(s) || s < 0.1f) s = 1f;
+                return s;
+            }
+            catch { return 1f; }
+        }
+
+        private static float ReadTimeHeight()
+        {
+            try
+            {
+                UIMenu_InGameHUD hud = null;
+                try { hud = GameController.instance.menuInGameHUD; } catch { hud = null; }
+                if (!ReferenceEquals(hud, null))
+                {
+                    FieldInfo f = typeof(UIMenu_InGameHUD).GetField("timeHeight", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null))
+                    {
+                        object v = f.GetValue(hud);
+                        if (v is float) return (float)v;
+                    }
+                }
+            }
+            catch { }
+            return 40f;
+        }
+
+        internal static Rect ComputeBaseRect()
+        {
+            try
+            {
+                float s = SafeScaler();
+                int baseDim = 190;
+                try { baseDim = UIMenu_InGameHUD.GetMiniMapBaseDim(); } catch { baseDim = 190; }
+                float size = (float)baseDim * s;
+                float pad = 8f * s;
+                float extra = 15f * s;
+                float timeH = ReadTimeHeight() * s;
+                float x = 0f;
+                float yMax = 720f;
+                try { x = Helpers.safeScreenRect.x; } catch { x = 0f; }
+                try { yMax = Helpers.safeScreenRect.yMax; } catch { yMax = 720f; }
+                if (float.IsNaN(x) || float.IsInfinity(x)) x = 0f;
+                if (float.IsNaN(yMax) || float.IsInfinity(yMax)) yMax = 720f;
+                return new Rect(x + pad + extra, yMax - pad * 2f - size - timeH, size, size);
+            }
+            catch { return new Rect(20f, 400f, 190f, 190f); }
+        }
+
+        internal static Rect ComputeP1Rect(Rect baseRect)
+        {
+            try
+            {
+                bool vertical = true;
+                try { vertical = CoopConfig.SplitVertical; } catch { vertical = true; }
+                if (!vertical) return baseRect;
+                float halfH = 0f;
+                try { halfH = Helpers.screenRect.height * 0.5f; } catch { halfH = 0f; }
+                if (float.IsNaN(halfH) || float.IsInfinity(halfH)) return baseRect;
+                Rect r = baseRect;
+                r.y -= halfH;
+                return r;
+            }
+            catch { return baseRect; }
+        }
+
+        internal static Rect ComputeP2Rect(Rect baseRect)
+        {
+            try
+            {
+                bool vertical = true;
+                try { vertical = CoopConfig.SplitVertical; } catch { vertical = true; }
+                if (vertical) return baseRect;
+                float halfW = 0f;
+                try { halfW = Helpers.screenRect.width * 0.5f; } catch { halfW = 0f; }
+                if (float.IsNaN(halfW) || float.IsInfinity(halfW)) return baseRect;
+                Rect r = baseRect;
+                r.x += halfW;
+                try
+                {
+                    float maxX = Helpers.screenRect.xMax - r.width;
+                    if (!float.IsNaN(maxX) && !float.IsInfinity(maxX) && r.x > maxX) r.x = maxX;
+                }
+                catch { }
+                return r;
+            }
+            catch { return baseRect; }
+        }
+
+        private void EnsureP2HUD()
+        {
+            try
+            {
+                Rect baseRect;
+                try { baseRect = ComputeBaseRect(); } catch { baseRect = new Rect(20f, 400f, 190f, 190f); }
+                Rect want;
+                try { want = ComputeP2Rect(baseRect); } catch { want = baseRect; }
+                // Scene reload destroys the element GO (ours is not DontDestroyOnLoad): recreate.
+                try
+                {
+                    if (!ReferenceEquals(_p2MapCtrl, null) && ReferenceEquals(_p2MapCtrl.go, null))
+                    {
+                        _p2MapCtrl = null;
+                        _p2RectInit = false;
+                    }
+                }
+                catch { try { _p2MapCtrl = null; _p2RectInit = false; } catch { } }
+                if (ReferenceEquals(_p2MapCtrl, null))
+                {
+                    try { UIElement_Texture.Create(ref _p2MapCtrl, null, null, true); } catch { _p2MapCtrl = null; }
+                    if (ReferenceEquals(_p2MapCtrl, null)) return;
+                    Rect start = want;
+                    try
+                    {
+                        start.center = want.center;
+                        start.y += want.height * 2f;
+                    }
+                    catch { start = want; }
+                    try { _p2MapCtrl.InitMe(start, want, 0f); } catch { }
+                    try { _p2MapCtrl.SetSorting(Sprite.DrawQueue.DPG1_CONTENT1); } catch { }
+                    try { _p2MapCtrl.SetHidden(false); } catch { }
+                    try { _p2MapCtrl.SetTexture(_p2RTT); } catch { }
+                    try { _p2TargetRect = want; } catch { }
+                    try { _p2RectInit = true; } catch { }
+                    try
+                    {
+                        if (!ReferenceEquals(MapController.instance, null)) MapController.instance.ForceMapLocationTick();
+                    }
+                    catch { }
+                    return;
+                }
+                if (!_p2RectInit)
+                {
+                    try { _p2TargetRect = want; _p2RectInit = true; } catch { }
+                }
+                else
+                {
+                    bool moved = false;
+                    try { moved = Math.Abs(_p2TargetRect.x - want.x) > 1f || Math.Abs(_p2TargetRect.y - want.y) > 1f || Math.Abs(_p2TargetRect.width - want.width) > 1f; } catch { moved = false; }
+                    if (moved)
+                    {
+                        try { _p2MapCtrl.UpdateRectBasis(want); } catch { }
+                        try { _p2MapCtrl.startRect = want; } catch { }
+                        try { _p2MapCtrl.targetRect = want; } catch { }
+                        try { _p2TargetRect = want; } catch { }
+                    }
+                }
+                try
+                {
+                    Texture cur = null;
+                    try { cur = _p2MapCtrl.GetTexture(); } catch { cur = null; }
+                    if (!ReferenceEquals(_p2RTT, null) && !ReferenceEquals(cur, _p2RTT)) _p2MapCtrl.SetTexture(_p2RTT);
+                }
+                catch { }
+            }
+            catch { }
+        }
+
+        private static UIElement_Texture GetVanillaMapCtrl()
+        {
+            try
+            {
+                UIMenu_InGameHUD hud = null;
+                try { hud = GameController.instance.menuInGameHUD; } catch { hud = null; }
+                if (ReferenceEquals(hud, null)) return null;
+                FieldInfo f = null;
+                try { f = typeof(UIMenu_InGameHUD).GetField("mMapTextureCtrl", BindingFlags.NonPublic | BindingFlags.Instance); } catch { f = null; }
+                if (ReferenceEquals(f, null)) return null;
+                object v = null;
+                try { v = f.GetValue(hud); } catch { v = null; }
+                return v as UIElement_Texture;
+            }
+            catch { return null; }
+        }
+
+        private void ReanchorVanillaForP1()
+        {
+            try
+            {
+                UIElement_Texture ctrl = null;
+                try { ctrl = GetVanillaMapCtrl(); } catch { ctrl = null; }
+                if (ReferenceEquals(ctrl, null)) return;
+                Rect baseRect;
+                try { baseRect = ComputeBaseRect(); } catch { return; }
+                Rect want;
+                try { want = ComputeP1Rect(baseRect); } catch { want = baseRect; }
+                bool same = false;
+                try
+                {
+                    Rect cur = ctrl.targetRect;
+                    same = Math.Abs(cur.x - want.x) <= 1f && Math.Abs(cur.y - want.y) <= 1f && Math.Abs(cur.width - want.width) <= 1f;
+                }
+                catch { same = false; }
+                if (!same)
+                {
+                    try { ctrl.UpdateRectBasis(want); } catch { }
+                    try { ctrl.startRect = want; } catch { }
+                    try { ctrl.targetRect = want; } catch { }
+                }
+                try { _vanillaReanchored = true; } catch { }
+            }
+            catch { }
+        }
+
+        private void TickP2HUD()
+        {
+            try
+            {
+                if (ReferenceEquals(_p2MapCtrl, null)) return;
+                bool show = false;
+                try
+                {
+                    UIMenu_InGameHUD hud = GameController.instance.menuInGameHUD;
+                    if (!ReferenceEquals(hud, null) && hud.IsMenuActive() && hud.IsMapHudActive()) show = true;
+                }
+                catch { show = false; }
+                try
+                {
+                    bool vis = false;
+                    try { vis = _p2MapCtrl.IsVisible(); } catch { vis = false; }
+                    if (show && !vis)
+                    {
+                        try { _p2MapCtrl.TransitionIn(); } catch { }
+                        try { _p2MapCtrl.SetHidden(false); } catch { }
+                        try
+                        {
+                            if (!ReferenceEquals(MapController.instance, null)) MapController.instance.ForceMapLocationTick();
+                        }
+                        catch { }
+                    }
+                    else if (!show && vis)
+                    {
+                        int st = -1;
+                        try { st = (int)_p2MapCtrl.transitionState; } catch { st = -1; }
+                        if (st != 1) { try { _p2MapCtrl.TransitionOut(); } catch { } }
+                    }
+                }
+                catch { }
+                try { _p2MapCtrl.TickMe(); } catch { }
+            }
+            catch { }
+        }
+
+        private void TeardownP2()
+        {
+            try
+            {
+                bool any = false;
+                try { any = !ReferenceEquals(_p2MiniCam, null) || !ReferenceEquals(_p2MiniCamGO, null) || !ReferenceEquals(_p2RTT, null) || !ReferenceEquals(_p2MapCtrl, null) || _vanillaReanchored; } catch { any = false; }
+                if (!any) return;
+                try
+                {
+                    if (!ReferenceEquals(_p2MapCtrl, null))
+                    {
+                        bool vis = false;
+                        try { vis = _p2MapCtrl.IsVisible(); } catch { vis = false; }
+                        if (vis)
+                        {
+                            try { _p2MapCtrl.TransitionOut(); } catch { }
+                            try { _p2MapCtrl.TickMe(); } catch { }
+                        }
+                    }
+                }
+                catch { }
+                bool hideOnly = false;
+                try { hideOnly = PlayerRegistry.IsP2Active; } catch { hideOnly = false; }
+                // Cinematic / menu: keep objects, just hide cam + P2 HUD. Real despawn: full release.
+                if (hideOnly)
+                {
+                    try
+                    {
+                        if (!ReferenceEquals(_p2MiniCam, null) && !ReferenceEquals(SceneController.instance, null) && !ReferenceEquals(SceneController.instance.miniMapCamera, null))
+                        {
+                            try { _p2MiniCam.enabled = false; } catch { }
+                        }
+                    }
+                    catch { }
+                    try
+                    {
+                        if (!ReferenceEquals(_p2MapCtrl, null))
+                        {
+                            bool vis = false;
+                            try { vis = _p2MapCtrl.IsVisible(); } catch { vis = false; }
+                            if (vis) { try { _p2MapCtrl.TransitionOut(); } catch { } }
+                            try { _p2MapCtrl.TickMe(); } catch { }
+                        }
+                    }
+                    catch { }
+                    return;
+                }
+                try
+                {
+                    if (!ReferenceEquals(_p2MiniCam, null)) { try { _p2MiniCam.targetTexture = null; } catch { } try { _p2MiniCam.enabled = false; } catch { } }
+                }
+                catch { }
+                try
+                {
+                    if (!ReferenceEquals(_p2RTT, null))
+                    {
+                        try { _p2RTT.Release(); } catch { }
+                        try { UnityEngine.Object.Destroy(_p2RTT); } catch { }
+                    }
+                }
+                catch { }
+                try { _p2RTT = null; } catch { }
+                try
+                {
+                    if (!ReferenceEquals(_p2MiniCamGO, null)) { try { UnityEngine.Object.Destroy(_p2MiniCamGO); } catch { } }
+                }
+                catch { }
+                try { _p2MiniCamGO = null; _p2MiniCam = null; } catch { }
+                try
+                {
+                    if (!ReferenceEquals(_p2MapCtrl, null)) { try { _p2MapCtrl.RemoveMe(); } catch { } }
+                }
+                catch { }
+                try { _p2MapCtrl = null; _p2RectInit = false; } catch { }
+                try
+                {
+                    if (_vanillaReanchored)
+                    {
+                        UIElement_Texture ctrl = null;
+                        try { ctrl = GetVanillaMapCtrl(); } catch { ctrl = null; }
+                        if (!ReferenceEquals(ctrl, null))
+                        {
+                            Rect b;
+                            try { b = ComputeBaseRect(); } catch { b = new Rect(); }
+                            try { ctrl.UpdateRectBasis(b); } catch { }
+                            try { ctrl.startRect = b; } catch { }
+                            try { ctrl.targetRect = b; } catch { }
+                        }
+                        _vanillaReanchored = false;
+                    }
+                }
+                catch { try { _vanillaReanchored = false; } catch { } }
+            }
+            catch { }
+        }
+
+        // ---------- 150u cull fix: icons tick near EITHER player ----------
+
+        private static FieldInfo CullInstanceField()
+        {
+            try
+            {
+                if (ReferenceEquals(_instanceField, null))
+                {
+                    try { _instanceField = typeof(PlayerController).GetField("instance", BindingFlags.Static | BindingFlags.Public); } catch { _instanceField = null; }
+                }
+                return _instanceField;
+            }
+            catch { return null; }
+        }
+
+        private static Vector3 CullIconPos(MapLocation loc)
+        {
+            try
+            {
+                Quest q = null;
+                try { q = loc.GetSelectableQuest(); } catch { q = null; }
+                if (!ReferenceEquals(q, null))
+                {
+                    try
+                    {
+                        Quest.QuestPositionInfo info = q.GetQuestPosInfo();
+                        if (!ReferenceEquals(info, null)) return info.pos;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            try { return loc.GetMapPos(); } catch { }
+            try
+            {
+                if (!ReferenceEquals(loc, null) && !ReferenceEquals(loc.transform, null)) return loc.transform.position;
+            }
+            catch { }
+            return Vector3.zero;
+        }
+
+        private static bool TrySwapInstance(PlayerController target)
+        {
+            try
+            {
+                if (ReferenceEquals(target, null)) return false;
+                FieldInfo f = null;
+                try { f = CullInstanceField(); } catch { f = null; }
+                if (ReferenceEquals(f, null)) return false;
+                PlayerController cur = null;
+                try { cur = (PlayerController)f.GetValue(null); } catch { cur = null; }
+                if (ReferenceEquals(cur, target)) return false;
+                try { _cullSaved = cur; } catch { }
+                try { f.SetValue(null, target); } catch { return false; }
+                try { _cullSwapped = true; } catch { }
+                return true;
+            }
+            catch { return false; }
+        }
+
+        internal static void CullPrefix(MapLocation __instance)
+        {
+            try
+            {
+                try { _cullSwapped = false; _cullSaved = null; } catch { }
+                if (!IsDualEnabled()) return;
+                if (!PlayerRegistry.IsP2Active) return;
+                if (ReferenceEquals(__instance, null)) return;
+                try { if (P2MapPatch.IsMapSessionAlive()) return; } catch { }
+                try { if (P2CompassPatch.IsCompassActive()) return; } catch { }
+                try
+                {
+                    if (ReferenceEquals(SceneController.instance, null)) return;
+                    if (!SceneController.instance.IsMiniMapMode) return;
+                }
+                catch { return; }
+                PlayerController p1 = null;
+                PlayerController p2 = null;
+                try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+                try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                if (ReferenceEquals(p1, null) || ReferenceEquals(p2, null)) return;
+                if (ReferenceEquals(p1, p2)) return;
+                Vector3 iconPos;
+                try { iconPos = CullIconPos(__instance); } catch { return; }
+                iconPos.y = 0f;
+                Vector3 p1pos;
+                Vector3 p2pos;
+                try { p1pos = p1.transform.position; } catch { return; }
+                try { p2pos = p2.transform.position; } catch { return; }
+                p1pos.y = 0f;
+                p2pos.y = 0f;
+                float d1 = 0f;
+                float d2 = 0f;
+                try { d1 = (iconPos - p1pos).magnitude; } catch { return; }
+                try { d2 = (iconPos - p2pos).magnitude; } catch { return; }
+                bool isPlayer = false;
+                try { isPlayer = __instance.mapIconType == MapLocation.MapIconType.PLAYER; } catch { isPlayer = false; }
+                if (isPlayer)
+                {
+                    // Tick each PLAYER dot against its nearest owner so neither culls.
+                    try
+                    {
+                        if (d2 + 1f < d1) TrySwapInstance(p2);
+                    }
+                    catch { }
+                    return;
+                }
+                try
+                {
+                    if (d1 <= CullDist) return;
+                    if (d2 <= CullDist) TrySwapInstance(p2);
+                }
+                catch { }
+            }
+            catch { }
+        }
+
+        internal static void CullPostfix()
+        {
+            try
+            {
+                bool swapped = false;
+                try { swapped = _cullSwapped; } catch { swapped = false; }
+                if (!swapped) return;
+                try { _cullSwapped = false; } catch { }
+                try
+                {
+                    FieldInfo f = CullInstanceField();
+                    if (!ReferenceEquals(f, null) && !ReferenceEquals(_cullSaved, null))
+                    {
+                        try { f.SetValue(null, _cullSaved); } catch { }
+                    }
+                }
+                catch { }
+                try { _cullSaved = null; } catch { }
+            }
+            catch { }
+        }
+    }
+
+    [HarmonyPatch(typeof(MapLocation), "OnUpdate")]
+    internal static class Patch_MapLocation_OnUpdate_DualMinimap
+    {
+        static void Prefix(MapLocation __instance)
+        {
+            try { P2MinimapManager.CullPrefix(__instance); } catch { }
+        }
+        static void Postfix()
+        {
+            try { P2MinimapManager.CullPostfix(); } catch { }
+        }
+    }
+}
