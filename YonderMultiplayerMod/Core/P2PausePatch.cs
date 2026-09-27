@@ -388,12 +388,6 @@ namespace YonderMultiplayerMod.Core
                     if (Math.Abs(btn) > 0.001f) { TryLogDpad("Y", btn, "btnY"); return btn; }
                 }
                 catch { }
-                try
-                {
-                    float btn = ScanDpadButtonHeldY();
-                    if (Math.Abs(btn) > 0.001f) return btn;
-                }
-                catch { }
             }
             catch { }
             return 0f;
@@ -443,9 +437,11 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                // Left = -1, Right = +1 — invertido esquerda/direita (logs: right→X-1, left→X+1) → swap
-                int[] leftX = new int[] { 12, 15, 7 };
-                int[] rightX = new int[] { 14, 6 };
+                // So botoes de cursor puros (D-pad L/R + fallbacks). NUNCA botoes com
+                // acao global (6=Share alterna split H/V, 7=Start abre pausa) — eles
+                // injetariam movimento fantasma no menu junto da acao real.
+                int[] leftX = new int[] { 12, 15 };
+                int[] rightX = new int[] { 14 };
                 for (int i = 0; i < leftX.Length; i++)
                 {
                     int b = leftX[i];
@@ -467,8 +463,11 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                int[] upY = new int[] { 11, 4 };
-                int[] downY = new int[] { 13, 5 };
+                // So botoes de cursor puros (D-pad U/D). NUNCA bumpers (4=LB, 5=RB):
+                // sao teclas de tab nos menus — injetar aqui fazia L1/R1 moverem o
+                // cursor vertical em vez de trocar de aba.
+                int[] upY = new int[] { 11 };
+                int[] downY = new int[] { 13 };
                 for (int i = 0; i < upY.Length; i++)
                 {
                     int b = upY[i];
@@ -1089,6 +1088,11 @@ namespace YonderMultiplayerMod.Core
     {
         static void Postfix(ref float __result)
         {
+            // SEM injecao P2: este poll so tem binding de ScrollWheel do mouse no
+            // vanilla (paridade P1: gamepad nunca dirigiu daqui). O P2 navega via
+            // MenuMoveYLeft (com repeat gate) e a view segue o highlight. Injetar
+            // aqui duplicava o movimento (highlight + scrollbar no mesmo frame),
+            // causando o "pressionou uma vez, andou varias".
             try
             {
                 try
@@ -1104,9 +1108,6 @@ namespace YonderMultiplayerMod.Core
                 catch { }
                 if (Math.Abs(__result) > 0.001f) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
-                float p2 = 0f;
-                try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
-                if (Math.Abs(p2) > 0.001f) __result = p2;
             }
             catch (Exception ex)
             {
@@ -1183,6 +1184,8 @@ namespace YonderMultiplayerMod.Core
     {
         static void Postfix(ref float __result)
         {
+            // SEM injecao P2: mesmo caso do SliderVertical (binding vanilla so de
+            // ScrollWheel; ver comentario la). Paridade P1.
             try
             {
                 try
@@ -1198,9 +1201,6 @@ namespace YonderMultiplayerMod.Core
                 catch { }
                 if (Math.Abs(__result) > 0.001f) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
-                float p2 = 0f;
-                try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
-                if (Math.Abs(p2) > 0.001f) __result = p2;
             }
             catch (Exception ex)
             {
