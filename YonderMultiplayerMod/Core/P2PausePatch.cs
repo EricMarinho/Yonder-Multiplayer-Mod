@@ -186,6 +186,30 @@ namespace YonderMultiplayerMod.Core
             return false;
         }
 
+        internal static bool IsP2TabLeftDown()
+        {
+            // Bumpers do pad 2 (LB = botao 4): troca de aba nos menus (borda).
+            try
+            {
+                try { if (TryGetRewiredJoystick2ButtonDown(4)) return true; } catch { }
+                try { if (Input.GetKeyDown(KeyCode.Joystick2Button4)) return true; } catch { }
+            }
+            catch { }
+            return false;
+        }
+
+        internal static bool IsP2TabRightDown()
+        {
+            // Bumpers do pad 2 (RB = botao 5): troca de aba nos menus (borda).
+            try
+            {
+                try { if (TryGetRewiredJoystick2ButtonDown(5)) return true; } catch { }
+                try { if (Input.GetKeyDown(KeyCode.Joystick2Button5)) return true; } catch { }
+            }
+            catch { }
+            return false;
+        }
+
         internal static bool IsInPauseMenu()
         {
             try
@@ -1408,6 +1432,126 @@ namespace YonderMultiplayerMod.Core
             catch (Exception ex)
             {
                 try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_MenuBinItem postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    // Abas principais (LB/RB): a UI de tabs (UIElement_TabControl.TickMe) le os
+    // prompts bumper direto (MENU_TABLEFT/TABRIGHT, pad 1), nunca os polls
+    // PollInput_MenuTabLeft/Right — entao o bumper do P2 precisa de OR proprio.
+    // Prefix fotografa o indice; Postfix so rola se o vanilla/P1 nao rolou no
+    // tick (sem double-step quando ambos pressionam juntos). ScrollTab faz
+    // wrap, som e SetSelected igual ao vanilla.
+    [HarmonyPatch(typeof(UIElement_TabControl), "TickMe")]
+    internal static class Patch_UIElement_TabControl_TickMe_TabsP2
+    {
+        private static System.Reflection.FieldInfo _selField = null;
+        private static System.Reflection.FieldInfo _tabsField = null;
+        private static System.Reflection.FieldInfo _leftSoundField = null;
+        private static System.Reflection.FieldInfo _rightSoundField = null;
+        private static System.Reflection.MethodInfo _scrollTabMethod = null;
+        private static bool _triedResolve = false;
+        private static int _preIndex = -2;
+
+        private static void EnsureResolved()
+        {
+            try
+            {
+                if (_triedResolve) return;
+                _triedResolve = true;
+                Type t = typeof(UIElement_TabControl);
+                if (ReferenceEquals(t, null)) return;
+                try { _selField = t.GetField("mSelectedIndex", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance); } catch { _selField = null; }
+                try { _tabsField = t.GetField("mTabs", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance); } catch { _tabsField = null; }
+                try { _leftSoundField = t.GetField("tabLeftSound", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance); } catch { _leftSoundField = null; }
+                try { _rightSoundField = t.GetField("tabRightSound", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance); } catch { _rightSoundField = null; }
+                try { _scrollTabMethod = t.GetMethod("ScrollTab", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance); } catch { _scrollTabMethod = null; }
+            }
+            catch { }
+        }
+
+        static void Prefix(UIElement_TabControl __instance)
+        {
+            try
+            {
+                _preIndex = -2;
+                if (ReferenceEquals(__instance, null)) return;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return;
+                EnsureResolved();
+                if (ReferenceEquals(_selField, null)) return;
+                int idx = -2;
+                try { idx = (int)_selField.GetValue(__instance); } catch { idx = -2; }
+                _preIndex = idx;
+            }
+            catch { _preIndex = -2; }
+        }
+
+        static void Postfix(UIElement_TabControl __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return;
+                int pre = -2;
+                try { pre = _preIndex; } catch { pre = -2; }
+                try { _preIndex = -2; } catch { }
+                if (pre < 0) return;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return;
+                // Mesmos early-returns do vanilla: fora de cena ou com back, nao rola.
+                try
+                {
+                    GUITransitional.TransitionStates st = __instance.transitionState;
+                    if (st == GUITransitional.TransitionStates.TRANSITION_OUT || st == GUITransitional.TransitionStates.INACTIVE) return;
+                }
+                catch { }
+                EnsureResolved();
+                if (ReferenceEquals(_selField, null)) return;
+                if (ReferenceEquals(_scrollTabMethod, null)) return;
+                int cur = -2;
+                try { cur = (int)_selField.GetValue(__instance); } catch { return; }
+                if (cur != pre) return;
+                int count = 0;
+                try
+                {
+                    if (!ReferenceEquals(_tabsField, null))
+                    {
+                        object tabs = _tabsField.GetValue(__instance);
+                        System.Collections.IList list = tabs as System.Collections.IList;
+                        if (!ReferenceEquals(list, null)) count = list.Count;
+                    }
+                }
+                catch { return; }
+                if (count <= 1) return;
+                try
+                {
+                    if (!ReferenceEquals(InputController.instance, null) && InputController.instance.PollInput_MenuBack()) return;
+                }
+                catch { }
+                bool left = false;
+                bool right = false;
+                try { left = P2PausePatch.IsP2TabLeftDown(); } catch { left = false; }
+                try { if (!left) right = P2PausePatch.IsP2TabRightDown(); } catch { right = false; }
+                if (!left && !right) return;
+                try
+                {
+                    object sound = null;
+                    try
+                    {
+                        System.Reflection.FieldInfo sf = left ? _leftSoundField : _rightSoundField;
+                        if (!ReferenceEquals(sf, null)) sound = sf.GetValue(__instance);
+                    }
+                    catch { sound = null; }
+                    if (ReferenceEquals(sound, null)) sound = SoundController.Sounds.Menu_Next;
+                    _scrollTabMethod.Invoke(__instance, new object[] { cur + (left ? -1 : 1), sound });
+                }
+                catch { }
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch TabControl TickMe postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
             }
         }
     }
