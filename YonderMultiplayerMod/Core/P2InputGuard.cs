@@ -435,6 +435,318 @@ namespace YonderMultiplayerMod.Core
         }
     }
 
+    // Helpers P1-only: bloqueia o leak do pad 2 no poll vanilla agregado
+    // (Rewired player 0 agrega os dois joysticks, playerCount=1). Estrategia:
+    // se P2 pressionou e P1 nao, retorna false; senao roda o vanilla (true),
+    // preservando debounce/slider/comportamento original do P1. net35 safe.
+    internal static class P1OnlyPoll
+    {
+        internal static bool RewiredBtnDown(int joyIdx, int btn)
+        {
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return false;
+                System.Reflection.PropertyInfo cp = t.GetProperty("controllers");
+                if (ReferenceEquals(cp, null)) return false;
+                object co = cp.GetValue(null, null);
+                if (ReferenceEquals(co, null)) return false;
+                object sticks = null;
+                try
+                {
+                    System.Reflection.PropertyInfo jp = co.GetType().GetProperty("Joysticks");
+                    if (!ReferenceEquals(jp, null)) sticks = jp.GetValue(co, null);
+                }
+                catch { sticks = null; }
+                if (ReferenceEquals(sticks, null)) return false;
+                int count = 0;
+                bool hasCount = false;
+                try
+                {
+                    System.Reflection.PropertyInfo pCount = sticks.GetType().GetProperty("Count");
+                    if (!ReferenceEquals(pCount, null))
+                    {
+                        object c = pCount.GetValue(sticks, null);
+                        if (c is int) { count = (int)c; hasCount = true; }
+                    }
+                }
+                catch { }
+                if (hasCount && joyIdx >= count) return false;
+                object joy = null;
+                try
+                {
+                    System.Reflection.MethodInfo gi = sticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(gi, null)) joy = gi.Invoke(sticks, new object[] { joyIdx });
+                }
+                catch { joy = null; }
+                if (ReferenceEquals(joy, null)) return false;
+                try
+                {
+                    System.Reflection.MethodInfo gbd = joy.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(gbd, null))
+                    {
+                        object r = gbd.Invoke(joy, new object[] { btn });
+                        if (r is bool && (bool)r) return true;
+                    }
+                }
+                catch { }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        internal static bool RewiredBtnHeld(int joyIdx, int btn)
+        {
+            try
+            {
+                Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                if (ReferenceEquals(t, null)) return false;
+                System.Reflection.PropertyInfo cp = t.GetProperty("controllers");
+                if (ReferenceEquals(cp, null)) return false;
+                object co = cp.GetValue(null, null);
+                if (ReferenceEquals(co, null)) return false;
+                object sticks = null;
+                try
+                {
+                    System.Reflection.PropertyInfo jp = co.GetType().GetProperty("Joysticks");
+                    if (!ReferenceEquals(jp, null)) sticks = jp.GetValue(co, null);
+                }
+                catch { sticks = null; }
+                if (ReferenceEquals(sticks, null)) return false;
+                int count = 0;
+                bool hasCount = false;
+                try
+                {
+                    System.Reflection.PropertyInfo pCount = sticks.GetType().GetProperty("Count");
+                    if (!ReferenceEquals(pCount, null))
+                    {
+                        object c = pCount.GetValue(sticks, null);
+                        if (c is int) { count = (int)c; hasCount = true; }
+                    }
+                }
+                catch { }
+                if (hasCount && joyIdx >= count) return false;
+                object joy = null;
+                try
+                {
+                    System.Reflection.MethodInfo gi = sticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(gi, null)) joy = gi.Invoke(sticks, new object[] { joyIdx });
+                }
+                catch { joy = null; }
+                if (ReferenceEquals(joy, null)) return false;
+                try
+                {
+                    System.Reflection.MethodInfo gb = joy.GetType().GetMethod("GetButton", new Type[] { typeof(int) });
+                    if (!ReferenceEquals(gb, null))
+                    {
+                        object r = gb.Invoke(joy, new object[] { btn });
+                        if (r is bool && (bool)r) return true;
+                    }
+                }
+                catch { }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        internal static bool P1InteractDown()
+        {
+            try { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) return true; } catch { }
+            try { if (Input.GetKeyDown(KeyCode.E)) return true; } catch { }
+            try { if (RewiredBtnDown(0, 2)) return true; } catch { }
+            return false;
+        }
+
+        internal static bool P2InteractDown()
+        {
+            try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) return true; } catch { }
+            try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) return true; } catch { }
+            try { if (RewiredBtnDown(1, 2)) return true; } catch { }
+            return false;
+        }
+
+        internal static bool P1InteractHeld()
+        {
+            try { if (Input.GetKey(KeyCode.Joystick1Button2)) return true; } catch { }
+            try { if (Input.GetKey(KeyCode.E)) return true; } catch { }
+            try { if (RewiredBtnHeld(0, 2)) return true; } catch { }
+            return false;
+        }
+
+        internal static bool P2InteractHeld()
+        {
+            try { if (Input.GetKey(KeyCode.Joystick2Button2)) return true; } catch { }
+            try { if (RewiredBtnHeld(1, 2)) return true; } catch { }
+            return false;
+        }
+
+        internal static bool P1AltDown()
+        {
+            try { if (Input.GetKeyDown(KeyCode.Q)) return true; } catch { }
+            try { if (Input.GetKeyDown(KeyCode.G)) return true; } catch { }
+            try { if (Input.GetKeyDown(KeyCode.Joystick1Button3)) return true; } catch { }
+            try { if (RewiredBtnDown(0, 3)) return true; } catch { }
+            return false;
+        }
+
+        internal static bool P2AltDown()
+        {
+            try { if (Input.GetKeyDown(KeyCode.Joystick2Button3)) return true; } catch { }
+            try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.AltInteractDown()) return true; } catch { }
+            try { if (RewiredBtnDown(1, 3)) return true; } catch { }
+            return false;
+        }
+
+        internal static bool P1ToolLeftDown()
+        {
+            try { if (Input.GetKeyDown(KeyCode.Q)) return true; } catch { }
+            try { if (Input.GetKeyDown(KeyCode.Joystick1Button4)) return true; } catch { }
+            try { if (RewiredBtnDown(0, 4)) return true; } catch { }
+            return false;
+        }
+
+        internal static bool P2ToolLeftDown()
+        {
+            try { if (Input.GetKeyDown(KeyCode.Joystick2Button4)) return true; } catch { }
+            try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.ToolPrevDown()) return true; } catch { }
+            try { if (RewiredBtnDown(1, 4)) return true; } catch { }
+            return false;
+        }
+
+        internal static bool P1ToolRightDown()
+        {
+            try { if (Input.GetKeyDown(KeyCode.E)) return true; } catch { }
+            try { if (Input.GetKeyDown(KeyCode.Joystick1Button5)) return true; } catch { }
+            try { if (RewiredBtnDown(0, 5)) return true; } catch { }
+            return false;
+        }
+
+        internal static bool P2ToolRightDown()
+        {
+            try { if (Input.GetKeyDown(KeyCode.Joystick2Button5)) return true; } catch { }
+            try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.ToolNextDown()) return true; } catch { }
+            try { if (RewiredBtnDown(1, 5)) return true; } catch { }
+            return false;
+        }
+
+        // true = bloquear (so P2 pressionou); false = rodar vanilla
+        internal static bool ShouldBlock(bool p1, bool p2)
+        {
+            try { if (p2 && !p1) return true; } catch { }
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_InteractAlternative")]
+    internal static class Patch_InputController_PollInput_InteractAlternative_P1Only
+    {
+        static bool Prefix(InputController __instance, ref bool __result)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return true;
+                bool p1 = false;
+                bool p2 = false;
+                try { p1 = P1OnlyPoll.P1AltDown(); } catch { p1 = false; }
+                try { p2 = P1OnlyPoll.P2AltDown(); } catch { p2 = false; }
+                if (P1OnlyPoll.ShouldBlock(p1, p2)) { __result = false; return false; }
+                return true;
+            }
+            catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_InteractHeld")]
+    internal static class Patch_InputController_PollInput_InteractHeld_P1Only
+    {
+        static bool Prefix(InputController __instance, ref bool __result)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return true;
+                bool p1 = false;
+                bool p2 = false;
+                try { p1 = P1OnlyPoll.P1InteractHeld(); } catch { p1 = false; }
+                try { p2 = P1OnlyPoll.P2InteractHeld(); } catch { p2 = false; }
+                if (P1OnlyPoll.ShouldBlock(p1, p2)) { __result = false; return false; }
+                return true;
+            }
+            catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_InteractRaw")]
+    internal static class Patch_InputController_PollInput_InteractRaw_P1Only
+    {
+        static bool Prefix(InputController __instance, ref bool __result)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return true;
+                bool p1 = false;
+                bool p2 = false;
+                try { p1 = P1OnlyPoll.P1InteractDown(); } catch { p1 = false; }
+                try { p2 = P1OnlyPoll.P2InteractDown(); } catch { p2 = false; }
+                if (P1OnlyPoll.ShouldBlock(p1, p2)) { __result = false; return false; }
+                return true;
+            }
+            catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_ToolSelectLeft")]
+    internal static class Patch_InputController_PollInput_ToolSelectLeft_P1Only
+    {
+        static bool Prefix(InputController __instance, ref bool __result)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return true;
+                bool p1 = false;
+                bool p2 = false;
+                try { p1 = P1OnlyPoll.P1ToolLeftDown(); } catch { p1 = false; }
+                try { p2 = P1OnlyPoll.P2ToolLeftDown(); } catch { p2 = false; }
+                if (P1OnlyPoll.ShouldBlock(p1, p2)) { __result = false; return false; }
+                return true;
+            }
+            catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_ToolSelectRight")]
+    internal static class Patch_InputController_PollInput_ToolSelectRight_P1Only
+    {
+        static bool Prefix(InputController __instance, ref bool __result)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return true;
+                bool p1 = false;
+                bool p2 = false;
+                try { p1 = P1OnlyPoll.P1ToolRightDown(); } catch { p1 = false; }
+                try { p2 = P1OnlyPoll.P2ToolRightDown(); } catch { p2 = false; }
+                if (P1OnlyPoll.ShouldBlock(p1, p2)) { __result = false; return false; }
+                return true;
+            }
+            catch { return true; }
+        }
+    }
+
     [HarmonyPatch(typeof(PlayerController), "EvaluatePlayerInput")]
     internal static class Patch_PlayerController_EvaluatePlayerInput
     {

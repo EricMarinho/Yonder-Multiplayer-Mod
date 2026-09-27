@@ -212,21 +212,12 @@ namespace YonderMultiplayerMod.Core
         }
     }
 
-    [HarmonyPatch(typeof(InputController), "PollInput_Interact")]
-    internal static class Patch_InputController_PollInput_Interact_P2
-    {
-        static void Postfix(ref bool __result)
-        {
-            try
-            {
-                if (__result) return;
-                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
-                try { if (P2DialoguePatch.IsP2DialogueAdvanceDown()) __result = true; } catch { }
-            }
-            catch (Exception ex)
-            {
-                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2DialoguePatch PollInput_Interact postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
-            }
-        }
-    }
+    // REMOVIDO (bug duplo-harvest, 27/09/2026): existia aqui um Postfix em
+    // PollInput_Interact que fazia OR do input do P2 no poll vanilla.
+    // PollInput_Interact e usado em PlayerInput_InGame NORMAL para
+    // PlayerController.instance.AttemptInteraction() (colher mato/pedra/madeira),
+    // entao todo clique do P2 fazia o P1 colher junto o proprio alvo.
+    // Dialogo usa PollInput_MenuAffirmativeAndInteract (mantido abaixo), nunca o
+    // Interact cru, entao este postfix nao tinha utilidade e era so vazamento.
+    // P2 colhe pelo drive direto em CoopPlayer, sem passar pelo InputController.
 }
