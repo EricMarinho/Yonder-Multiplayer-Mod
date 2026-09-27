@@ -850,8 +850,12 @@ namespace YonderMultiplayerMod.Core
                     }
                 }
                 catch { }
+                // Mapa tem Prefix proprio (P2MapPatch) que ja roteou/suprimiu __result;
+                // nao ressuscitar o B do P2 no mapa do P1 (Block) nem brigar no mapa do P2 (Route).
+                try { if (P2MapPatch.RouteMenuToP2Only()) return; } catch { }
                 if (__result) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
+                try { if (P2MapPatch.BlockP2MenuInput()) return; } catch { }
                 try { if (P2PausePatch.IsP2MenuBackDown()) { __result = true; return; } } catch { }
                 try { if (P2PausePatch.IsInPauseMenu() && P2PausePatch.IsP2PauseDown()) __result = true; } catch { }
             }

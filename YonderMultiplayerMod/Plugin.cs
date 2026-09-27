@@ -95,6 +95,10 @@ public class Plugin : BaseUnityPlugin
         {
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2CompassPatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
         }
+        try { YonderMultiplayerMod.Core.P2MapPatch.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2MapPatch wired — P1 or P2 DPad-Down opens shared map, owner drives nav"); } catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2MapPatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
         try { YonderMultiplayerMod.Core.P2DialoguePatch.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2DialoguePatch wired — P1 OR P2 South advances dialogue"); } catch (Exception ex)
         {
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2DialoguePatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
@@ -229,6 +233,9 @@ public class Plugin : BaseUnityPlugin
         // Bussola P2 (Joy2 DPad-Up) + P1 anda livre durante bussola do P2
         try { YonderMultiplayerMod.Core.P2CompassPatch.PollP2Trigger(); } catch { }
         try { YonderMultiplayerMod.Core.P2CompassPatch.TickP1Drive(); } catch { }
+
+        // Mapa P2 (Joy2 DPad-Down) — sessao exclusiva compartilhada, mundo pausado
+        try { YonderMultiplayerMod.Core.P2MapPatch.PollP2Trigger(); } catch { }
 
         // Pesca: camera livre do pescador (orbita P1) + nao-pescador anda livre
         try { YonderMultiplayerMod.Core.P2FishingPatch.TickFisherCamera(); } catch { }

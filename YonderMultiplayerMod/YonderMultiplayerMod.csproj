@@ -82,6 +82,7 @@
     <Compile Include="Core\IInputSource.cs" />
     <Compile Include="Core\LocalInputSource.cs" />
     <Compile Include="Core\P2CompassPatch.cs" />
+    <Compile Include="Core\P2MapPatch.cs" />
     <Compile Include="Core\P2DialoguePatch.cs" />
     <Compile Include="Core\P2PausePatch.cs" />
     <Compile Include="Core\P2JoinWatcher.cs" />

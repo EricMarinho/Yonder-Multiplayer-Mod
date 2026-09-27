@@ -172,8 +172,12 @@ namespace YonderMultiplayerMod.Core
                     }
                 }
                 catch { }
+                // Mapa tem Prefix proprio (P2MapPatch) que ja roteou/suprimiu __result;
+                // nao ressuscitar nem misturar advance de dialogo na sessao de mapa.
+                try { if (YonderMultiplayerMod.Core.P2MapPatch.RouteMenuToP2Only()) return; } catch { }
                 if (__result) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
+                try { if (YonderMultiplayerMod.Core.P2MapPatch.BlockP2MenuInput()) return; } catch { }
                 try { if (P2DialoguePatch.IsP2DialogueAdvanceDown()) __result = true; } catch { }
             }
             catch (Exception ex)

@@ -1003,6 +1003,27 @@ namespace YonderMultiplayerMod.Core
             catch { return false; }
         }
 
+        public bool MapDown()
+        {
+            try
+            {
+                // DPad-Down do pad 2 em NIVEL (held), nao borda: a borda e feita
+                // pelo chamador (P2MapPatch), que e single-caller do trigger, e os
+                // prefixos de poll usam nivel p/ supressao de leak sem consumir estado.
+                if (PlayerIndex == 0) return false;
+                try { if (TryGetRewiredJoystick2ButtonHeld(13)) return true; } catch { }
+                try { if (Input.GetKey(KeyCode.Joystick2Button13)) return true; } catch { }
+                try
+                {
+                    float hy = GetRewiredJoystick2HatY();
+                    if (!float.IsNaN(hy) && hy < -0.5f) return true;
+                }
+                catch { }
+                return false;
+            }
+            catch { return false; }
+        }
+
         private float GetRewiredJoystick2HatY()
         {
             try

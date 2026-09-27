@@ -48,6 +48,9 @@ namespace YonderMultiplayerMod.Core
 
         /// <summary>DPad-Up da bussola. P1: via vanilla. P2: botoes 11/4 + hat Y do pad 2 (sem Rewired player 1).</summary>
         bool CompassDown();
+
+        /// <summary>DPad-Down do mapa (nivel, nao borda). P1: sempre false (via vanilla). P2: botao 13 + hat Y-down do pad 2.</summary>
+        bool MapDown();
     }
 
     /// <summary>
