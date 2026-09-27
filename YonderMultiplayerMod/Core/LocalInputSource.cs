@@ -663,6 +663,22 @@ namespace YonderMultiplayerMod.Core
             catch { return false; }
         }
 
+        public bool InventoryDown()
+        {
+            try
+            {
+                // Triangle/Y do pad 2 (botao 3). P1: sempre false (via vanilla).
+                // Borda (Down), nao held. Mesma tecla fisica do AltInteract do P2;
+                // a prioridade (alt primeiro, senao inventario) mora no chamador
+                // (P2InventoryPatch), que e single-caller do trigger.
+                if (PlayerIndex == 0) return false;
+                try { if (TryGetRewiredJoystick2ButtonDown(3)) return true; } catch { }
+                try { if (Input.GetKeyDown(KeyCode.Joystick2Button3)) return true; } catch { }
+                return false;
+            }
+            catch { return false; }
+        }
+
         public bool ToolNextDown()
         {
             try

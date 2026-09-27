@@ -51,6 +51,9 @@ namespace YonderMultiplayerMod.Core
 
         /// <summary>DPad-Down do mapa (nivel, nao borda). P1: sempre false (via vanilla). P2: botao 13 + hat Y-down do pad 2.</summary>
         bool MapDown();
+
+        /// <summary>Triangle / Y — abre inventario (borda). P1: sempre false (via vanilla). P2: botao 3 do pad 2.</summary>
+        bool InventoryDown();
     }
 
     /// <summary>

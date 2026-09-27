@@ -85,6 +85,7 @@
     <Compile Include="Core\P2MapPatch.cs" />
     <Compile Include="Core\P2DialoguePatch.cs" />
     <Compile Include="Core\P2PausePatch.cs" />
+    <Compile Include="Core\P2InventoryPatch.cs" />
     <Compile Include="Core\P2JoinWatcher.cs" />
     <Compile Include="Core\PlayerRegistry.cs" />
     <Compile Include="Core\P2WeatherFix.cs" />
