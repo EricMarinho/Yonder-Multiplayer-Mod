@@ -173,8 +173,11 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
                 // Mapa tem Prefix proprio (P2MapPatch) que ja roteou/suprimiu __result;
-                // nao ressuscitar nem misturar advance de dialogo na sessao de mapa.
+                // nao ressuscitar nem misturar advance de dialogo na sessao de mapa
+                // (inclui a janela de TRANSITION_OUT: fase ja NORMAL, menu ainda
+                // tickando — o B-close do P2 nao pode virar affirm ali).
                 try { if (YonderMultiplayerMod.Core.P2MapPatch.RouteMenuToP2Only()) return; } catch { }
+                try { if (YonderMultiplayerMod.Core.P2MapPatch.IsMapSessionAlive()) return; } catch { }
                 if (__result) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 try { if (YonderMultiplayerMod.Core.P2MapPatch.BlockP2MenuInput()) return; } catch { }
@@ -205,6 +208,8 @@ namespace YonderMultiplayerMod.Core
                     }
                 }
                 catch { }
+                // Janela de close do mapa: B do P2 nao vira advance (ver affirm acima).
+                try { if (YonderMultiplayerMod.Core.P2MapPatch.IsMapSessionAlive()) return; } catch { }
                 if (__result) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 try { if (P2DialoguePatch.IsP2DialogueAdvanceDown()) __result = true; } catch { }

@@ -30,6 +30,31 @@ namespace YonderMultiplayerMod.Core
         // proprios nas classes de patch, atualizados a cada poll mesmo fora do mapa.
         private static bool _prevTrigLevel = true;
 
+        // Janela de sessao do mapa: ultimo frame com o menu ACTIVE. Cobre os ticks
+        // de TRANSITION_OUT (fase ja NORMAL) em que o menu ainda processa polls —
+        // e onde o B-close do P2 vazava como affirm via P2DialoguePatch.
+        private static int _lastMapFrame = -1000;
+
+        internal static void StampMapFrame()
+        {
+            try { _lastMapFrame = Time.frameCount; } catch { }
+        }
+
+        internal static bool IsMapSessionAlive()
+        {
+            try
+            {
+                if (IsMapActive()) return true;
+                int f = 0;
+                try { f = Time.frameCount; } catch { return false; }
+                int last = -1000;
+                try { last = _lastMapFrame; } catch { return false; }
+                int dt = f - last;
+                return dt >= 0 && dt <= 3;
+            }
+            catch { return false; }
+        }
+
         public static void EnsurePatched()
         {
             try
@@ -107,7 +132,18 @@ namespace YonderMultiplayerMod.Core
                     try { p1 = ResolveP1(); } catch { p1 = null; }
                     if ((object)p1 != null && !ReferenceEquals(p1, CurrentMapUser))
                     {
-                        try { p1.selectedQuest = CurrentMapUser.selectedQuest; } catch { }
+                        // Flush final via SetSelectedQuest (historico + CheckSelectedQuest
+                        // consistentes); WriteBackOwnerQuestToP1 ja mantem P1 atualizado
+                        // a cada tick, isto so cobre escritas entre o ultimo tick e o close.
+                        try
+                        {
+                            Quest ownerQuest = null;
+                            try { ownerQuest = CurrentMapUser.selectedQuest; } catch { ownerQuest = null; }
+                            Quest p1Quest = null;
+                            try { p1Quest = p1.selectedQuest; } catch { p1Quest = null; }
+                            if (!ReferenceEquals(ownerQuest, p1Quest)) p1.SetSelectedQuest(ownerQuest);
+                        }
+                        catch { }
                     }
                 }
             }
@@ -229,18 +265,10 @@ namespace YonderMultiplayerMod.Core
             {
                 if ((object)CurrentMapUser == null) return false;
                 if (!IsMapActive()) { ClearMapUser(); return false; }
-                // Menu escreve selectedQuest no dono durante o swap; espelha P1->P2
-                // a cada tick para a trilha acompanhar (dono P2 le o log do P1 fora).
-                try
-                {
-                    if (P2InputGuard.IsP2Instance(CurrentMapUser))
-                    {
-                        PlayerController p1 = null;
-                        try { p1 = ResolveP1(); } catch { p1 = null; }
-                        if ((object)p1 != null) { try { CurrentMapUser.selectedQuest = p1.selectedQuest; } catch { } }
-                    }
-                }
-                catch { }
+                // Direcao do sync e DONO -> P1 (write-back no TrySwapOut): o menu
+                // escreve selectedQuest/SetPathingDestination no dono durante o swap,
+                // entao nunca sobrescrever o dono com o valor antigo do P1 aqui.
+                // O estado inicial do P2 ja foi semeado uma vez em ShareQuestLog().
                 if (_instanceField == null)
                 {
                     try { _instanceField = typeof(PlayerController).GetField("instance", BindingFlags.Static | BindingFlags.Public); } catch { _instanceField = null; }
@@ -303,7 +331,33 @@ namespace YonderMultiplayerMod.Core
                 catch { }
                 if ((object)restore != null) { try { _instanceField.SetValue(null, restore); } catch { } }
                 _savedInstance = null;
+                // Write-back DONO -> P1 a cada tick: o menu (UpdatePathing) escreve
+                // selectedQuest no dono (P2) durante o swap; propaga ao P1 para
+                // minimapa/HUD/reabertura verem o destino (P2 escolhe, P2 vence).
+                // Idempotente: SetSelectedQuest nao empurra historico se igual.
+                try { WriteBackOwnerQuestToP1(); } catch { }
                 try { if (!IsMapActive()) ClearMapUser(); } catch { }
+            }
+            catch { }
+        }
+
+        internal static void WriteBackOwnerQuestToP1()
+        {
+            try
+            {
+                if ((object)CurrentMapUser == null) return;
+                bool ownerP2 = false;
+                try { ownerP2 = P2InputGuard.IsP2Instance(CurrentMapUser); } catch { ownerP2 = false; }
+                if (!ownerP2) return;
+                PlayerController p1 = null;
+                try { p1 = ResolveP1(); } catch { p1 = null; }
+                if ((object)p1 == null || ReferenceEquals(p1, CurrentMapUser)) return;
+                Quest ownerQuest = null;
+                try { ownerQuest = CurrentMapUser.selectedQuest; } catch { ownerQuest = null; }
+                Quest p1Quest = null;
+                try { p1Quest = p1.selectedQuest; } catch { p1Quest = null; }
+                if (ReferenceEquals(ownerQuest, p1Quest)) return;
+                try { p1.SetSelectedQuest(ownerQuest); } catch { }
             }
             catch { }
         }
@@ -783,6 +837,48 @@ namespace YonderMultiplayerMod.Core
         static void Postfix()
         {
             try { P2MapPatch.TrySwapOut(); } catch { }
+        }
+    }
+
+    // Path/waypoint so com menu ACTIVE: durante TRANSITION_OUT (fase ja NORMAL)
+    // o menu ainda recebe ticks, e o B-close do P2 era relido como affirm pelo
+    // postfix de dialogo — deletando o destino recem-criado no frame do close.
+    // So vale com P2 ativo; vanilla puro segue intocado.
+    [HarmonyPatch(typeof(UIMenu_Map), "UpdatePathing")]
+    internal static class Patch_UIMenu_Map_UpdatePathing_ActiveOnly
+    {
+        static bool Prefix(UIMenu_Map __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return false;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return true;
+                if (__instance.transitionState != MenuTemplate.TransitionStates.ACTIVE) return false;
+                try { P2MapPatch.StampMapFrame(); } catch { }
+            }
+            catch { }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(UIMenu_Map), "UpdateWaypoints")]
+    internal static class Patch_UIMenu_Map_UpdateWaypoints_ActiveOnly
+    {
+        static bool Prefix(UIMenu_Map __instance)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return false;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return true;
+                if (__instance.transitionState != MenuTemplate.TransitionStates.ACTIVE) return false;
+                try { P2MapPatch.StampMapFrame(); } catch { }
+            }
+            catch { }
+            return true;
         }
     }
 
