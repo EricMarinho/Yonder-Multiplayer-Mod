@@ -95,8 +95,13 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
 
-                // 2. Direct fallback: Rewired Joystick[1] Button0 + Unity Joystick2Button0/1 (South/East)
-                //    Reflection-safe, no static Rewired reference
+                // 2. Direct fallback: Rewired Joystick[1] Button0 (X/Cross) + Button2 (Square).
+                //    Reflection-safe, no static Rewired reference.
+                //    Button1 (Circle/Back) intencionalmente excluido: vanilla nunca avanca
+                //    dialogo com Circle (e cancel). O OR global abaixo e gated a fase
+                //    DIALOGUE, mas mesmo em dialogo Circle nao deve ser advance — e o
+                //    gate protege menus como TRADE, onde Square=JSButton2 e
+                //    MENU_ACCEPTTRADE e X=JSButton0 e Affirmative.
                 try
                 {
                     if (TryGetRewiredJoystick2ButtonDown(0)) return true;
@@ -104,15 +109,29 @@ namespace YonderMultiplayerMod.Core
                 catch { }
                 try
                 {
-                    if (TryGetRewiredJoystick2ButtonDown(1)) return true;
+                    if (TryGetRewiredJoystick2ButtonDown(2)) return true;
                 }
                 catch { }
                 try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) return true; } catch { }
-                try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) return true; } catch { }
                 try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) return true; } catch { }
             }
             catch { }
             return false;
+        }
+
+        internal static bool IsDialoguePhase()
+        {
+            try
+            {
+                if (GameController.instance == null) return false;
+                object phase = null;
+                try { phase = GameController.instance.GetGamePhase(); } catch { phase = null; }
+                if (ReferenceEquals(phase, null)) return false;
+                string s = "";
+                try { s = phase.ToString(); } catch { s = ""; }
+                return s == "DIALOGUE";
+            }
+            catch { return false; }
         }
 
         private static bool TryGetRewiredJoystick2ButtonDown(int buttonIndex)
@@ -178,6 +197,11 @@ namespace YonderMultiplayerMod.Core
                 // tickando — o B-close do P2 nao pode virar affirm ali).
                 try { if (YonderMultiplayerMod.Core.P2MapPatch.RouteMenuToP2Only()) return; } catch { }
                 try { if (YonderMultiplayerMod.Core.P2MapPatch.IsMapSessionAlive()) return; } catch { }
+                // Whitelist DIALOGUE: o OR global abaixo so existe p/ avancar dialogo.
+                // Fora de DIALOGUE (TRADE, INVENTORY, etc.) o Square do P2 (Button2)
+                // precisa chegar intacto ao poll vanilla — ex. MENU_ACCEPTTRADE no
+                // trade usa JSButton2, e sem este gate o Square virava Affirmative (X).
+                try { if (!P2DialoguePatch.IsDialoguePhase()) return; } catch { return; }
                 if (__result) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 try { if (YonderMultiplayerMod.Core.P2MapPatch.BlockP2MenuInput()) return; } catch { }
@@ -210,6 +234,9 @@ namespace YonderMultiplayerMod.Core
                 catch { }
                 // Janela de close do mapa: B do P2 nao vira advance (ver affirm acima).
                 try { if (YonderMultiplayerMod.Core.P2MapPatch.IsMapSessionAlive()) return; } catch { }
+                // Whitelist DIALOGUE (ver Affirm acima): fora de dialogo nao misturar
+                // o advance do P2 (Square/Button2) no poll vanilla — protege o TRADE.
+                try { if (!P2DialoguePatch.IsDialoguePhase()) return; } catch { return; }
                 if (__result) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 try { if (P2DialoguePatch.IsP2DialogueAdvanceDown()) __result = true; } catch { }
