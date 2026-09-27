@@ -45,6 +45,11 @@ namespace YonderMultiplayerMod.Core
         private static bool _cullSwapped = false;
         private const float CullDist = 150f;
 
+        private static FieldInfo _trailField = null;
+        private static TrailRenderer _cachedTrailP1 = null;
+        private static TrailRenderer _cachedTrailP2 = null;
+        private static float _nextTrailResolve = 0f;
+
         public static void EnsureCreated()
         {
             try
@@ -161,6 +166,7 @@ namespace YonderMultiplayerMod.Core
                     MinimapRenderSwap swap = go.GetComponent<MinimapRenderSwap>();
                     if (ReferenceEquals(swap, null)) swap = go.AddComponent<MinimapRenderSwap>();
                     if (!ReferenceEquals(swap, null)) swap.isP2 = true;
+                    try { Debug.Log("[YonderMultiplayerMod] MinimapRenderSwap attached to P2 minimap camera"); } catch { }
                 }
                 catch { }
                 try { Debug.Log("[YonderMultiplayerMod] P2 minimap camera created"); } catch { }
@@ -496,6 +502,10 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(swap, null))
                 {
                     try { swap = p1cam.gameObject.AddComponent<MinimapRenderSwap>(); } catch { swap = null; }
+                    if (!ReferenceEquals(swap, null))
+                    {
+                        try { Debug.Log("[YonderMultiplayerMod] MinimapRenderSwap attached to P1 minimap camera"); } catch { }
+                    }
                 }
                 if (!ReferenceEquals(swap, null))
                 {
@@ -652,6 +662,99 @@ namespace YonderMultiplayerMod.Core
                     }
                 }
                 catch { try { _vanillaReanchored = false; } catch { } }
+            }
+            catch { }
+        }
+
+        // ---------- owner-only movement trails (one ribbon per minimap) ----------
+
+        internal static void GetOwnerTrails(out TrailRenderer t1, out TrailRenderer t2)
+        {
+            t1 = null;
+            t2 = null;
+            try
+            {
+                float now = 0f;
+                try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
+                bool need = false;
+                try
+                {
+                    if (ReferenceEquals(_cachedTrailP1, null) && ReferenceEquals(_cachedTrailP2, null)) need = true;
+                    else if (now >= _nextTrailResolve) need = true;
+                    else
+                    {
+                        try { if (!ReferenceEquals(_cachedTrailP1, null) && ReferenceEquals(_cachedTrailP1.gameObject, null)) need = true; } catch { need = true; }
+                        try { if (!need && !ReferenceEquals(_cachedTrailP2, null) && ReferenceEquals(_cachedTrailP2.gameObject, null)) need = true; } catch { need = true; }
+                    }
+                }
+                catch { need = true; }
+                if (need)
+                {
+                    try { ResolveOwnerTrails(); } catch { }
+                    try { _nextTrailResolve = now + 2f; } catch { }
+                }
+                try { t1 = _cachedTrailP1; } catch { t1 = null; }
+                try { t2 = _cachedTrailP2; } catch { t2 = null; }
+            }
+            catch { }
+        }
+
+        private static void ResolveOwnerTrails()
+        {
+            try
+            {
+                try { _cachedTrailP1 = null; _cachedTrailP2 = null; } catch { }
+                if (!PlayerRegistry.IsP2Active) return;
+                PlayerController p1 = null;
+                PlayerController p2 = null;
+                try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+                try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                if (ReferenceEquals(p1, null) || ReferenceEquals(p2, null)) return;
+                if (ReferenceEquals(p1, p2)) return;
+                Vector3 p1pos;
+                Vector3 p2pos;
+                try { p1pos = p1.transform.position; } catch { return; }
+                try { p2pos = p2.transform.position; } catch { return; }
+                if (ReferenceEquals(_trailField, null))
+                {
+                    try { _trailField = typeof(MapLocation).GetField("playerTrail", BindingFlags.NonPublic | BindingFlags.Instance); } catch { _trailField = null; }
+                }
+                if (ReferenceEquals(_trailField, null)) return;
+                MapLocation[] all = null;
+                try { all = UnityEngine.Object.FindObjectsOfType(typeof(MapLocation)) as MapLocation[]; } catch { all = null; }
+                if (ReferenceEquals(all, null)) return;
+                float best1 = float.MaxValue;
+                float best2 = float.MaxValue;
+                for (int i = 0; i < all.Length; i++)
+                {
+                    MapLocation ml = null;
+                    try { ml = all[i]; } catch { continue; }
+                    if (ReferenceEquals(ml, null)) continue;
+                    bool isPlayer = false;
+                    try { isPlayer = ml.mapIconType == MapLocation.MapIconType.PLAYER; } catch { continue; }
+                    if (!isPlayer) continue;
+                    Vector3 ip;
+                    try { ip = ml.transform.position; } catch { continue; }
+                    TrailRenderer tr = null;
+                    try { tr = _trailField.GetValue(ml) as TrailRenderer; } catch { tr = null; }
+                    if (ReferenceEquals(tr, null)) continue;
+                    float d1 = 0f;
+                    float d2 = 0f;
+                    try { d1 = (ip - p1pos).sqrMagnitude; } catch { continue; }
+                    try { d2 = (ip - p2pos).sqrMagnitude; } catch { continue; }
+                    try
+                    {
+                        if (d1 <= d2)
+                        {
+                            if (d1 < best1) { best1 = d1; _cachedTrailP1 = tr; }
+                        }
+                        else
+                        {
+                            if (d2 < best2) { best2 = d2; _cachedTrailP2 = tr; }
+                        }
+                    }
+                    catch { }
+                }
             }
             catch { }
         }
@@ -838,6 +941,27 @@ namespace YonderMultiplayerMod.Core
         private bool _savedLineActive;
         private Vector4 _savedMapPos;
 
+        // Owner-only trails: each minimap renders just its owner's ribbon.
+        // Same symmetric save/set/restore pattern as the north/pointer swap,
+        // so the steady state is always both-enabled.
+        private bool _hasTrailSaved = false;
+        private TrailRenderer _savedTrailP1 = null;
+        private TrailRenderer _savedTrailP2 = null;
+        private bool _savedTrailP1On = true;
+        private bool _savedTrailP2On = true;
+
+        // Render diagnostics (static: shared across both camera instances).
+        private static int _diagPreP1 = 0;
+        private static int _diagPreP2 = 0;
+        private static int _diagPostP1 = 0;
+        private static int _diagPostP2 = 0;
+        private static Vector3 _diagP1Pos = Vector3.zero;
+        private static Vector3 _diagP2Pos = Vector3.zero;
+        private static Vector3 _diagLine0P2 = Vector3.zero;
+        private static Vector3 _diagLine1P2 = Vector3.zero;
+        private static bool _diagLineActiveP2 = false;
+        private static float _nextDiagTime = 0f;
+
         private void OnPreRender()
         {
             try
@@ -859,11 +983,15 @@ namespace YonderMultiplayerMod.Core
                     try { owner = PlayerController.instance; } catch { owner = null; }
                 }
                 if (ReferenceEquals(owner, null)) return;
-                if (isP2)
-                {
-                    try { SaveState(); } catch { }
-                }
+                // Symmetric save/restore on BOTH cameras: each pre saves whatever
+                // the vanilla tick (or the other camera) left, applies its owner,
+                // and its post restores. Steady state always equals tick state,
+                // independent of camera render order.
+                try { if (isP2) _diagPreP2++; else _diagPreP1++; } catch { }
+                try { SaveState(); } catch { }
                 try { ApplyForOwner(selfCam, owner); } catch { }
+                try { ApplyTrailIsolation(); } catch { }
+                try { DiagTick(); } catch { }
             }
             catch { }
         }
@@ -872,9 +1000,69 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                if (!isP2) return;
-                if (!_hasSaved) return;
-                try { RestoreState(); } catch { }
+                try { if (isP2) _diagPostP2++; else _diagPostP1++; } catch { }
+                if (_hasSaved)
+                {
+                    try { RestoreState(); } catch { }
+                }
+                try { RestoreTrailIsolation(); } catch { }
+            }
+            catch { }
+        }
+
+        private static void DiagTick()
+        {
+            // Throttled heartbeat proving per-render application. Includes an
+            // anchor verdict for the P2 line: only meaningful when P1/P2 are
+            // well separated (>~10m); when close together both anchors coincide.
+            try
+            {
+                float now = 0f;
+                try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
+                if (now < _nextDiagTime) return;
+                try { _nextDiagTime = now + 5f; } catch { }
+                int pre1 = 0;
+                int pre2 = 0;
+                int post1 = 0;
+                int post2 = 0;
+                Vector3 p1p;
+                Vector3 p2p;
+                Vector3 l0;
+                Vector3 l1;
+                bool lact = false;
+                try { pre1 = _diagPreP1; } catch { }
+                try { pre2 = _diagPreP2; } catch { }
+                try { post1 = _diagPostP1; } catch { }
+                try { post2 = _diagPostP2; } catch { }
+                try { p1p = _diagP1Pos; } catch { p1p = Vector3.zero; }
+                try { p2p = _diagP2Pos; } catch { p2p = Vector3.zero; }
+                try { l0 = _diagLine0P2; } catch { l0 = Vector3.zero; }
+                try { l1 = _diagLine1P2; } catch { l1 = Vector3.zero; }
+                try { lact = _diagLineActiveP2; } catch { }
+                float sep = 0f;
+                float dP1 = -1f;
+                float dP2 = -1f;
+                try { sep = (p1p - p2p).magnitude; } catch { }
+                try { dP1 = (l0 - p1p).magnitude; } catch { }
+                try { dP2 = (l0 - p2p).magnitude; } catch { }
+                string verdict = "unknown";
+                try
+                {
+                    if (!lact) verdict = "line-inactive";
+                    else if (sep < 10f) verdict = "too-close-to-tell";
+                    else if (dP2 < 2f && dP1 >= 2f) verdict = "P2-ANCHORED-OK";
+                    else if (dP1 < 2f && dP2 >= 2f) verdict = "P1-LEAK-BUG";
+                    else verdict = "ambiguous";
+                }
+                catch { verdict = "unknown"; }
+                string msg = "";
+                try
+                {
+                    msg = string.Format("[YonderMultiplayerMod] minimap renderDiag preP1={0} preP2={1} postP1={2} postP2={3} sep={4:F1}m lineP2start->P1={5:F1}m ->P2={6:F1}m active={7} verdict={8}",
+                        pre1, pre2, post1, post2, sep, dP1, dP2, lact, verdict);
+                }
+                catch { msg = "[YonderMultiplayerMod] minimap renderDiag failed to format"; }
+                try { Debug.Log(msg); } catch { }
             }
             catch { }
         }
@@ -1080,6 +1268,12 @@ namespace YonderMultiplayerMod.Core
                                 line.SetPosition(0, ownerPos);
                                 line.SetPosition(1, dest);
                                 if (!line.gameObject.activeSelf) line.gameObject.SetActive(true);
+                                if (isP2)
+                                {
+                                    try { _diagLine0P2 = ownerPos; } catch { }
+                                    try { _diagLine1P2 = dest; } catch { }
+                                    try { _diagLineActiveP2 = true; } catch { }
+                                }
                             }
                         }
                         catch { }
@@ -1091,8 +1285,55 @@ namespace YonderMultiplayerMod.Core
                     try { if (!ReferenceEquals(ptr, null) && ptr.gameObject.activeSelf) ptr.gameObject.SetActive(false); } catch { }
                     try { if (!ReferenceEquals(mark, null) && mark.gameObject.activeSelf) mark.gameObject.SetActive(false); } catch { }
                     try { if (!ReferenceEquals(line, null) && line.gameObject.activeSelf) line.gameObject.SetActive(false); } catch { }
+                    try { if (isP2) _diagLineActiveP2 = false; } catch { }
                 }
                 try { Shader.SetGlobalVector("gMapPos", ownerPos); } catch { }
+                try
+                {
+                    if (isP2) { try { _diagP2Pos = ownerPos; } catch { } }
+                    else { try { _diagP1Pos = ownerPos; } catch { } }
+                }
+                catch { }
+            }
+            catch { }
+        }
+
+        private void ApplyTrailIsolation()
+        {
+            // Owner-only ribbon: this camera's map shows just its owner's trail.
+            // Never Clear() — toggling enabled preserves the trail history.
+            try
+            {
+                try { _hasTrailSaved = false; _savedTrailP1 = null; _savedTrailP2 = null; } catch { }
+                TrailRenderer t1 = null;
+                TrailRenderer t2 = null;
+                try { P2MinimapManager.GetOwnerTrails(out t1, out t2); } catch { t1 = null; t2 = null; }
+                try
+                {
+                    try { _savedTrailP1 = t1; } catch { }
+                    try { _savedTrailP2 = t2; } catch { }
+                    try { _savedTrailP1On = true; } catch { }
+                    try { _savedTrailP2On = true; } catch { }
+                    try { if (!ReferenceEquals(t1, null)) _savedTrailP1On = t1.enabled; } catch { }
+                    try { if (!ReferenceEquals(t2, null)) _savedTrailP2On = t2.enabled; } catch { }
+                    try { _hasTrailSaved = true; } catch { }
+                }
+                catch { try { _hasTrailSaved = false; } catch { } }
+                try { if (!ReferenceEquals(t1, null)) t1.enabled = !isP2; } catch { }
+                try { if (!ReferenceEquals(t2, null)) t2.enabled = isP2; } catch { }
+            }
+            catch { }
+        }
+
+        private void RestoreTrailIsolation()
+        {
+            try
+            {
+                if (!_hasTrailSaved) return;
+                try { _hasTrailSaved = false; } catch { }
+                try { if (!ReferenceEquals(_savedTrailP1, null)) _savedTrailP1.enabled = _savedTrailP1On; } catch { }
+                try { if (!ReferenceEquals(_savedTrailP2, null)) _savedTrailP2.enabled = _savedTrailP2On; } catch { }
+                try { _savedTrailP1 = null; _savedTrailP2 = null; } catch { }
             }
             catch { }
         }
