@@ -121,6 +121,39 @@ namespace YonderMultiplayerMod.Core
                 try { ReanchorVanillaForP1(); } catch { }
                 try { EnsureP1Swap(); } catch { }
                 try { TickP2HUD(); } catch { }
+                try { SyncP2SelectedQuest(); } catch { }
+            }
+            catch { }
+        }
+
+        private static void SyncP2SelectedQuest()
+        {
+            // Shared quest log, shared selection: P2.selectedQuest is only a
+            // snapshot from join time (ShareQuestLog). Whenever P1 (re)tracks
+            // through its own journal while P2 is around, P2's copy goes stale
+            // and the P2 badge diverges (pointer shown while P1 hides it).
+            // Opening the map re-syncs, which is why it "fixes itself".
+            // Steady-state sync P1->P2 here; never during a P2 menu/compass
+            // session (menu writes on the owner mid-session, flushed to P1 at
+            // close by the existing write-back).
+            try
+            {
+                if (!PlayerRegistry.IsP2Active) return;
+                try { if (P2MapPatch.IsMapSessionAlive()) return; } catch { }
+                try { if (P2CompassPatch.IsCompassActive()) return; } catch { }
+                PlayerController p1 = null;
+                PlayerController p2 = null;
+                try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+                try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                if (ReferenceEquals(p1, null) || ReferenceEquals(p2, null)) return;
+                if (ReferenceEquals(p1, p2)) return;
+                Quest want = null;
+                Quest cur = null;
+                try { want = p1.selectedQuest; } catch { return; }
+                try { cur = p2.selectedQuest; } catch { return; }
+                if (ReferenceEquals(want, cur)) return;
+                try { p2.selectedQuest = want; } catch { return; }
+                try { Debug.Log("[YonderMultiplayerMod] P2 selectedQuest synced to P1"); } catch { }
             }
             catch { }
         }
