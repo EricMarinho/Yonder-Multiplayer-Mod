@@ -1251,8 +1251,13 @@ namespace YonderMultiplayerMod.Core
                         Vector3 lookAt;
                         try
                         {
-                            Vector3 pp = ptr.position;
-                            lookAt = pp - camFwd;
+                            // Per-camera billboard from the fresh per-owner dest,
+                            // not the stale ptr.position (other owner's dest when
+                            // this camera renders second). Vanilla single-camera
+                            // gets away with the stale read; dual-camera does not.
+                            // dest is valid in both spaces here (parent identity),
+                            // same as the localPosition = dest writes below.
+                            lookAt = dest - camFwd;
                         }
                         catch { lookAt = dest; }
                         try
