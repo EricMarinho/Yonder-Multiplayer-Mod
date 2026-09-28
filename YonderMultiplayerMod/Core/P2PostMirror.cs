@@ -117,11 +117,12 @@ namespace YonderMultiplayerMod.Core
                     }
                     catch { }
 
-                    // bloom/fog clones — HBAO permanece off, GI nao clonado (singleton screen-size RT)
+                    // bloom/fog clones + HBAO per-camera quando permitido (melhor visual separado); GI singleton permanece compartilhado
                     try { ClonePPJDoF(p1cam, p2cam, p2go); } catch (Exception ex) { try { Debug.Log(string.Format("[YonderMultiplayerMod] ClonePPJDoF falhou {0}:{1}", ex.GetType().Name, ex.Message)); } catch { } }
                     try { ClonePPPostLighting(p1cam, p2cam, p2go); } catch (Exception ex) { try { Debug.Log(string.Format("[YonderMultiplayerMod] ClonePPPostLighting falhou {0}:{1}", ex.GetType().Name, ex.Message)); } catch { } }
 
-                    if (!allowHBAO) { try { DisableHBAOOnP2(p2cam, p2go); } catch { } }
+                    if (allowHBAO) { try { CloneHBAO(p1cam, p2cam, p2go); } catch (Exception ex2) { try { Debug.Log(string.Format("[YonderMultiplayerMod] CloneHBAO falhou {0}:{1}", ex2.GetType().Name, ex2.Message)); } catch { } } }
+                    else { try { DisableHBAOOnP2(p2cam, p2go); } catch { } }
 
                     try { EnsureDepthMode(p2cam, p2go); } catch { }
                     try { Debug.Log("[YonderMultiplayerMod] P2PostMirror applied bloom+fog HBAO=" + allowHBAO.ToString()); } catch { }
@@ -1082,6 +1083,103 @@ namespace YonderMultiplayerMod.Core
                 catch { }
             }
             catch { }
+        }
+
+        private static void CloneHBAO(Camera p1cam, Camera p2cam, GameObject p2go)
+        {
+            try
+            {
+                if (ReferenceEquals(p1cam, null) || ReferenceEquals(p2cam, null) || ReferenceEquals(p2go, null)) return;
+                Type t = FindType("HBAO");
+                if (ReferenceEquals(t, null)) { try { Debug.Log("[YonderMultiplayerMod] CloneHBAO type not found"); } catch { } return; }
+                Component src = null;
+                try { src = GetComponentByType(p1cam, t); } catch { src = null; }
+                if (ReferenceEquals(src, null))
+                {
+                    try { src = p1cam.gameObject.GetComponent(t) as Component; } catch { src = null; }
+                }
+                if (ReferenceEquals(src, null))
+                {
+                    try { Debug.Log("[YonderMultiplayerMod] CloneHBAO src null on p1cam (HBAO off no P1, nada a clonar)"); } catch { }
+                    return;
+                }
+                Component existing = null;
+                try { existing = p2go.GetComponent(t) as Component; } catch { existing = null; }
+                if (!ReferenceEquals(existing, null))
+                {
+                    try { Behaviour b0 = existing as Behaviour; if (!ReferenceEquals(b0, null)) b0.enabled = true; } catch { }
+                    return;
+                }
+                object savedInstance = null;
+                FieldInfo fInst = null;
+                try
+                {
+                    fInst = t.GetField("instance", BindingFlags.Public | BindingFlags.Static);
+                    if (!ReferenceEquals(fInst, null)) savedInstance = fInst.GetValue(null);
+                }
+                catch { savedInstance = null; fInst = null; }
+                Component added = null;
+                try
+                {
+                    MethodInfo addMi = typeof(GameObject).GetMethod("AddComponent", new Type[] { typeof(Type) });
+                    if (!ReferenceEquals(addMi, null)) added = addMi.Invoke(p2go, new object[] { t }) as Component;
+                    else added = p2go.AddComponent(t) as Component;
+                }
+                catch { try { added = p2go.AddComponent(t) as Component; } catch { added = null; } }
+                try
+                {
+                    if (!ReferenceEquals(fInst, null) && !ReferenceEquals(savedInstance, null)) fInst.SetValue(null, savedInstance);
+                }
+                catch { }
+                if (ReferenceEquals(added, null))
+                {
+                    try { Debug.Log("[YonderMultiplayerMod] CloneHBAO AddComponent failed"); } catch { }
+                    return;
+                }
+                // Copia settings (structs via props) — runtime (_hbaoMaterial/cmdBuffer/noise) recria no OnEnable/SetupRender do P2.
+                try
+                {
+                    string[] props = new string[] { "generalSettings", "aoSettings", "colorBleedingSettings", "blurSettings" };
+                    for (int i = 0; i < props.Length; i++)
+                    {
+                        try
+                        {
+                            PropertyInfo ps = t.GetProperty(props[i], BindingFlags.Public | BindingFlags.Instance);
+                            if (ReferenceEquals(ps, null)) continue;
+                            if (!ps.CanRead || !ps.CanWrite) continue;
+                            object v = null;
+                            try { v = ps.GetValue(src, null); } catch { v = null; }
+                            if (ReferenceEquals(v, null)) continue;
+                            try { ps.SetValue(added, v, null); } catch { }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+                try
+                {
+                    FieldInfo fShader = t.GetField("hbaoShader", BindingFlags.Public | BindingFlags.Instance);
+                    if (!ReferenceEquals(fShader, null))
+                    {
+                        object sv = null;
+                        try { sv = fShader.GetValue(src); } catch { sv = null; }
+                        try { fShader.SetValue(added, sv); } catch { }
+                    }
+                }
+                catch { }
+                try
+                {
+                    Behaviour b = added as Behaviour;
+                    if (!ReferenceEquals(b, null)) b.enabled = true;
+                }
+                catch { }
+                try { p2cam.depthTextureMode |= DepthTextureMode.Depth; } catch { }
+                try { Debug.Log("[YonderMultiplayerMod] CloneHBAO added to p2 (AO per-camera)"); } catch { }
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] CloneHBAO ex {0}:{1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
         }
 
         private static void EnsureDepthMode(Camera cam, GameObject go)
