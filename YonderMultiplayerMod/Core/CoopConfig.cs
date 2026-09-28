@@ -44,20 +44,20 @@ namespace YonderMultiplayerMod.Core
         /// <summary>Se true, clona PP_JDoF bloom/exposure + PP_PostLighting fog para P2 (RTX 4060 ~2x blit). Mantem HBAO off e GlobalUI como dono da UI (DrawWithCB suprimido). Default true para testar.</summary>
         public static bool P2FullBloomFog = true;
 
-        /// <summary>Sensibilidade da orbita da camera P2 (graus por segundo por unidade de eixo).
-        /// Vanilla cadeia: 1.5*8*86*33*0.8 ~= 27244 de ganho bruto (rotateSumRate 0.8 * rotateMaxRateX 86 * 33fps * 1.5 * 8 do Input),
-        /// com dt 1/33 resulta ~825°/s bruto mas com dampen 6.5 + clamp resulta ~400°/s percebido; P2 usa base 30 * ganho x8 = 240°/s
-        /// com dampen dt*6.5 espelhando vanilla (damp 6.5) para controle fino; 360° em ~1.5s de stick (antes 1440°/s pião com base 180).</summary>
-        public static float P2CamSens = 30f;
+        /// <summary>Multiplicador da cadeia orbital da camera P2 sobre o vanilla (1.0 = vanilla exato:
+        /// InputController.PlayerInput_Movement x8 quando non-smooth + CameraController.EvaluateOrbitCamera
+        /// com rotateSumRate 0.8, rotateMaxRateX 86 / Y 120, dampenRotate 6.5, CurveInOut e num2 polar).
+        /// Valores legados &gt;5 (ex. default antigo 30) sao normalizados /30 no SplitScreen para preservar a sensacao anterior.</summary>
+        public static float P2CamSens = 1f;
 
         /// <summary>Se true, inverte eixo Y da orbita da camera P2.</summary>
         public static bool P2CamInvertY = false;
 
-        /// <summary>Pitch minimo da camera P2 (clamp ±80).</summary>
-        public static float P2CamMinPitch = -80f;
+        /// <summary>Pitch minimo da camera P2 (vanilla clampa ±90).</summary>
+        public static float P2CamMinPitch = -90f;
 
-        /// <summary>Pitch maximo da camera P2 (clamp ±80).</summary>
-        public static float P2CamMaxPitch = 80f;
+        /// <summary>Pitch maximo da camera P2 (vanilla clampa ±90).</summary>
+        public static float P2CamMaxPitch = 90f;
 
         /// <summary>Se true, LOD conservador considera P1 e P2 (uniao minima) — evita baixa resolucao do P2 longe do P1. Default true.</summary>
         public static bool P2ConservativeLOD = true;
