@@ -610,6 +610,90 @@ namespace YonderMultiplayerMod.Core
             try { if (!ReferenceEquals(_p2ContextTipAlt, null)) _p2ContextTipAlt.TransitionOut(); } catch { }
         }
 
+        // Split-start handoff: vanilla HUD holds P1's pre-split prompt in shared
+        // contextTipType/contextText. Once split begins every SetContextTipText is
+        // routed to per-player clones, so the stale vanilla state would be re-shown
+        // forever by UpdateContextTipAnims (blink vs. RepositionP1ContextForSplit).
+        // Snapshot it into the P1 clone, then clear vanilla so the shared tip stays hidden.
+        public void EnterSplitContextState()
+        {
+            try
+            {
+                UIMenu_InGameHUD hud = null;
+                try { hud = GameController.instance.menuInGameHUD; } catch { hud = null; }
+                if (ReferenceEquals(hud, null)) return;
+                Type ht = typeof(UIMenu_InGameHUD);
+                UIMenu_InGameHUD.EContextTipType vType = UIMenu_InGameHUD.EContextTipType.NONE;
+                UIMenu_InGameHUD.EContextTipType vAltType = UIMenu_InGameHUD.EContextTipType.NONE;
+                string vText = null;
+                string vAltText = null;
+                try
+                {
+                    FieldInfo f = ht.GetField("contextTipType", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null)) vType = (UIMenu_InGameHUD.EContextTipType)f.GetValue(hud);
+                }
+                catch { }
+                try
+                {
+                    FieldInfo f = ht.GetField("contextTipAlternativeType", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null)) vAltType = (UIMenu_InGameHUD.EContextTipType)f.GetValue(hud);
+                }
+                catch { }
+                try
+                {
+                    FieldInfo f = ht.GetField("contextText", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null)) vText = f.GetValue(hud) as string;
+                }
+                catch { }
+                try
+                {
+                    FieldInfo f = ht.GetField("contextTextAlternative", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null)) vAltText = f.GetValue(hud) as string;
+                }
+                catch { }
+                // Seed P1 clone so P1's prompt survives the handoff without a 1-frame gap.
+                try { SetP1ContextTip(vType, vAltType, vText, vAltText); } catch { }
+                // Clear vanilla stored state so UpdateContextTipAnims has nothing to resurrect.
+                try
+                {
+                    FieldInfo f = ht.GetField("contextTipType", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null)) f.SetValue(hud, UIMenu_InGameHUD.EContextTipType.NONE);
+                }
+                catch { }
+                try
+                {
+                    FieldInfo f = ht.GetField("contextTipAlternativeType", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null)) f.SetValue(hud, UIMenu_InGameHUD.EContextTipType.NONE);
+                }
+                catch { }
+                try
+                {
+                    FieldInfo f = ht.GetField("contextText", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null)) f.SetValue(hud, string.Empty);
+                }
+                catch { }
+                try
+                {
+                    FieldInfo f = ht.GetField("contextTextAlternative", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null)) f.SetValue(hud, string.Empty);
+                }
+                catch { }
+                try
+                {
+                    FieldInfo f1 = ht.GetField("contextTipText", BindingFlags.NonPublic | BindingFlags.Instance);
+                    FieldInfo f2 = ht.GetField("contextTipTextAlternative", BindingFlags.NonPublic | BindingFlags.Instance);
+                    UIElement_InputPrompt t1 = null;
+                    UIElement_InputPrompt t2 = null;
+                    try { if (!ReferenceEquals(f1, null)) t1 = f1.GetValue(hud) as UIElement_InputPrompt; } catch { }
+                    try { if (!ReferenceEquals(f2, null)) t2 = f2.GetValue(hud) as UIElement_InputPrompt; } catch { }
+                    try { if (!ReferenceEquals(t1, null) && t1.IsVisible()) t1.TransitionOut(); } catch { }
+                    try { if (!ReferenceEquals(t2, null) && t2.IsVisible()) t2.TransitionOut(); } catch { }
+                }
+                catch { }
+            }
+            catch { }
+        }
+
         private void Update()
         {
             try
@@ -914,6 +998,26 @@ namespace YonderMultiplayerMod.Core
                 if (isP1) { try { mgr.SetP1ContextTip(type, alternativeType, text, textAlternative); } catch { } return false; }
                 // when split and cur is null (e.g., fishing event not via UpdateInteractionTarget), keep vanilla hidden to avoid single global tip at wrong viewport
                 return false;
+            }
+            catch { return true; }
+        }
+    }
+
+    // While split, the shared vanilla tip is hidden by design (per-player clones are
+    // authoritative). Without this, UpdateContextTipAnims resurrects the stale
+    // pre-split contextTipType every frame, fighting RepositionP1ContextForSplit's
+    // TransitionOut -> constant enable/disable blink ("Press X to fish", "Talk...").
+    [HarmonyPatch(typeof(UIMenu_InGameHUD), "UpdateContextTipAnims")]
+    internal static class Patch_UIMenuInGameHUD_UpdateContextTipAnims_Split
+    {
+        static bool Prefix()
+        {
+            try
+            {
+                bool isSplit = false;
+                try { isSplit = PlayerRegistry.IsP2Active && !SplitScreen.IsCinematicNow(); } catch { isSplit = false; }
+                if (isSplit) return false;
+                return true;
             }
             catch { return true; }
         }

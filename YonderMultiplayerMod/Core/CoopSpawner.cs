@@ -235,8 +235,16 @@ namespace YonderMultiplayerMod.Core
                 // contrato: SetP2 + RegisterP2 IMEDIATAMENTE antes de SetActive(true) para guard persist cobrir Actor.Start no próximo frame; pending clear tardio permanece
                 try { PlayerRegistry.SetP2(p2); } catch { }
                 try { P2InputGuard.RegisterP2(p2); } catch { }
+                // Split-start HUD handoff: snapshot P1's live prompt into the P1 clone and
+                // clear stale vanilla state, else the shared tip blinks forever
+                // (UpdateContextTipAnims vs RepositionP1ContextForSplit).
+                try { P2WorldIconManager.EnsureCreated(); } catch { }
+                try { P2WorldIconManager mgr = P2WorldIconManager.Instance; if (!ReferenceEquals(mgr, null)) mgr.EnterSplitContextState(); } catch { }
 
                 try { cloneGO.SetActive(true); } catch { }
+                // Refresh both players from live proximity so each clone tip is authoritative.
+                try { p2.UpdateInteractionTarget(); } catch { }
+                try { if (!ReferenceEquals(p1, null)) p1.UpdateInteractionTarget(); } catch { }
 
                 // FIX: garante UpdateController registration e bToggleTicking (static kinematic se P2 nao ticka)
                 try
@@ -1314,6 +1322,17 @@ namespace YonderMultiplayerMod.Core
                         try { if (!ReferenceEquals(anim[StringLibrary.Fishing_ReelingLeft], null)) anim[StringLibrary.Fishing_ReelingLeft].layer = 3; } catch { }
                         try { if (!ReferenceEquals(anim[StringLibrary.Fishing_ReelingRight], null)) anim[StringLibrary.Fishing_ReelingRight].layer = 3; } catch { }
                         try { FieldInfo fBInter = p2.GetType().GetField("bInteraction", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); if (!ReferenceEquals(fBInter, null)) fBInter.SetValue(p2, false); } catch { }
+                        // Spawn hygiene: Instantiate copies P1's live interaction state into P2
+                        // (targetActor, prompt type, shared WorldIcon refs). If P1 had a prompt
+                        // ("Press X to fish", "Talk...") P2 is born holding it and blinks/fights
+                        // P1 over the shared HUD pool. P2 recomputes its own target on next
+                        // UpdateInteractionTarget; P2 icons are driven by P2WorldIconManager.
+                        try { FieldInfo f = FindFieldUp(p2.GetType(), "targetActor"); if (!ReferenceEquals(f, null)) f.SetValue(p2, null); } catch { }
+                        try { FieldInfo f = FindFieldUp(p2.GetType(), "interactPromptType"); if (!ReferenceEquals(f, null)) f.SetValue(p2, UIMenu_InGameHUD.WorldIconType.NONE); } catch { }
+                        try { FieldInfo f = FindFieldUp(p2.GetType(), "playerInteractPromptRef"); if (!ReferenceEquals(f, null)) f.SetValue(p2, null); } catch { }
+                        try { FieldInfo f = FindFieldUp(p2.GetType(), "playerIconRef"); if (!ReferenceEquals(f, null)) f.SetValue(p2, null); } catch { }
+                        try { FieldInfo f = FindFieldUp(p2.GetType(), "iconType"); if (!ReferenceEquals(f, null)) f.SetValue(p2, UIMenu_InGameHUD.WorldIconType.NONE); } catch { }
+                        try { FieldInfo f = FindFieldUp(p2.GetType(), "bHideInteractionPromptIcons"); if (!ReferenceEquals(f, null)) f.SetValue(p2, false); } catch { }
                         // Step B vanilla-faithful: mirror P1's anim globals instead of hardcoding, then PlayIdle as P1 InitActor:579/3445
                         try
                         {
