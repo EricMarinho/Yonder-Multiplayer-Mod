@@ -18,8 +18,10 @@ namespace YonderMultiplayerMod.Core
     /// ONE shared state per tick (miniMapNorthT, quest pointer/mark/line, gMapPos
     /// shader anchor — always from P1), which both RTTs would inherit, making P2's
     /// map background scroll with P1. The swap re-applies those objects per camera
-    /// in OnPreRender from each camera's owner and restores the P1 baseline in
-    /// P2 OnPostRender, so main view / full map never see P2 values. The quest
+    /// in OnPreCull from each camera's owner and restores the P1 baseline in
+    /// OnPostRender, so main view / full map never see P2 values. Pre-cull (not
+    /// pre-render) is required: culling snapshots LineRenderer geometry, so a
+    /// position write in OnPreRender is too late to be visible. The quest
     /// mark spin is intentionally NOT replicated (vanilla tick owns the animation;
     /// replicating it per camera would multiply its speed).
     /// net35 Unity 5.6 CLR2 — try/catch + ReferenceEquals em tudo.
@@ -914,10 +916,12 @@ namespace YonderMultiplayerMod.Core
 
     /// <summary>
     /// Per-camera minimap anchor swap. Attached to the P1 minimap camera
-    /// (isP2=false) and the P2 clone (isP2=true). OnPreRender re-applies the
+    /// (isP2=false) and the P2 clone (isP2=true). OnPreCull re-applies the
     /// shared map state (north marker, quest pointer/mark/line, gMapPos) from
-    /// this camera's owner; P2 OnPostRender restores the P1 baseline so the
+    /// this camera's owner; OnPostRender restores the P1 baseline so the
     /// main view, full map and later systems never observe P2 values.
+    /// Pre-cull (not pre-render) is required: culling snapshots LineRenderer
+    /// geometry, so a position write in OnPreRender is too late to be visible.
     /// Math mirrors MapController.UpdateMapPos exactly, except the quest-mark
     /// spin (cumulative *= rotation — replicating it per camera would speed up
     /// the animation; the vanilla tick remains its sole driver).
@@ -962,7 +966,7 @@ namespace YonderMultiplayerMod.Core
         private static bool _diagLineActiveP2 = false;
         private static float _nextDiagTime = 0f;
 
-        private void OnPreRender()
+        private void OnPreCull()
         {
             try
             {
@@ -983,10 +987,10 @@ namespace YonderMultiplayerMod.Core
                     try { owner = PlayerController.instance; } catch { owner = null; }
                 }
                 if (ReferenceEquals(owner, null)) return;
-                // Symmetric save/restore on BOTH cameras: each pre saves whatever
-                // the vanilla tick (or the other camera) left, applies its owner,
-                // and its post restores. Steady state always equals tick state,
-                // independent of camera render order.
+                // Symmetric save/restore on BOTH cameras: each pre-cull saves
+                // whatever the vanilla tick (or the other camera) left, applies
+                // its owner, and its post-render restores. Steady state always
+                // equals tick state, independent of camera render order.
                 try { if (isP2) _diagPreP2++; else _diagPreP1++; } catch { }
                 try { SaveState(); } catch { }
                 try { ApplyForOwner(selfCam, owner); } catch { }
@@ -1168,6 +1172,9 @@ namespace YonderMultiplayerMod.Core
 
         private void ApplyForOwner(Camera selfCam, PlayerController owner)
         {
+            // North marker + quest pointer/mark/line + gMapPos per owner.
+            // Vanilla-identical math; the vanilla tick's P1 baseline is restored
+            // in OnPostRender.
             try
             {
                 Vector3 ownerPos;
