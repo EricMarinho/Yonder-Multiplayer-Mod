@@ -917,8 +917,8 @@ namespace YonderMultiplayerMod.Core
     /// <summary>
     /// Per-camera minimap anchor swap. Attached to the P1 minimap camera
     /// (isP2=false) and the P2 clone (isP2=true). OnPreCull re-applies the
-    /// shared map state (north marker, quest pointer/mark/line, gMapPos) from
-    /// this camera's owner; OnPostRender restores the P1 baseline so the
+    /// shared map state (north marker, quest pointer/mark/line, gMapPos,
+    /// bLookAtCamDir icon billboards) from this camera's owner; OnPostRender restores the P1 baseline so the
     /// main view, full map and later systems never observe P2 values.
     /// Pre-cull (not pre-render) is required: culling snapshots LineRenderer
     /// geometry, so a position write in OnPreRender is too late to be visible.
@@ -953,6 +953,22 @@ namespace YonderMultiplayerMod.Core
         private TrailRenderer _savedTrailP2 = null;
         private bool _savedTrailP1On = true;
         private bool _savedTrailP2On = true;
+
+        // Per-camera icon billboards: MapLocation.DoRotations(bLookAtCamDir)
+        // squares each icon plane to the single vanilla CurrentMapCamera (P1),
+        // so the P2 minimap cam (different yaw) sees them obliquely = rotated.
+        // Same symmetric save/set/restore pattern: re-aim to selfCam in
+        // OnPreCull (vanilla-identical LookAt math), restore in OnPostRender.
+        // PLAYER arrows (bLockToParentRotation) excluded by the cache filter.
+        private static FieldInfo _iconObjField = null;
+        private static FieldInfo _lookAtField = null;
+        private static MapLocation[] _cachedLookAtLocs = null;
+        private static float _nextIconResolve = 0f;
+        private const int MaxIconSwap = 64;
+        private const float IconSwapRange = 300f;
+        private MapLocation[] _savedIconLocs = new MapLocation[64];
+        private Quaternion[] _savedIconRots = new Quaternion[64];
+        private int _savedIconCount = 0;
 
         // Render diagnostics (static: shared across both camera instances).
         private static int _diagPreP1 = 0;
@@ -995,6 +1011,7 @@ namespace YonderMultiplayerMod.Core
                 try { SaveState(); } catch { }
                 try { ApplyForOwner(selfCam, owner); } catch { }
                 try { ApplyTrailIsolation(); } catch { }
+                try { SaveAndApplyIconBillboards(selfCam, owner); } catch { }
                 try { DiagTick(); } catch { }
             }
             catch { }
@@ -1005,6 +1022,7 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 try { if (isP2) _diagPostP2++; else _diagPostP1++; } catch { }
+                try { RestoreIconBillboards(); } catch { }
                 if (_hasSaved)
                 {
                     try { RestoreState(); } catch { }
@@ -1343,6 +1361,160 @@ namespace YonderMultiplayerMod.Core
                 try { _savedTrailP1 = null; _savedTrailP2 = null; } catch { }
             }
             catch { }
+        }
+
+        private static void ResolveLookAtCache()
+        {
+            try
+            {
+                float now = 0f;
+                try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
+                try
+                {
+                    if (!ReferenceEquals(_cachedLookAtLocs, null) && now < _nextIconResolve) return;
+                }
+                catch { }
+                try { _nextIconResolve = now + 2f; } catch { }
+                try
+                {
+                    if (ReferenceEquals(_iconObjField, null))
+                    {
+                        try { _iconObjField = typeof(MapLocation).GetField("iconObj", BindingFlags.NonPublic | BindingFlags.Instance); } catch { _iconObjField = null; }
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (ReferenceEquals(_lookAtField, null))
+                    {
+                        try { _lookAtField = typeof(MapLocation).GetField("bLookAtCamDir", BindingFlags.NonPublic | BindingFlags.Instance); } catch { _lookAtField = null; }
+                    }
+                }
+                catch { }
+                if (ReferenceEquals(_iconObjField, null)) return;
+                if (ReferenceEquals(_lookAtField, null)) return;
+                MapLocation[] all = null;
+                try { all = UnityEngine.Object.FindObjectsOfType(typeof(MapLocation)) as MapLocation[]; } catch { all = null; }
+                if (ReferenceEquals(all, null)) return;
+                MapLocation[] filtered = new MapLocation[512];
+                int count = 0;
+                for (int i = 0; i < all.Length; i++)
+                {
+                    try
+                    {
+                        if (count >= 512) break;
+                        MapLocation ml = null;
+                        try { ml = all[i]; } catch { continue; }
+                        if (ReferenceEquals(ml, null)) continue;
+                        bool look = false;
+                        try { look = (bool)_lookAtField.GetValue(ml); } catch { continue; }
+                        if (!look) continue;
+                        try { filtered[count] = ml; count++; } catch { }
+                    }
+                    catch { }
+                }
+                MapLocation[] trimmed = null;
+                try
+                {
+                    trimmed = new MapLocation[count];
+                    for (int j = 0; j < count; j++)
+                    {
+                        try { trimmed[j] = filtered[j]; } catch { }
+                    }
+                }
+                catch { trimmed = null; }
+                try { _cachedLookAtLocs = trimmed; } catch { }
+            }
+            catch { }
+        }
+
+        private void SaveAndApplyIconBillboards(Camera selfCam, PlayerController owner)
+        {
+            // Vanilla-identical re-aim per camera; restored in OnPostRender.
+            try
+            {
+                try { _savedIconCount = 0; } catch { }
+                if (ReferenceEquals(selfCam, null)) return;
+                if (ReferenceEquals(owner, null)) return;
+                try { ResolveLookAtCache(); } catch { }
+                if (ReferenceEquals(_cachedLookAtLocs, null)) return;
+                if (ReferenceEquals(_iconObjField, null)) return;
+                Vector3 ownerPos;
+                try { ownerPos = owner.transform.position; } catch { return; }
+                ownerPos.y = 0f;
+                Vector3 camFwd;
+                try { camFwd = selfCam.transform.forward; } catch { return; }
+                try { camFwd.Normalize(); } catch { }
+                float rangeSqr = IconSwapRange * IconSwapRange;
+                for (int i = 0; i < _cachedLookAtLocs.Length; i++)
+                {
+                    try
+                    {
+                        if (_savedIconCount >= MaxIconSwap) break;
+                        MapLocation ml = null;
+                        try { ml = _cachedLookAtLocs[i]; } catch { continue; }
+                        if (ReferenceEquals(ml, null)) continue;
+                        GameObject iconObj = null;
+                        try { iconObj = _iconObjField.GetValue(ml) as GameObject; } catch { continue; }
+                        if (ReferenceEquals(iconObj, null)) continue;
+                        Transform t = null;
+                        try { t = iconObj.transform; } catch { continue; }
+                        if (ReferenceEquals(t, null)) continue;
+                        Vector3 ip;
+                        try { ip = t.position; } catch { continue; }
+                        try
+                        {
+                            float dx = ip.x - ownerPos.x;
+                            float dz = ip.z - ownerPos.z;
+                            if (dx * dx + dz * dz > rangeSqr) continue;
+                        }
+                        catch { continue; }
+                        try { _savedIconLocs[_savedIconCount] = ml; } catch { continue; }
+                        try { _savedIconRots[_savedIconCount] = t.rotation; } catch { continue; }
+                        try { _savedIconCount++; } catch { }
+                        // Mirror MapLocation.DoRotations bLookAtCamDir branch.
+                        try
+                        {
+                            Vector3 target = ip - camFwd;
+                            t.LookAt(target, Vector3.up);
+                        }
+                        catch { }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        private void RestoreIconBillboards()
+        {
+            try
+            {
+                for (int i = 0; i < _savedIconCount; i++)
+                {
+                    try
+                    {
+                        MapLocation ml = null;
+                        try { ml = _savedIconLocs[i]; } catch { continue; }
+                        if (ReferenceEquals(ml, null)) continue;
+                        GameObject iconObj = null;
+                        try { iconObj = _iconObjField.GetValue(ml) as GameObject; } catch { continue; }
+                        if (ReferenceEquals(iconObj, null)) continue;
+                        try { iconObj.transform.rotation = _savedIconRots[i]; } catch { }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            try
+            {
+                for (int i = 0; i < _savedIconCount; i++)
+                {
+                    try { _savedIconLocs[i] = null; } catch { }
+                }
+            }
+            catch { }
+            try { _savedIconCount = 0; } catch { }
         }
     }
 }
