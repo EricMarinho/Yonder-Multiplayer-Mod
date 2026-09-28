@@ -416,23 +416,21 @@ namespace YonderMultiplayerMod.Core
                 try { P2ToolSync.Tick(); } catch { }
                 bool isSplit = false;
                 try { isSplit = PlayerRegistry.IsP2Active && !SplitScreen.IsCinematicNow(); } catch { isSplit = false; }
-                UIMenu_InGameHUD hud = null;
-                try { hud = GameController.instance.menuInGameHUD; } catch { hud = null; }
-                bool hudActive = false;
-                try { hudActive = !ReferenceEquals(hud, null) && hud.IsMenuActive(); } catch { hudActive = false; }
-                if (!hudActive)
+                // Split-clone UI belongs to no menu, so no menu ever hides it: without an
+                // explicit gate it renders on top of map / pause / inventory / main menu.
+                // Hide fully outside pure gameplay; always tick so TransitionOut can
+                // complete (IsVisible is state != INACTIVE, skipping TickMe freezes the
+                // elements mid-transition, visibly stuck over the next menu forever).
+                bool show = false;
+                try { show = isSplit && SplitHUDGate.ShouldShowSplitHUD(); } catch { show = false; }
+                if (!show)
                 {
-                    // ensure clones hidden when HUD not active
+                    if (!isSplit)
+                    {
+                        HideVanilla(false);
+                    }
                     try { TransitionOutSet(_p1); } catch { }
                     try { TransitionOutSet(_p2); } catch { }
-                    return;
-                }
-                if (!isSplit)
-                {
-                    HideVanilla(false);
-                    try { TransitionOutSet(_p1); } catch { }
-                    try { TransitionOutSet(_p2); } catch { }
-                    // tick vanilla is handled by MenuTick, but clones still need tick if visible
                     try { TickSet(_p1); } catch { }
                     try { TickSet(_p2); } catch { }
                     return;

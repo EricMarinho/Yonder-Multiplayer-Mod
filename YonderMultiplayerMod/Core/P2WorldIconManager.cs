@@ -700,13 +700,36 @@ namespace YonderMultiplayerMod.Core
             {
                 bool isSplit = false;
                 try { isSplit = PlayerRegistry.IsP2Active && !SplitScreen.IsCinematicNow(); } catch { isSplit = false; }
-                try { RepositionP1ContextForSplit(isSplit); } catch { }
-                if (!isSplit)
+                // Same always-on-top class as the tool clones: context tips and marker
+                // sprites belong to no menu, so hide them fully outside pure gameplay.
+                // Always tick the tips so TransitionOut completes (skipping TickMe
+                // freezes them mid-transition, visibly stuck over the next menu).
+                bool show = false;
+                try { show = isSplit && SplitHUDGate.ShouldShowSplitHUD(); } catch { show = false; }
+                try { RepositionP1ContextForSplit(show); } catch { }
+                if (!show)
                 {
                     try { if (!ReferenceEquals(_p1ContextTip, null) && _p1ContextTip.IsVisible()) _p1ContextTip.TransitionOut(); } catch { }
                     try { if (!ReferenceEquals(_p1ContextTipAlt, null) && _p1ContextTipAlt.IsVisible()) _p1ContextTipAlt.TransitionOut(); } catch { }
                     try { if (!ReferenceEquals(_p2ContextTip, null) && _p2ContextTip.IsVisible()) _p2ContextTip.TransitionOut(); } catch { }
                     try { if (!ReferenceEquals(_p2ContextTipAlt, null) && _p2ContextTipAlt.IsVisible()) _p2ContextTipAlt.TransitionOut(); } catch { }
+                    try { if (!ReferenceEquals(_p2PromptSprite, null) && !_p2PromptSprite.Hidden) _p2PromptSprite.Hide(); } catch { }
+                    try { if (!ReferenceEquals(_p2PlayerSprite, null) && !_p2PlayerSprite.Hidden) _p2PlayerSprite.Hide(); } catch { }
+                    try
+                    {
+                        if (!ReferenceEquals(_worldMarkerSprites, null))
+                        {
+                            foreach (var kv in _worldMarkerSprites)
+                            {
+                                try { if (!ReferenceEquals(kv.Value, null) && !kv.Value.Hidden) kv.Value.Hide(); } catch { }
+                            }
+                        }
+                    }
+                    catch { }
+                    try { if (!ReferenceEquals(_p1ContextTip, null)) _p1ContextTip.TickMe(); } catch { }
+                    try { if (!ReferenceEquals(_p1ContextTipAlt, null)) _p1ContextTipAlt.TickMe(); } catch { }
+                    try { if (!ReferenceEquals(_p2ContextTip, null)) _p2ContextTip.TickMe(); } catch { }
+                    try { if (!ReferenceEquals(_p2ContextTipAlt, null)) _p2ContextTipAlt.TickMe(); } catch { }
                     return;
                 }
                 Camera p2cam = null;

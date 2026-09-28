@@ -89,6 +89,7 @@
     <Compile Include="Core\P2InventoryPatch.cs" />
     <Compile Include="Core\P2JoinWatcher.cs" />
     <Compile Include="Core\PlayerRegistry.cs" />
+    <Compile Include="Core\SplitHUDGate.cs" />
     <Compile Include="Core\P2WeatherFix.cs" />
     <Compile Include="Core\P2FastTravelStatuePatch.cs" />
     <Compile Include="Core\P2FerryRidePatch.cs" />
