@@ -10,7 +10,8 @@ namespace YonderMultiplayerMod.Core
     /// P2 orbit espelhado de EvaluateOrbitCamera (LateTickP2): estado proprio _p2VertAngle/_p2RotQ/_p2LookAhead/_p2MoveAhead/_p2Dist,
     /// alvo p2pos+(0,1.5,0), look-ahead velP2*0.25 com Lerp(num*0.5), altura/FOV quadraticos (lookAt 1.8/2, mid defaultGameFoV live),
     /// CameraCollisionHandler atomico + clamp, FOV aplicado ANTES da colisao via ApplyFOV (Visual_FOV+0.5), LateTickP2 via Plugin.LateUpdate. Nunca escreve em CameraController.instance.
-    /// Input vanilla: x8 quando non-smooth (InputController), vel +=/= num*input*0.8, dampen /(1+num*6.5), CurveInOut, num2 polar,
+    /// Input vanilla (decompilado ilspycmd): PollWeight*flip*camSpeed(1.5), x8 quando non-smooth,
+    /// + acoplamento moveX*0.75*autoFollow(0.5)*2 via max; vel +=/= num*input*0.8, dampen /(1+num*6.5), CurveInOut, num2 polar,
     /// rotateMax 86/120, pitch clamp ±90; P2CamSens 1.0 = vanilla (legado >5 normalizado /30). OverrideRot (MoveTowardsAngle dt*0.0125)
     /// + OverridePos + Interp yaw via Slerp espelhados; pivot da VO (cached_OrigPos/OrigRot) somado FORA do lerp de colisao, igual rig.
     /// IsCinematicActive ampliado checando GetActiveCameraType()!=GAME_CAMERA via reflection; cinematic temporário usa HideP2Camera/ShowP2Camera preservando _p2yaw/_p2pitch/_p2Rig.
@@ -76,6 +77,10 @@ namespace YonderMultiplayerMod.Core
         private static Type s_icType = null;
         private static PropertyInfo s_icInstProp = null;
         private static MethodInfo s_icGetSmooth = null;
+        private static MethodInfo s_icGetCamSpeed = null;
+        private static MethodInfo s_icGetAutoFollow = null;
+        private static MethodInfo s_icGetFlipXW = null;
+        private static MethodInfo s_icGetFlipYW = null;
 
         private static FieldInfo s_ccRotQField = null;
         private static FieldInfo s_ccVertAngleField = null;
@@ -108,6 +113,12 @@ namespace YonderMultiplayerMod.Core
         private static float _p2RotateVelX = 0f;
         private static float _p2RotateVelY = 0f;
         private static float _p2ClampedVelX = 0f;
+        // vanilla parity: input smoothing espelhando Rewired Player.GetAxis("CameraX/Y") do P1.
+        // P2 le eixo bruto Joysticks[1] (LocalInputSource sem smoothing); P1 passa pelo Input Manager com
+        // deadzone/sensibilidade/smoothing. Sem este low-pass o stick cru entra 1:1 no vel -> snappy.
+        // Fator dt*12 ~= responsivo mas filtra jitter/quantizacao; reset em recenter/EnableSplit.
+        private static float _p2SmoothCamX = 0f;
+        private static float _p2SmoothCamY = 0f;
         private static Quaternion _p2PreRotQ = Quaternion.identity;
         private static Vector3 _p2PrevRootPos = Vector3.zero;
         private static bool _p2HasPrevRootPos = false;
@@ -402,6 +413,22 @@ namespace YonderMultiplayerMod.Core
                 {
                     try { s_icGetSmooth = s_icType.GetMethod("GetCameraSmoothMode", BindingFlags.Public | BindingFlags.Instance); } catch { s_icGetSmooth = null; }
                 }
+                if (ReferenceEquals(s_icGetCamSpeed, null))
+                {
+                    try { s_icGetCamSpeed = s_icType.GetMethod("GetCameraSpeed", BindingFlags.Public | BindingFlags.Instance); } catch { s_icGetCamSpeed = null; }
+                }
+                if (ReferenceEquals(s_icGetAutoFollow, null))
+                {
+                    try { s_icGetAutoFollow = s_icType.GetMethod("GetCameraAutoFollow", BindingFlags.Public | BindingFlags.Instance); } catch { s_icGetAutoFollow = null; }
+                }
+                if (ReferenceEquals(s_icGetFlipXW, null))
+                {
+                    try { s_icGetFlipXW = s_icType.GetMethod("GetFlipXAxisWeight", BindingFlags.Public | BindingFlags.Instance); } catch { s_icGetFlipXW = null; }
+                }
+                if (ReferenceEquals(s_icGetFlipYW, null))
+                {
+                    try { s_icGetFlipYW = s_icType.GetMethod("GetFlipYAxisWeight", BindingFlags.Public | BindingFlags.Instance); } catch { s_icGetFlipYW = null; }
+                }
             }
             catch { }
         }
@@ -420,6 +447,125 @@ namespace YonderMultiplayerMod.Core
             }
             catch { }
             return false;
+        }
+
+        // vanilla parity: InputController.instance.GetCameraSpeed() (default cameraSpeed 1 + 0.5 = 1.5),
+        // GetCameraAutoFollow() (default 0.5), GetFlipX/YAxisWeight() (default +1 com bFlip true).
+        // P2 aplicava camX direto sem estes — ganho e sinal divergiam do P1.
+        private static float GetInputCamSpeedP2()
+        {
+            try
+            {
+                EnsureIcCache();
+                if (ReferenceEquals(s_icType, null) || ReferenceEquals(s_icInstProp, null) || ReferenceEquals(s_icGetCamSpeed, null)) return 1.5f;
+                object inst = s_icInstProp.GetValue(null, null);
+                if (ReferenceEquals(inst, null)) return 1.5f;
+                object v = s_icGetCamSpeed.Invoke(inst, null);
+                if (v is float)
+                {
+                    float f = (float)v;
+                    if (f < 0.1f) f = 0.1f;
+                    if (f > 5f) f = 5f;
+                    return f;
+                }
+            }
+            catch { }
+            return 1.5f;
+        }
+
+        private static float GetInputAutoFollowP2()
+        {
+            try
+            {
+                EnsureIcCache();
+                if (ReferenceEquals(s_icType, null) || ReferenceEquals(s_icInstProp, null) || ReferenceEquals(s_icGetAutoFollow, null)) return 0.5f;
+                object inst = s_icInstProp.GetValue(null, null);
+                if (ReferenceEquals(inst, null)) return 0.5f;
+                object v = s_icGetAutoFollow.Invoke(inst, null);
+                if (v is float) return (float)v;
+            }
+            catch { }
+            return 0.5f;
+        }
+
+        private static void GetInputFlipWeightsP2(out float fx, out float fy)
+        {
+            fx = 1f;
+            fy = 1f;
+            try
+            {
+                EnsureIcCache();
+                if (ReferenceEquals(s_icType, null) || ReferenceEquals(s_icInstProp, null)) return;
+                object inst = s_icInstProp.GetValue(null, null);
+                if (ReferenceEquals(inst, null)) return;
+                try
+                {
+                    if (!ReferenceEquals(s_icGetFlipXW, null))
+                    {
+                        object vx = s_icGetFlipXW.Invoke(inst, null);
+                        if (vx is float) fx = (float)vx;
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (!ReferenceEquals(s_icGetFlipYW, null))
+                    {
+                        object vy = s_icGetFlipYW.Invoke(inst, null);
+                        if (vy is float) fy = (float)vy;
+                    }
+                }
+                catch { }
+            }
+            catch { }
+        }
+
+        // P1 probe para diag FASE1: currentCameraRotX/Y + rotateVelocityX/Y live do vanilla.
+        // Permite comparar P1 vs P2 no mesmo frame (mesmo stick sweep) e provar paridade.
+        private static void GetP1CamLiveProbe(out float rotX, out float rotY, out float velX, out float velY)
+        {
+            rotX = 0f;
+            rotY = 0f;
+            velX = 0f;
+            velY = 0f;
+            try
+            {
+                EnsureCcCache();
+                Type ccType = s_ccType;
+                if (ReferenceEquals(ccType, null))
+                {
+                    try { ccType = Type.GetType("CameraController, Assembly-CSharp"); s_ccType = ccType; } catch { ccType = null; }
+                }
+                if (ReferenceEquals(ccType, null)) return;
+                object inst = null;
+                try { inst = CameraController.instance; } catch { inst = null; }
+                if (ReferenceEquals(inst, null)) return;
+                try
+                {
+                    FieldInfo f = ccType.GetField("currentCameraRotX", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null)) { object v = f.GetValue(inst); if (v is float) rotX = (float)v; }
+                }
+                catch { }
+                try
+                {
+                    FieldInfo f = ccType.GetField("currentCameraRotY", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null)) { object v = f.GetValue(inst); if (v is float) rotY = (float)v; }
+                }
+                catch { }
+                try
+                {
+                    FieldInfo f = ccType.GetField("rotateVelocityX", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null)) { object v = f.GetValue(inst); if (v is float) velX = (float)v; }
+                }
+                catch { }
+                try
+                {
+                    FieldInfo f = ccType.GetField("rotateVelocityY", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!ReferenceEquals(f, null)) { object v = f.GetValue(inst); if (v is float) velY = (float)v; }
+                }
+                catch { }
+            }
+            catch { }
         }
 
         // vanilla parity: le campo float live do CameraController.instance com fallback (rotateSumRate 0.8, rotateMaxRateX 86, Y 120, dampenRotate 6.5, defaultGameFoV 65)
@@ -1331,6 +1477,7 @@ namespace YonderMultiplayerMod.Core
                     try { _p2LookAhead = Vector3.zero; smoothedLookAhead = Vector3.zero; } catch { }
                     try { _p2MoveAhead = Vector3.zero; smoothedMoveAhead = Vector3.zero; } catch { }
                     try { _p2RotateVelX = 0f; _p2RotateVelY = 0f; _p2ClampedVelX = 0f; _p2PreRotQ = _p2RotQ; } catch { }
+                    try { _p2SmoothCamX = 0f; _p2SmoothCamY = 0f; } catch { }
                     try
                     {
                         Vector3 gd = new Vector3(0f, 0f, -3f);
@@ -1367,7 +1514,7 @@ namespace YonderMultiplayerMod.Core
                 {
                     _p2yaw = 0f;
                     _p2pitch = 0f;
-                    try { _p2VertAngle = 0f; _p2RotQ = Quaternion.identity; _p2LookAhead = Vector3.zero; _p2MoveAhead = Vector3.zero; _p2Dist = -3f; smoothedLookAhead = Vector3.zero; smoothedMoveAhead = Vector3.zero; _p2RotateVelX = 0f; _p2RotateVelY = 0f; _p2ClampedVelX = 0f; _p2PreRotQ = Quaternion.identity; } catch { }
+                    try { _p2VertAngle = 0f; _p2RotQ = Quaternion.identity; _p2LookAhead = Vector3.zero; _p2MoveAhead = Vector3.zero; _p2Dist = -3f; smoothedLookAhead = Vector3.zero; smoothedMoveAhead = Vector3.zero; _p2RotateVelX = 0f; _p2RotateVelY = 0f; _p2ClampedVelX = 0f; _p2PreRotQ = Quaternion.identity; _p2SmoothCamX = 0f; _p2SmoothCamY = 0f; } catch { }
                 }
 
                 try { p1cam.targetTexture = null; } catch { }
@@ -1382,6 +1529,7 @@ namespace YonderMultiplayerMod.Core
                 try { InvalidatePivotCache(); } catch { }
                 try { _p2HasPrevRootPos = false; _p2PrevRootPos = Vector3.zero; } catch { }
                 try { _p2RotateVelX = 0f; _p2RotateVelY = 0f; _p2ClampedVelX = 0f; _p2PreRotQ = Quaternion.identity; } catch { }
+                try { _p2SmoothCamX = 0f; _p2SmoothCamY = 0f; } catch { }
                 try { _p2DefaultGameFoV = ReadCcLiveFloat("defaultGameFoV", 65f); } catch { _p2DefaultGameFoV = 65f; }
 
                 _p2camGO = new GameObject("CoopP2Camera");
@@ -2155,6 +2303,7 @@ namespace YonderMultiplayerMod.Core
                         _p2Dist = -3f;
                         try { _p2RotateVelX = 0f; } catch { }
                         try { _p2RotateVelY = 0f; } catch { }
+                        try { _p2SmoothCamX = 0f; _p2SmoothCamY = 0f; } catch { }
                         try { _p2ClampedVelX = 0f; _p2PreRotQ = _p2RotQ; } catch { }
                         try { UnityEngine.Debug.Log("p2cam recentered"); } catch { }
                     }
@@ -2204,8 +2353,9 @@ namespace YonderMultiplayerMod.Core
                         try { camX = Mathf.Clamp(camX, -1f, 1f); } catch { }
                         try { camY = Mathf.Clamp(camY, -1f, 1f); } catch { }
 
-                        // vanilla parity: cadeia InputController.PlayerInput_Movement (x8 quando non-smooth)
-                        // + CameraController.EvaluateOrbitCamera (vel, dampen, CurveInOut, num2, maxRates).
+                        // vanilla parity: cadeia InputController.PlayerInput_Movement (PollWeight*flip*camSpeed, x8 quando non-smooth,
+                        // + acoplamento moveX*0.75*autoFollow*2 via max) + CameraController.EvaluateOrbitCamera
+                        // (vel, dampen, CurveInOut, num2, maxRates). Decompilado de Assembly-CSharp via ilspycmd.
                         // P2CamSens 1.0 = vanilla; valores legados >5 (ex. 30) sao normalizados /30.
                         float sensGain = 1f;
                         try { sensGain = CoopConfig.P2CamSens; } catch { sensGain = 1f; }
@@ -2224,14 +2374,69 @@ namespace YonderMultiplayerMod.Core
                         float maxRateX = 86f;
                         float maxRateY = 120f;
                         float dampen = 6.5f;
+                        float camSpeed = 1.5f;
+                        float autoFollow = 0.5f;
+                        float flipX = 1f;
+                        float flipY = 1f;
                         try { smoothMode = GetCameraSmoothModeP2(); } catch { smoothMode = false; }
                         try { sumRate = ReadCcLiveFloat("rotateSumRate", 0.8f); } catch { sumRate = 0.8f; }
                         try { maxRateX = ReadCcLiveFloat("rotateMaxRateX", 86f); } catch { maxRateX = 86f; }
                         try { maxRateY = ReadCcLiveFloat("rotateMaxRateY", 120f); } catch { maxRateY = 120f; }
                         try { dampen = ReadCcLiveFloat("dampenRotate", 6.5f); } catch { dampen = 6.5f; }
-                        float inX = camX * sensGain;
-                        float inY = camY * sensGain;
+                        try { camSpeed = GetInputCamSpeedP2(); } catch { camSpeed = 1.5f; }
+                        try { autoFollow = GetInputAutoFollowP2(); } catch { autoFollow = 0.5f; }
+                        try { GetInputFlipWeightsP2(out flipX, out flipY); } catch { flipX = 1f; flipY = 1f; }
+                        // Rewired-style deadzone com rescale: hard-cut antigo (0.19->0, 0.21->0.21) criava degrau = snap.
+                        // Vanilla/Rewired normaliza (v-sign*0.2)/0.8 para continuidade no centro.
+                        float rawX = camX;
+                        float rawY = camY;
+                        try
+                        {
+                            if (Mathf.Abs(rawX) < 0.2f) rawX = 0f;
+                            else
+                            {
+                                float s = 1f;
+                                try { if (rawX < 0f) s = -1f; } catch { s = 1f; }
+                                rawX = (Mathf.Abs(rawX) - 0.2f) / 0.8f * s;
+                            }
+                            if (Mathf.Abs(rawY) < 0.2f) rawY = 0f;
+                            else
+                            {
+                                float s = 1f;
+                                try { if (rawY < 0f) s = -1f; } catch { s = 1f; }
+                                rawY = (Mathf.Abs(rawY) - 0.2f) / 0.8f * s;
+                            }
+                            rawX = Mathf.Clamp(rawX, -1f, 1f);
+                            rawY = Mathf.Clamp(rawY, -1f, 1f);
+                        }
+                        catch { }
+                        // Input smoothing: P1 passa por Rewired Player.GetAxis com smoothing do Input Manager;
+                        // P2 lia eixo bruto. Low-pass framerate-independente remove jitter/quantizacao crua.
+                        try
+                        {
+                            float k = Mathf.Clamp01(dt * 12f);
+                            _p2SmoothCamX = Mathf.Lerp(_p2SmoothCamX, rawX, k);
+                            _p2SmoothCamY = Mathf.Lerp(_p2SmoothCamY, rawY, k);
+                            if (Mathf.Abs(rawX) < 0.001f && Mathf.Abs(_p2SmoothCamX) < 0.001f) _p2SmoothCamX = 0f;
+                            if (Mathf.Abs(rawY) < 0.001f && Mathf.Abs(_p2SmoothCamY) < 0.001f) _p2SmoothCamY = 0f;
+                        }
+                        catch { _p2SmoothCamX = rawX; _p2SmoothCamY = rawY; }
+                        float inX = _p2SmoothCamX * flipX * camSpeed * sensGain;
+                        float inY = _p2SmoothCamY * flipY * camSpeed * sensGain;
                         if (!smoothMode) { inX *= 8f; inY *= 8f; }
+                        // Acoplamento auto-follow do vanilla: num4 = moveX*0.75*autoFollow*2, num = signed-max(num4, inX).
+                        // Faz a camera derivar suave ao andar mesmo sem tocar o stick direito (parte do feel P1).
+                        try
+                        {
+                            float moveX = 0f;
+                            try { if (!ReferenceEquals(src, null)) moveX = src.MoveX(); } catch { moveX = 0f; }
+                            try { moveX = Mathf.Clamp(moveX, -1f, 1f); } catch { }
+                            float drift = moveX * 0.75f * autoFollow * 2f;
+                            if (inX > 0f) { try { inX = Mathf.Max(drift, inX); } catch { } }
+                            else if (inX < 0f) { try { inX = Mathf.Min(drift, inX); } catch { } }
+                            else { try { inX = drift; } catch { } }
+                        }
+                        catch { }
                         float invY = 1f;
                         if (invert) invY = -1f;
                         try
@@ -3298,7 +3503,19 @@ namespace YonderMultiplayerMod.Core
                             try { pivRotAng = Quaternion.Angle(Quaternion.identity, s_pivotRotOffset); } catch { pivRotAng = -1f; }
                             bool smoothDbg = false;
                             try { smoothDbg = GetCameraSmoothModeP2(); } catch { smoothDbg = false; }
-                            string diag2 = string.Format("FASE1 t={0:F3} P2 vert={1:F1} P1 vert~={2:F1}({3}) P1yaw~={4:F1} | P2 lookAtOff={5} heightOff={6} | followTarget={7} virtHead={8} desired={9} final={10} ratio={11:F3} actH={12:F2} dt={13:F4} | P1 rect={14} pix={15} asp={16} | P2 rect={17} pix={18} asp={19} | defOff={20} gameDist={21} fovBase={22:F1} finalFov={23:F1} | PARITY piv={24} pivRot={25:F2} root={26} rotPiv={27} | P1 distOff={28:F2} p1gameDist={29} p1defFoV={30:F1} rotQYaw={31:F1} | P2 vel=({32:F3},{33:F3}) smooth={34} skipColl={35} fovMid={36:F1}",
+                            float p1RotXDbg = 0f;
+                            float p1RotYDbg = 0f;
+                            float p1VelXDbg = 0f;
+                            float p1VelYDbg = 0f;
+                            float camSpdDbg = 1.5f;
+                            float autoFDbg = 0.5f;
+                            float flipXDbg = 1f;
+                            float flipYDbg = 1f;
+                            try { GetP1CamLiveProbe(out p1RotXDbg, out p1RotYDbg, out p1VelXDbg, out p1VelYDbg); } catch { }
+                            try { camSpdDbg = GetInputCamSpeedP2(); } catch { }
+                            try { autoFDbg = GetInputAutoFollowP2(); } catch { }
+                            try { GetInputFlipWeightsP2(out flipXDbg, out flipYDbg); } catch { }
+                            string diag2 = string.Format("FASE1 t={0:F3} P2 vert={1:F1} P1 vert~={2:F1}({3}) P1yaw~={4:F1} | P2 lookAtOff={5} heightOff={6} | followTarget={7} virtHead={8} desired={9} final={10} ratio={11:F3} actH={12:F2} dt={13:F4} | P1 rect={14} pix={15} asp={16} | P2 rect={17} pix={18} asp={19} | defOff={20} gameDist={21} fovBase={22:F1} finalFov={23:F1} | PARITY piv={24} pivRot={25:F2} root={26} rotPiv={27} | P1 distOff={28:F2} p1gameDist={29} p1defFoV={30:F1} rotQYaw={31:F1} | P2 vel=({32:F3},{33:F3}) smooth={34} skipColl={35} fovMid={36:F1} | CAM P1 rot=({37:F3},{38:F3}) vel=({39:F3},{40:F3}) spd={41:F2} auto={42:F2} flip=({43:F1},{44:F1}) P2sm=({45:F3},{46:F3})",
                                 tLog, _p2VertAngle, p1VertProbe, p1VertSrc, p1YawProbe,
                                 lookAtOffset.ToString(), heightOffset.ToString(),
                                 playerFollowTarget.ToString(), virtualHeadPos.ToString(), desiredPos.ToString(), finalPos.ToString(), ratio, actHDbg, dt,
@@ -3306,7 +3523,8 @@ namespace YonderMultiplayerMod.Core
                                 _defaultOffset.ToString(), gameCameraDist.ToString(), fovVal, finalFov,
                                 s_pivotOffset.ToString(), pivRotAng, rootPos.ToString(), rotatedPivot.ToString(),
                                 p1DistOff, p1GameDist.ToString(), p1DefFoV, p1RotQYaw,
-                                _p2RotateVelX, _p2RotateVelY, smoothDbg.ToString(), skipCollision.ToString(), _p2DefaultGameFoV);
+                                _p2RotateVelX, _p2RotateVelY, smoothDbg.ToString(), skipCollision.ToString(), _p2DefaultGameFoV,
+                                p1RotXDbg, p1RotYDbg, p1VelXDbg, p1VelYDbg, camSpdDbg, autoFDbg, flipXDbg, flipYDbg, _p2SmoothCamX, _p2SmoothCamY);
                             try { UnityEngine.Debug.Log(diag2); } catch { }
                         }
                         catch { }
