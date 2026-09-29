@@ -39,13 +39,16 @@ namespace YonderMultiplayerMod.Core
         public static bool P2PostMirrorCheap = true;
 
         /// <summary>Se true, permite copiar HBAO/PP_PostLighting/GIProxy CommandBuffers p1->p2. Default false — nunca copiar HBAO (custo ~igual, evita invalid pass com HBAO off).</summary>
-        public static bool P2PostMirrorHBAO = false;
+        public static bool P2PostMirrorHBAO = false; // Doesn't work, very bad
 
         /// <summary>Se true, clona PP_JDoF bloom/exposure + PP_PostLighting fog para P2 (RTX 4060 ~2x blit). Mantem HBAO off e GlobalUI como dono da UI (DrawWithCB suprimido). Default true para testar.</summary>
         public static bool P2FullBloomFog = true;
 
         /// <summary>INC1: exposicao independente por viewport. Salva/restaura _Prev* blur globals + singleton PP_JDoF.instance ao redor do render P2 e desvia TAA do P2 (usa blit direto). Default true — reverta para false se voltar o vazamento.</summary>
         public static bool P2ExposureIndependent = true;
+
+        /// <summary>INC-Ocean: recentra oceanRef/cloudCyl/skyDome por camera (vanilla centra tudo no P1). Save/push/restore ao redor do render P2 via P2GlobalFix. Default true.</summary>
+        public static bool P2OceanFollow = true;
 
         /// <summary>Multiplicador da cadeia orbital da camera P2 sobre o vanilla (1.0 = vanilla exato:
         /// InputController.PlayerInput_Movement x8 quando non-smooth + CameraController.EvaluateOrbitCamera

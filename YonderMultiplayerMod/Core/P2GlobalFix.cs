@@ -23,6 +23,32 @@ namespace YonderMultiplayerMod.Core
         private static bool _hasSnapshot = false;
         private static bool _snapshotKeywordsAO = true;
         private static bool _snapshotKeywordsGI = false;
+        // INC-Ocean: snapshot das posicoes P1 do oceano/skydome (vanilla centra tudo no activeCam = P1)
+        private static bool _hasOceanSnapshot = false;
+        private static Vector3 _oceanPos = Vector3.zero;
+        private static Vector3 _cloudPos = Vector3.zero;
+        private static Vector3 _domePos = Vector3.zero;
+        private static Vector3 _starsPos = Vector3.zero;
+        private static Vector3 _sunMoonPos = Vector3.zero;
+        private static Vector3 _oceanScale = Vector3.one;
+        private static Vector3 _domeScale = Vector3.one;
+        private static Type s_wfxType = null;
+        private static FieldInfo s_wfxOceanField = null;
+        private static FieldInfo s_wfxCloudField = null;
+        private static FieldInfo s_wfxDomeField = null;
+        private static FieldInfo s_wfxStarsField = null;
+        private static FieldInfo s_wfxSunMoonField = null;
+        private static FieldInfo s_wfxOceanYField = null;
+
+        internal static bool IsOceanEnabled()
+        {
+            try
+            {
+                if (!IsEnabled()) return false;
+                return CoopConfig.P2OceanFollow;
+            }
+            catch { return false; }
+        }
 
         internal static bool IsEnabled()
         {
@@ -92,6 +118,7 @@ namespace YonderMultiplayerMod.Core
             catch { }
             _hooked = false;
             _hasSnapshot = false;
+            _hasOceanSnapshot = false;
             _p1 = null;
             _p2 = null;
         }
@@ -137,6 +164,211 @@ namespace YonderMultiplayerMod.Core
             catch { }
         }
 
+        private static void EnsureOceanCache()
+        {
+            try
+            {
+                if (ReferenceEquals(s_wfxType, null))
+                {
+                    try { s_wfxType = Type.GetType("WorldFXController, Assembly-CSharp"); } catch { s_wfxType = null; }
+                    if (ReferenceEquals(s_wfxType, null))
+                    {
+                        try { s_wfxType = P2PostMirror.FindType("WorldFXController"); } catch { s_wfxType = null; }
+                    }
+                }
+                if (ReferenceEquals(s_wfxType, null)) return;
+                try
+                {
+                    if (ReferenceEquals(s_wfxOceanField, null)) s_wfxOceanField = s_wfxType.GetField("oceanRef", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+                }
+                catch { s_wfxOceanField = null; }
+                try
+                {
+                    if (ReferenceEquals(s_wfxCloudField, null)) s_wfxCloudField = s_wfxType.GetField("cloudCylRef", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+                }
+                catch { s_wfxCloudField = null; }
+                try
+                {
+                    if (ReferenceEquals(s_wfxDomeField, null)) s_wfxDomeField = s_wfxType.GetField("skyDomeRef", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+                }
+                catch { s_wfxDomeField = null; }
+                try
+                {
+                    if (ReferenceEquals(s_wfxStarsField, null)) s_wfxStarsField = s_wfxType.GetField("skyDomeStarsRef", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+                }
+                catch { s_wfxStarsField = null; }
+                try
+                {
+                    if (ReferenceEquals(s_wfxSunMoonField, null)) s_wfxSunMoonField = s_wfxType.GetField("skyDomeSunAndMoonRef", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+                }
+                catch { s_wfxSunMoonField = null; }
+                try
+                {
+                    if (ReferenceEquals(s_wfxOceanYField, null)) s_wfxOceanYField = s_wfxType.GetField("oceanWorldPosY", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                }
+                catch { s_wfxOceanYField = null; }
+            }
+            catch { }
+        }
+
+        private static object GetWfxInstance()
+        {
+            try
+            {
+                EnsureOceanCache();
+                if (ReferenceEquals(s_wfxType, null)) return null;
+                FieldInfo fInst = null;
+                try { fInst = s_wfxType.GetField("instance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static); } catch { fInst = null; }
+                if (!ReferenceEquals(fInst, null))
+                {
+                    try
+                    {
+                        object v = fInst.GetValue(null);
+                        if (!ReferenceEquals(v, null)) return v;
+                    }
+                    catch { }
+                }
+                try
+                {
+                    PropertyInfo pi = s_wfxType.GetProperty("instance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                    if (!ReferenceEquals(pi, null))
+                    {
+                        object v2 = pi.GetValue(null, null);
+                        if (!ReferenceEquals(v2, null)) return v2;
+                    }
+                }
+                catch { }
+            }
+            catch { }
+            return null;
+        }
+
+        private static GameObject ReadGoField(object wfx, FieldInfo f)
+        {
+            try
+            {
+                if (ReferenceEquals(wfx, null) || ReferenceEquals(f, null)) return null;
+                object v = f.GetValue(wfx);
+                return v as GameObject;
+            }
+            catch { return null; }
+        }
+
+        private static float ReadOceanY()
+        {
+            try
+            {
+                EnsureOceanCache();
+                if (!ReferenceEquals(s_wfxOceanYField, null))
+                {
+                    object v = s_wfxOceanYField.GetValue(null);
+                    if (v is float) return (float)v;
+                }
+            }
+            catch { }
+            return 10f;
+        }
+
+        internal static string GetOceanXZ()
+        {
+            try
+            {
+                object wfx = GetWfxInstance();
+                if (ReferenceEquals(wfx, null)) return "wfx-null";
+                GameObject ocean = ReadGoField(wfx, s_wfxOceanField);
+                if (ReferenceEquals(ocean, null))
+                {
+                    EnsureOceanCache();
+                    wfx = GetWfxInstance();
+                    ocean = ReadGoField(wfx, s_wfxOceanField);
+                }
+                if (ReferenceEquals(ocean, null)) return "ocean-null";
+                Vector3 p = ocean.transform.position;
+                return string.Format("{0:F1},{1:F1}", p.x, p.z);
+            }
+            catch { return "err"; }
+        }
+
+        private static void SaveOceanSnapshot()
+        {
+            try
+            {
+                if (!IsOceanEnabled()) return;
+                object wfx = GetWfxInstance();
+                if (ReferenceEquals(wfx, null)) return;
+                GameObject ocean = ReadGoField(wfx, s_wfxOceanField);
+                GameObject cloud = ReadGoField(wfx, s_wfxCloudField);
+                GameObject dome = ReadGoField(wfx, s_wfxDomeField);
+                GameObject stars = ReadGoField(wfx, s_wfxStarsField);
+                GameObject sunMoon = ReadGoField(wfx, s_wfxSunMoonField);
+                if (ReferenceEquals(ocean, null) && ReferenceEquals(dome, null)) return;
+                try { if (!ReferenceEquals(ocean, null)) { _oceanPos = ocean.transform.position; _oceanScale = ocean.transform.localScale; } } catch { }
+                try { if (!ReferenceEquals(cloud, null)) _cloudPos = cloud.transform.position; } catch { }
+                try { if (!ReferenceEquals(dome, null)) { _domePos = dome.transform.position; _domeScale = dome.transform.localScale; } } catch { }
+                try { if (!ReferenceEquals(stars, null)) _starsPos = stars.transform.position; } catch { }
+                try { if (!ReferenceEquals(sunMoon, null)) _sunMoonPos = sunMoon.transform.position; } catch { }
+                _hasOceanSnapshot = true;
+            }
+            catch { _hasOceanSnapshot = false; }
+        }
+
+        private static void PushOceanToCamera(Camera cam)
+        {
+            try
+            {
+                if (!IsOceanEnabled()) return;
+                if (ReferenceEquals(cam, null)) return;
+                object wfx = GetWfxInstance();
+                if (ReferenceEquals(wfx, null)) return;
+                float cx = 0f;
+                float cz = 0f;
+                try { Vector3 cp = cam.transform.position; cx = cp.x; cz = cp.z; } catch { return; }
+                float y = ReadOceanY();
+                float far = 1600f;
+                try { far = cam.farClipPlane; } catch { far = 1600f; }
+                if (far <= 0f) far = 1600f;
+                GameObject ocean = ReadGoField(wfx, s_wfxOceanField);
+                GameObject cloud = ReadGoField(wfx, s_wfxCloudField);
+                GameObject dome = ReadGoField(wfx, s_wfxDomeField);
+                GameObject stars = ReadGoField(wfx, s_wfxStarsField);
+                GameObject sunMoon = ReadGoField(wfx, s_wfxSunMoonField);
+                try { if (!ReferenceEquals(ocean, null)) { ocean.transform.position = new Vector3(cx, y, cz); ocean.transform.localScale = Vector3.one * far; } } catch { }
+                try { if (!ReferenceEquals(cloud, null)) cloud.transform.position = new Vector3(cx, y, cz); } catch { }
+                try
+                {
+                    Vector3 dp = new Vector3(cx, y, cz);
+                    if (!ReferenceEquals(dome, null)) { dome.transform.position = dp; dome.transform.localScale = Vector3.one * far; }
+                    if (!ReferenceEquals(stars, null)) stars.transform.position = dp;
+                    if (!ReferenceEquals(sunMoon, null)) sunMoon.transform.position = dp;
+                }
+                catch { }
+            }
+            catch { }
+        }
+
+        private static void RestoreOceanSnapshot()
+        {
+            try
+            {
+                if (!_hasOceanSnapshot) return;
+                if (!IsOceanEnabled()) { _hasOceanSnapshot = false; return; }
+                object wfx = GetWfxInstance();
+                if (ReferenceEquals(wfx, null)) { _hasOceanSnapshot = false; return; }
+                GameObject ocean = ReadGoField(wfx, s_wfxOceanField);
+                GameObject cloud = ReadGoField(wfx, s_wfxCloudField);
+                GameObject dome = ReadGoField(wfx, s_wfxDomeField);
+                GameObject stars = ReadGoField(wfx, s_wfxStarsField);
+                GameObject sunMoon = ReadGoField(wfx, s_wfxSunMoonField);
+                try { if (!ReferenceEquals(ocean, null)) { ocean.transform.position = _oceanPos; ocean.transform.localScale = _oceanScale; } } catch { }
+                try { if (!ReferenceEquals(cloud, null)) cloud.transform.position = _cloudPos; } catch { }
+                try { if (!ReferenceEquals(dome, null)) { dome.transform.position = _domePos; dome.transform.localScale = _domeScale; } } catch { }
+                try { if (!ReferenceEquals(stars, null)) stars.transform.position = _starsPos; } catch { }
+                try { if (!ReferenceEquals(sunMoon, null)) sunMoon.transform.position = _sunMoonPos; } catch { }
+                _hasOceanSnapshot = false;
+            }
+            catch { try { _hasOceanSnapshot = false; } catch { } }
+        }
+
         private static void OnPreCull(Camera cam)
         {
             try
@@ -158,8 +390,13 @@ namespace YonderMultiplayerMod.Core
                 {
                     // Salva estado P1 antes de sujar com P2
                     SaveSnapshot();
+                    try { SaveOceanSnapshot(); } catch { }
                 }
                 PushMatrices(cam);
+                if (isP2)
+                {
+                    try { PushOceanToCamera(cam); } catch { }
+                }
             }
             catch { }
         }
@@ -185,11 +422,19 @@ namespace YonderMultiplayerMod.Core
                 {
                     SaveSnapshot();
                 }
+                if (isP2 && !_hasOceanSnapshot)
+                {
+                    try { SaveOceanSnapshot(); } catch { }
+                }
                 // keywords are global — set per-camera before its opaque
                 if (isP2) PushKeywordsP2();
                 else PushKeywordsP1();
                 // also push matrices again (OnPreRender fires after cull, ensures correct for image effects)
                 PushMatrices(cam);
+                if (isP2)
+                {
+                    try { PushOceanToCamera(cam); } catch { }
+                }
             }
             catch { }
         }
@@ -211,6 +456,7 @@ namespace YonderMultiplayerMod.Core
                 catch { }
                 // Restaura P1 imediatamente apos P2 desenhar — evita state leak no proximo LateTick de P1
                 RestoreSnapshot();
+                try { RestoreOceanSnapshot(); } catch { }
             }
             catch { }
         }
@@ -391,7 +637,9 @@ namespace YonderMultiplayerMod.Core
             {
                 string p1s = ReferenceEquals(_p1, null) ? "null" : _p1.GetInstanceID().ToString();
                 string p2s = ReferenceEquals(_p2, null) ? "null" : _p2.GetInstanceID().ToString();
-                return string.Format("hooked={0} p1={1} p2={2}", _hooked, p1s, p2s);
+                string ocean = "off";
+                try { ocean = IsOceanEnabled() ? string.Format("on saved={0} xz={1}", _hasOceanSnapshot, GetOceanXZ()) : "off"; } catch { ocean = "err"; }
+                return string.Format("hooked={0} p1={1} p2={2} ocean={3}", _hooked, p1s, p2s, ocean);
             }
             catch { return "err"; }
         }

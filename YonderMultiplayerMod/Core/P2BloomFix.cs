@@ -25,7 +25,8 @@ namespace YonderMultiplayerMod.Core
         private static Texture s_savedPrim = null;
         private static Texture s_savedSub = null;
         private static bool s_hasSaved = false;
-        private static float s_nextLogTime = 0f;
+        private static float s_nextLogP1 = 0f;
+        private static float s_nextLogP2 = 0f;
 
         internal static bool IsEnabled()
         {
@@ -103,13 +104,21 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                float now = 0f;
-                try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
-                if (now < s_nextLogTime) return;
-                s_nextLogTime = now + 5f;
                 Component comp = instance as Component;
                 bool isP2 = false;
                 try { isP2 = IsP2JDoF(comp); } catch { isP2 = false; }
+                float now = 0f;
+                try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
+                if (isP2)
+                {
+                    if (now < s_nextLogP2) return;
+                    s_nextLogP2 = now + 5f;
+                }
+                else
+                {
+                    if (now < s_nextLogP1) return;
+                    s_nextLogP1 = now + 5f;
+                }
                 string who = isP2 ? "P2" : "P1";
                 string src = "null";
                 try
@@ -140,7 +149,9 @@ namespace YonderMultiplayerMod.Core
                     glob = string.Format("PrevPrim={0} PrevSub={1}", s1, s2);
                 }
                 catch { glob = "err"; }
-                try { Debug.Log(string.Format("[YonderMultiplayerMod] INC1 {0} src={1} {2} {3} screen={4}x{5}", who, src, rect, glob, Screen.width, Screen.height)); } catch { }
+                string ocean = "unknown";
+                try { ocean = P2GlobalFix.GetOceanXZ(); } catch { ocean = "err"; }
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] INC1 {0} src={1} {2} {3} oceanXZ={4} screen={5}x{6}", who, src, rect, glob, ocean, Screen.width, Screen.height)); } catch { }
             }
             catch { }
         }

@@ -308,6 +308,27 @@ public class Plugin : BaseUnityPlugin
                 }
                 try { P2PostMirror.LogNow(p1c, p2c, p2go); } catch { try { P2PostMirror.LogNow(p1c, p2c); } catch { } }
                 try { Logger.LogInfo("[YonderMultiplayerMod] F6 P2PostMirror LogNow triggered"); } catch { }
+                try { Logger.LogInfo("[YonderMultiplayerMod] F6 " + YonderMultiplayerMod.Core.P2WaterDiag.DumpOcean()); } catch { }
+            }
+        }
+        catch { }
+
+        // F4 - diagnostico agua: liga/desliga fog nas DUAS cameras (responde "e fog?" de verdade)
+        try
+        {
+            if (Input.GetKeyDown(KeyCode.F4))
+            {
+                try { YonderMultiplayerMod.Core.P2WaterDiag.ToggleFogBoth(Logger); } catch { }
+            }
+        }
+        catch { }
+
+        // F5 - diagnostico agua: cicla oceano NORMAL -> HIDDEN -> OPAQUE -> NORMAL
+        try
+        {
+            if (Input.GetKeyDown(KeyCode.F5))
+            {
+                try { YonderMultiplayerMod.Core.P2WaterDiag.CycleOcean(Logger); } catch { }
             }
         }
         catch { }

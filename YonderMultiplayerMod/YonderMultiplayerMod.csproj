@@ -95,6 +95,7 @@
     <Compile Include="Core\P2FerryRidePatch.cs" />
     <Compile Include="Core\P2NPCStasisPatch.cs" />
     <Compile Include="Core\P2TeleportFader.cs" />
+    <Compile Include="Core\P2WaterDiag.cs" />
     <Compile Include="Core\SaveGuard.cs" />
     <Compile Include="Plugin.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
