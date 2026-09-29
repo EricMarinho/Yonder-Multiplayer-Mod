@@ -50,11 +50,19 @@ namespace YonderMultiplayerMod.Core
         /// <summary>INC-Ocean: recentra oceanRef/cloudCyl/skyDome por camera (vanilla centra tudo no P1). Save/push/restore ao redor do render P2 via P2GlobalFix. Default true.</summary>
         public static bool P2OceanFollow = true;
 
-        /// <summary>Multiplicador da cadeia orbital da camera P2 sobre o vanilla (1.0 = vanilla exato:
-        /// InputController.PlayerInput_Movement x8 quando non-smooth + CameraController.EvaluateOrbitCamera
-        /// com rotateSumRate 0.8, rotateMaxRateX 86 / Y 120, dampenRotate 6.5, CurveInOut e num2 polar).
+        /// <summary>Multiplicador da cadeia orbital da camera P2 sobre o vanilla.
+        /// Medido em 2026-09-04 via SPINRATE: P1~=118deg/s full-stick vs P2~=430deg/s com sens 1.0,
+        /// logo k = 118/430 ~= 0.27 iguala P1 e P2 por medicao (nao por feel).
         /// Valores legados &gt;5 (ex. default antigo 30) sao normalizados /30 no SplitScreen para preservar a sensacao anterior.</summary>
-        public static float P2CamSens = 1f;
+        public static float P2CamSens = 0.27f;
+
+        /// <summary>Curva expo do stick P2 (Rewired aplica response curve no P1; eixo bruto do P2 era linear = arisco no meio).
+        /// 1.0 = linear; 1.35 ~= feel Rewired (meio manso, cheio igual). Range 1.0..3.0.</summary>
+        public static float P2CamExpo = 1.35f;
+
+        /// <summary>Suavizacao do input cru P2 (low-pass framerate-independente espelhando smoothing do Rewired).
+        /// Maior = mais responsivo/arisco; menor = mais manso. Vanilla Rewired ~= 6..10. Default 8.</summary>
+        public static float P2CamInputSmooth = 8f;
 
         /// <summary>Se true, inverte eixo Y da orbita da camera P2.</summary>
         public static bool P2CamInvertY = false;

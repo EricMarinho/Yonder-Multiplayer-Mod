@@ -119,6 +119,15 @@ namespace YonderMultiplayerMod.Core
         // Fator dt*12 ~= responsivo mas filtra jitter/quantizacao; reset em recenter/EnableSplit.
         private static float _p2SmoothCamX = 0f;
         private static float _p2SmoothCamY = 0f;
+        // Spin-rate meter: mede °/s reais de P1 (rotationQ live) e P2 (_p2yaw) em janela de ~3s.
+        // Uso: girar UM pad por vez em full-stick; log sugere P2CamSens = |P1rate|/|P2rate|. Nao altera comportamento.
+        private static float _spinAccP1 = 0f;
+        private static float _spinAccP2 = 0f;
+        private static float _spinAccT = 0f;
+        private static float _spinPrevP1 = 0f;
+        private static float _spinPrevP2 = 0f;
+        private static bool _spinHasP1 = false;
+        private static bool _spinHasP2 = false;
         private static Quaternion _p2PreRotQ = Quaternion.identity;
         private static Vector3 _p2PrevRootPos = Vector3.zero;
         private static bool _p2HasPrevRootPos = false;
@@ -564,6 +573,103 @@ namespace YonderMultiplayerMod.Core
                     if (!ReferenceEquals(f, null)) { object v = f.GetValue(inst); if (v is float) velY = (float)v; }
                 }
                 catch { }
+            }
+            catch { }
+        }
+
+        private static float WrapSpinDelta(float d)
+        {
+            try
+            {
+                if (d > 180f) d -= 360f;
+                else if (d < -180f) d += 360f;
+            }
+            catch { }
+            return d;
+        }
+
+        private static void ResetSpinMeter()
+        {
+            try { _spinAccP1 = 0f; _spinAccP2 = 0f; _spinAccT = 0f; _spinHasP1 = false; _spinHasP2 = false; } catch { }
+        }
+
+        // Acumula deltas de yaw P1 (rotationQ live vanilla) e P2 por frame; a cada ~3s loga °/s + sugestao de P2CamSens.
+        private static void UpdateSpinMeter(float dt)
+        {
+            try
+            {
+                if (dt <= 0f) return;
+                if (dt > 0.5f) return;
+                float p1yaw = float.NaN;
+                try
+                {
+                    EnsureCcCache();
+                    Type ccT = s_ccType;
+                    if (ReferenceEquals(ccT, null)) try { ccT = Type.GetType("CameraController, Assembly-CSharp"); s_ccType = ccT; } catch { }
+                    if (!ReferenceEquals(ccT, null))
+                    {
+                        object inst = null;
+                        try { inst = CameraController.instance; } catch { inst = null; }
+                        if (!ReferenceEquals(inst, null))
+                        {
+                            if (ReferenceEquals(s_ccRotQField, null))
+                            {
+                                try { s_ccRotQField = ccT.GetField("rotationQ", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { s_ccRotQField = null; }
+                            }
+                            if (!ReferenceEquals(s_ccRotQField, null))
+                            {
+                                object rq = s_ccRotQField.GetValue(inst);
+                                if (rq is Quaternion) p1yaw = ((Quaternion)rq).eulerAngles.y;
+                            }
+                        }
+                    }
+                }
+                catch { p1yaw = float.NaN; }
+                float p2yaw = 0f;
+                try { p2yaw = _p2RotQ.eulerAngles.y; } catch { try { p2yaw = _p2yaw; } catch { return; } }
+                if (!float.IsNaN(p1yaw))
+                {
+                    try
+                    {
+                        if (_spinHasP1) _spinAccP1 += WrapSpinDelta(p1yaw - _spinPrevP1);
+                        _spinPrevP1 = p1yaw;
+                        _spinHasP1 = true;
+                    }
+                    catch { }
+                }
+                try
+                {
+                    if (_spinHasP2) _spinAccP2 += WrapSpinDelta(p2yaw - _spinPrevP2);
+                    _spinPrevP2 = p2yaw;
+                    _spinHasP2 = true;
+                }
+                catch { }
+                try { _spinAccT += dt; } catch { }
+                if (_spinAccT >= 3f)
+                {
+                    float r1 = 0f;
+                    float r2 = 0f;
+                    try { r1 = _spinAccP1 / _spinAccT; } catch { }
+                    try { r2 = _spinAccP2 / _spinAccT; } catch { }
+                    try
+                    {
+                        string sug = "n/a";
+                        try
+                        {
+                            if (Mathf.Abs(r2) > 1f)
+                            {
+                                float s = Mathf.Abs(r1) / Mathf.Abs(r2);
+                                if (s < 0.05f) s = 0.05f;
+                                if (s > 2f) s = 2f;
+                                sug = s.ToString("F2");
+                            }
+                        }
+                        catch { }
+                        UnityEngine.Debug.Log(string.Format("[YonderMultiplayerMod] SPINRATE P1={0:F0}deg/s P2={1:F0}deg/s win={2:F1}s suggest P2CamSens~{3} (gire UM pad por vez em full-stick)", r1, r2, _spinAccT, sug));
+                    }
+                    catch { }
+                    try { _spinAccP1 = 0f; _spinAccP2 = 0f; _spinAccT = 0f; } catch { }
+                }
             }
             catch { }
         }
@@ -1478,6 +1584,7 @@ namespace YonderMultiplayerMod.Core
                     try { _p2MoveAhead = Vector3.zero; smoothedMoveAhead = Vector3.zero; } catch { }
                     try { _p2RotateVelX = 0f; _p2RotateVelY = 0f; _p2ClampedVelX = 0f; _p2PreRotQ = _p2RotQ; } catch { }
                     try { _p2SmoothCamX = 0f; _p2SmoothCamY = 0f; } catch { }
+                    try { ResetSpinMeter(); } catch { }
                     try
                     {
                         Vector3 gd = new Vector3(0f, 0f, -3f);
@@ -1530,6 +1637,7 @@ namespace YonderMultiplayerMod.Core
                 try { _p2HasPrevRootPos = false; _p2PrevRootPos = Vector3.zero; } catch { }
                 try { _p2RotateVelX = 0f; _p2RotateVelY = 0f; _p2ClampedVelX = 0f; _p2PreRotQ = Quaternion.identity; } catch { }
                 try { _p2SmoothCamX = 0f; _p2SmoothCamY = 0f; } catch { }
+                try { ResetSpinMeter(); } catch { }
                 try { _p2DefaultGameFoV = ReadCcLiveFloat("defaultGameFoV", 65f); } catch { _p2DefaultGameFoV = 65f; }
 
                 _p2camGO = new GameObject("CoopP2Camera");
@@ -2304,6 +2412,7 @@ namespace YonderMultiplayerMod.Core
                         try { _p2RotateVelX = 0f; } catch { }
                         try { _p2RotateVelY = 0f; } catch { }
                         try { _p2SmoothCamX = 0f; _p2SmoothCamY = 0f; } catch { }
+                        try { ResetSpinMeter(); } catch { }
                         try { _p2ClampedVelX = 0f; _p2PreRotQ = _p2RotQ; } catch { }
                         try { UnityEngine.Debug.Log("p2cam recentered"); } catch { }
                     }
@@ -2414,11 +2523,30 @@ namespace YonderMultiplayerMod.Core
                         // P2 lia eixo bruto. Low-pass framerate-independente remove jitter/quantizacao crua.
                         try
                         {
-                            float k = Mathf.Clamp01(dt * 12f);
-                            _p2SmoothCamX = Mathf.Lerp(_p2SmoothCamX, rawX, k);
-                            _p2SmoothCamY = Mathf.Lerp(_p2SmoothCamY, rawY, k);
-                            if (Mathf.Abs(rawX) < 0.001f && Mathf.Abs(_p2SmoothCamX) < 0.001f) _p2SmoothCamX = 0f;
-                            if (Mathf.Abs(rawY) < 0.001f && Mathf.Abs(_p2SmoothCamY) < 0.001f) _p2SmoothCamY = 0f;
+                            float smoothRate = 8f;
+                            try { smoothRate = CoopConfig.P2CamInputSmooth; } catch { smoothRate = 8f; }
+                            try { if (smoothRate < 1f) smoothRate = 1f; if (smoothRate > 30f) smoothRate = 30f; } catch { }
+                            float expo = 1.35f;
+                            try { expo = CoopConfig.P2CamExpo; } catch { expo = 1.35f; }
+                            try { if (expo < 1f) expo = 1f; if (expo > 3f) expo = 3f; } catch { }
+                            // expo estilo Rewired no cru (manso no meio, cheio igual no talo), depois low-pass
+                            float shapedX = rawX;
+                            float shapedY = rawY;
+                            try
+                            {
+                                float sx = 1f;
+                                float sy = 1f;
+                                try { if (rawX < 0f) sx = -1f; } catch { }
+                                try { if (rawY < 0f) sy = -1f; } catch { }
+                                try { shapedX = Mathf.Pow(Mathf.Abs(rawX), expo) * sx; } catch { shapedX = rawX; }
+                                try { shapedY = Mathf.Pow(Mathf.Abs(rawY), expo) * sy; } catch { shapedY = rawY; }
+                            }
+                            catch { shapedX = rawX; shapedY = rawY; }
+                            float k = Mathf.Clamp01(dt * smoothRate);
+                            _p2SmoothCamX = Mathf.Lerp(_p2SmoothCamX, shapedX, k);
+                            _p2SmoothCamY = Mathf.Lerp(_p2SmoothCamY, shapedY, k);
+                            if (Mathf.Abs(shapedX) < 0.001f && Mathf.Abs(_p2SmoothCamX) < 0.001f) _p2SmoothCamX = 0f;
+                            if (Mathf.Abs(shapedY) < 0.001f && Mathf.Abs(_p2SmoothCamY) < 0.001f) _p2SmoothCamY = 0f;
                         }
                         catch { _p2SmoothCamX = rawX; _p2SmoothCamY = rawY; }
                         float inX = _p2SmoothCamX * flipX * camSpeed * sensGain;
@@ -2507,6 +2635,8 @@ namespace YonderMultiplayerMod.Core
                             _p2pitch = nv;
                         }
                         catch { }
+                        // spin-rate meter: amostra yaw P1+P2 todo frame para calibracao de ganho (sem efeito no comportamento)
+                        try { UpdateSpinMeter(dt); } catch { }
                     }
                     catch { }
                 }
