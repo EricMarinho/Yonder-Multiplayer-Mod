@@ -38,17 +38,11 @@ namespace YonderMultiplayerMod.Core
         /// <summary>Se true, P2PostMirror copia barato seguro p1->p2 (depthTextureMode/renderingPath/useOcclusionCulling/HDR/allowMSAA) e desabilita caro (PP_JDoF disabled por padrão). Default true — mantém bottom sem rosa/preto e sem "invalid pass".</summary>
         public static bool P2PostMirrorCheap = true;
 
-        /// <summary>Se true, permite clonar HBAO para P2 (AO per-camera, melhor visual). Default true — P2 ganha oclusao propria separada de P1. False = comportamento antigo (HBAO off no P2, AO forcado off, mais barato).</summary>
-        public static bool P2PostMirrorHBAO = true;
+        /// <summary>Se true, permite copiar HBAO/PP_PostLighting/GIProxy CommandBuffers p1->p2. Default false — nunca copiar HBAO (custo ~igual, evita invalid pass com HBAO off).</summary>
+        public static bool P2PostMirrorHBAO = false;
 
-        /// <summary>Se true, clona PP_JDoF bloom/exposure + PP_PostLighting fog para P2 (RTX 4060 ~2x blit). Mantem GlobalUI como dono da UI (DrawWithCB suprimido). False = kill-switch: P2 sem bloom/fog (flat, sem leak). Default true.</summary>
+        /// <summary>Se true, clona PP_JDoF bloom/exposure + PP_PostLighting fog para P2 (RTX 4060 ~2x blit). Mantem HBAO off e GlobalUI como dono da UI (DrawWithCB suprimido). Default true para testar.</summary>
         public static bool P2FullBloomFog = true;
-
-        /// <summary>Se true, PP_JDoF dimensiona downsampleChain/internalDestination pelo viewport (pixelRect) por camera. Default true — evita bleed screen-size P1↔P2. False = tamanho vanilla screen-size (fallback barato).</summary>
-        public static bool P2ViewportBloom = true;
-
-        /// <summary>Se true, isola _PrevPrim/_PrevSubBlurTexture por camera (push antes + save depois do OnRenderImage). Default true — evita P1 amostrar blur de P2 no frame seguinte e vice-versa. Barato, desligar so para diagnostico.</summary>
-        public static bool P2BloomPrevIsolate = true;
 
         /// <summary>Multiplicador da cadeia orbital da camera P2 sobre o vanilla (1.0 = vanilla exato:
         /// InputController.PlayerInput_Movement x8 quando non-smooth + CameraController.EvaluateOrbitCamera

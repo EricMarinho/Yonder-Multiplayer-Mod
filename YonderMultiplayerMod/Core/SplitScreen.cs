@@ -1120,8 +1120,8 @@ namespace YonderMultiplayerMod.Core
                 try { if (_p1cam.orthographic) _p2cam.orthographicSize = _p1cam.orthographicSize; } catch { }
                 try { _p2cam.allowHDR = _p1cam.allowHDR; } catch { try { _p2cam.hdr = _p1cam.hdr; } catch { } }
                 try { _p2cam.allowMSAA = _p1cam.allowMSAA; } catch { }
-                // P1 first, P2 second (deterministic globals/keywords order), rect already handled
-                try { _p2cam.depth = _p1cam.depth + 1f; } catch { }
+                // keep depth same as P1 (no Z fight), rect already handled
+                try { _p2cam.depth = _p1cam.depth; } catch { }
                 try { _lastCullingMask = _p1cam.cullingMask; } catch { }
             }
             catch { }
@@ -1392,7 +1392,7 @@ namespace YonderMultiplayerMod.Core
                 try { P2PostMirror.Mirror(p1cam, _p2cam, _p2camGO); } catch { }
 
                 try { _p2cam.cullingMask = p1cam.cullingMask; } catch { }
-                try { _p2cam.depth = p1cam.depth + 1f; } catch { }
+                try { _p2cam.depth = p1cam.depth; } catch { }
                 try { _p2cam.nearClipPlane = p1cam.nearClipPlane; } catch { }
                 try { _p2cam.farClipPlane = p1cam.farClipPlane; } catch { }
                 try { _p2cam.fieldOfView = p1cam.fieldOfView; } catch { }
