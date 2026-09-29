@@ -1670,6 +1670,75 @@ namespace YonderMultiplayerMod.Core
         }
     }
 
+    // Stepper de quantidade do split (D-pad/stick esq. do P2): bindings vanilla
+    // pad-1-only (D-pad-X-stepped + LSTICK_X-stepped, sem AddPlayerAction).
+    // Threshold sobre o X cru (esquerda=-1), igual aos tabs. Holding repete por
+    // tick (comportamento util p/ pilhas grandes; gritar se rapido demais).
+    // Fonte left-only de proposito (P1 right nao dirige counts).
+    [HarmonyPatch(typeof(InputController), "PollInput_MenuItemCountLeft")]
+    internal static class Patch_InputController_PollInput_MenuItemCountLeft_P2
+    {
+        static void Postfix(ref bool __result)
+        {
+            try
+            {
+                try
+                {
+                    if (P2CompassPatch.RouteMenuToP2Only())
+                    {
+                        float p2r = 0f;
+                        try { p2r = P2PausePatch.GetP2MenuMoveX(); } catch { p2r = 0f; }
+                        __result = p2r < -0.5f;
+                        return;
+                    }
+                }
+                catch { }
+                if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
+                try { if (P2MapPatch.BlockP2MenuInput()) return; } catch { }
+                float p2 = 0f;
+                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                if (p2 < -0.5f) __result = true;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_MenuItemCountLeft postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_MenuItemCountRight")]
+    internal static class Patch_InputController_PollInput_MenuItemCountRight_P2
+    {
+        static void Postfix(ref bool __result)
+        {
+            try
+            {
+                try
+                {
+                    if (P2CompassPatch.RouteMenuToP2Only())
+                    {
+                        float p2r = 0f;
+                        try { p2r = P2PausePatch.GetP2MenuMoveX(); } catch { p2r = 0f; }
+                        __result = p2r > 0.5f;
+                        return;
+                    }
+                }
+                catch { }
+                if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
+                try { if (P2MapPatch.BlockP2MenuInput()) return; } catch { }
+                float p2 = 0f;
+                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                if (p2 > 0.5f) __result = true;
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_MenuItemCountRight postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
     // Start/Options do P2 (botoes 7/9) = Sort no inventario (SortInventory e
     // Start do P1; Rewired nao agrega o joy[1]). Reaproveita IsP2PauseDown como
     // borda de Start. Sem conflito: Sort so e lido em inventario/swap; o
