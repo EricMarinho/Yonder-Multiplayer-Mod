@@ -54,6 +54,12 @@ namespace YonderMultiplayerMod.Core
 
         /// <summary>Triangle / Y — abre inventario (borda). P1: sempre false (via vanilla). P2: botao 3 do pad 2.</summary>
         bool InventoryDown();
+
+        /// <summary>L2 / Left Trigger — sub-aba esquerda nos menus (borda). P1: sempre false (via vanilla). P2: gatilho do pad 2.</summary>
+        bool SubTabLeftDown();
+
+        /// <summary>R2 / Right Trigger — sub-aba direita nos menus (borda). P1: sempre false (via vanilla). P2: gatilho do pad 2. Latch proprio (separado do TeleportDown, que carrega historico do mundo).</summary>
+        bool SubTabRightDown();
     }
 
     /// <summary>

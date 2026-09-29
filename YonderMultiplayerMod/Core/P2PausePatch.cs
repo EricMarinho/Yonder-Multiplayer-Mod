@@ -210,6 +210,24 @@ namespace YonderMultiplayerMod.Core
             return false;
         }
 
+        internal static bool IsP2TriggerRightHeld()
+        {
+            // Nivel (held, nao borda) do R2 do pad 2: guarda de fechamento de menu.
+            // Rewired dedicado (0..1): segurado >0.5. Unity combinado Axis 3: R2 < -0.5.
+            try
+            {
+                float rw = float.NaN;
+                try { rw = TryGetRewiredJoystick2Axis(5); } catch { rw = float.NaN; }
+                if (float.IsNaN(rw)) { try { rw = TryGetRewiredJoystick2Axis(9); } catch { rw = float.NaN; } }
+                if (!float.IsNaN(rw) && rw > 0.5f) return true;
+                float a = 0f;
+                try { a = Input.GetAxis("Joystick 2 Axis 3"); } catch { a = 0f; }
+                try { if (a < -0.5f) return true; } catch { }
+            }
+            catch { }
+            return false;
+        }
+
         internal static bool IsInPauseMenu()
         {
             try
@@ -1534,7 +1552,30 @@ namespace YonderMultiplayerMod.Core
                 bool right = false;
                 try { left = P2PausePatch.IsP2TabLeftDown(); } catch { left = false; }
                 try { if (!left) right = P2PausePatch.IsP2TabRightDown(); } catch { right = false; }
+                // Sub-abas (L2/R2): mesma faixa, outra instancia de TabControl.
+                // Latches proprios de menu (SubTabLeftDown/SubTabRightDown): o latch
+                // do TeleportDown e consumido no mundo e pode chegar preso em false.
+                // Drive do P2 pausa em GAME_PAUSED, entao nada enfileira teleporte aqui.
+                try
+                {
+                    if (!left && !right && Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.SubTabLeftDown()) left = true;
+                }
+                catch { }
+                try
+                {
+                    if (!left && !right && Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.SubTabRightDown()) right = true;
+                }
+                catch { }
                 if (!left && !right) return;
+                int delta = left ? -1 : 1;
+                int target = cur + delta;
+                // Gate do vanilla (trade trava abas): mesma semantica, indice sem wrap.
+                try
+                {
+                    System.Func<int, bool> gate = __instance.CanSelectTab;
+                    if (!ReferenceEquals(gate, null) && !gate(target)) return;
+                }
+                catch { }
                 try
                 {
                     object sound = null;
@@ -1545,7 +1586,7 @@ namespace YonderMultiplayerMod.Core
                     }
                     catch { sound = null; }
                     if (ReferenceEquals(sound, null)) sound = SoundController.Sounds.Menu_Next;
-                    _scrollTabMethod.Invoke(__instance, new object[] { cur + (left ? -1 : 1), sound });
+                    _scrollTabMethod.Invoke(__instance, new object[] { target, sound });
                 }
                 catch { }
             }

@@ -764,6 +764,172 @@ namespace YonderMultiplayerMod.Core
         private float _prevTeleportAxis = 0f;
         private bool _teleportArmed = true;
         private float _nextTeleportVerboseTime = 0f;
+        private float _prevSubTabLAxis = 0f;
+        private bool _subTabLArmed = true;
+        private float _nextSubTabLVerboseTime = 0f;
+        private float _prevSubTabRAxis = 0f;
+        private bool _subTabRArmed = true;
+        private float _nextSubTabRVerboseTime = 0f;
+
+        public bool SubTabLeftDown()
+        {
+            try
+            {
+                // L2 puro — sem fallback de botao/teclado. Histerese 0.7 press / 0.3 release.
+                // Rewired dedicado (0..1, repouso 0): press >0.7. Unity combinado Axis 3
+                // (0 repouso, L2 positivo): press > +0.7. P1: sempre false (via vanilla).
+                // (Lado R2 reaproveita TeleportDown(), que ja e borda com histerese —
+                // latch unico evita teleporte ao fechar o menu segurando R2.)
+                if (PlayerIndex == 0) return false;
+                float cur = float.NaN;
+                bool hasAxis = false;
+                bool isRewired = false;
+                try
+                {
+                    float rw2 = TryGetRewiredJoystick2Axis(4);
+                    if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; }
+                    else
+                    {
+                        rw2 = TryGetRewiredJoystick2Axis(8);
+                        if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; }
+                    }
+                    if (!hasAxis)
+                    {
+                        float a2 = float.NaN;
+                        try { a2 = Input.GetAxis("Joystick 2 Axis 3"); hasAxis = true; cur = a2; isRewired = false; } catch { }
+                        if (float.IsNaN(cur)) hasAxis = false;
+                    }
+                }
+                catch { hasAxis = false; cur = float.NaN; isRewired = false; }
+
+                if (!hasAxis || float.IsNaN(cur)) return false;
+
+                try
+                {
+                    bool verbose = false;
+                    try { verbose = CoopConfig.VerboseInputLog; } catch { verbose = false; }
+                    if (verbose)
+                    {
+                        float nowV = 0f;
+                        try { nowV = Time.realtimeSinceStartup; } catch { nowV = 0f; }
+                        if (nowV >= _nextSubTabLVerboseTime)
+                        {
+                            _nextSubTabLVerboseTime = nowV + 0.5f;
+                            try { Debug.Log(string.Format("[YonderMultiplayerMod] SubTabLeftDown P{0} raw={1:F2} src={2} armed={3}", PlayerIndex, cur, isRewired ? "Rewired" : "Unity", _subTabLArmed)); } catch { }
+                        }
+                    }
+                }
+                catch { }
+
+                // Histerese diferenciada: Rewired dedicado (0..1 repouso 0) -> press >0.7 / release <0.3
+                // Unity combinado Axis 3 (0 repouso, L2 = +1): press > +0.7 / release < +0.3
+                bool isPressed = false;
+                bool isReleased = false;
+                try
+                {
+                    if (isRewired) { isPressed = cur > 0.7f; isReleased = cur < 0.3f; }
+                    else { isPressed = cur > 0.7f; isReleased = cur < 0.3f; }
+                }
+                catch { isPressed = false; isReleased = false; }
+
+                if (isReleased)
+                {
+                    _subTabLArmed = true;
+                    _prevSubTabLAxis = cur;
+                    return false;
+                }
+                if (isPressed && _subTabLArmed)
+                {
+                    _subTabLArmed = false;
+                    _prevSubTabLAxis = cur;
+                    return true;
+                }
+                _prevSubTabLAxis = cur;
+                return false;
+            }
+            catch { return false; }
+        }
+
+        public bool SubTabRightDown()
+        {
+            try
+            {
+                // R2 puro — sem fallback de botao/teclado. Histerese 0.7 press / 0.3 release.
+                // Rewired dedicado (0..1, repouso 0): press >0.7. Unity combinado Axis 3
+                // (0 repouso, R2 negativo): press < -0.7. P1: sempre false (via vanilla).
+                // Latch PROPRIO, separado do TeleportDown(): o latch do teleporte e
+                // consumido a cada frame no mundo pelo CoopPlayer e pode ficar preso
+                // em false (press sem release antes de pausa/menu) — o que quebrava o
+                // R2 no menu. Este latch so e lido nos ticks de menu.
+                if (PlayerIndex == 0) return false;
+                float cur = float.NaN;
+                bool hasAxis = false;
+                bool isRewired = false;
+                try
+                {
+                    float rw2 = TryGetRewiredJoystick2Axis(5);
+                    if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; }
+                    else
+                    {
+                        rw2 = TryGetRewiredJoystick2Axis(9);
+                        if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; }
+                    }
+                    if (!hasAxis)
+                    {
+                        float a2 = float.NaN;
+                        try { a2 = Input.GetAxis("Joystick 2 Axis 3"); hasAxis = true; cur = a2; isRewired = false; } catch { }
+                        if (float.IsNaN(cur)) hasAxis = false;
+                    }
+                }
+                catch { hasAxis = false; cur = float.NaN; isRewired = false; }
+
+                if (!hasAxis || float.IsNaN(cur)) return false;
+
+                try
+                {
+                    bool verbose = false;
+                    try { verbose = CoopConfig.VerboseInputLog; } catch { verbose = false; }
+                    if (verbose)
+                    {
+                        float nowV = 0f;
+                        try { nowV = Time.realtimeSinceStartup; } catch { nowV = 0f; }
+                        if (nowV >= _nextSubTabRVerboseTime)
+                        {
+                            _nextSubTabRVerboseTime = nowV + 0.5f;
+                            try { Debug.Log(string.Format("[YonderMultiplayerMod] SubTabRightDown P{0} raw={1:F2} src={2} armed={3}", PlayerIndex, cur, isRewired ? "Rewired" : "Unity", _subTabRArmed)); } catch { }
+                        }
+                    }
+                }
+                catch { }
+
+                // Histerese diferenciada: Rewired dedicado (0..1 repouso 0) -> press >0.7 / release <0.3
+                // Unity combinado Axis 3 (0 repouso, R2 = -1): press < -0.7 / release > -0.3
+                bool isPressed = false;
+                bool isReleased = false;
+                try
+                {
+                    if (isRewired) { isPressed = cur > 0.7f; isReleased = cur < 0.3f; }
+                    else { isPressed = cur < -0.7f; isReleased = cur > -0.3f; }
+                }
+                catch { isPressed = false; isReleased = false; }
+
+                if (isReleased)
+                {
+                    _subTabRArmed = true;
+                    _prevSubTabRAxis = cur;
+                    return false;
+                }
+                if (isPressed && _subTabRArmed)
+                {
+                    _subTabRArmed = false;
+                    _prevSubTabRAxis = cur;
+                    return true;
+                }
+                _prevSubTabRAxis = cur;
+                return false;
+            }
+            catch { return false; }
+        }
 
         public void LogTriggerDump()
         {

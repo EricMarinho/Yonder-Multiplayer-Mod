@@ -103,6 +103,24 @@ namespace YonderMultiplayerMod.Core
             try { CurrentInventoryUser = null; } catch { }
             // Self-heal: singleton preso no P2 volta ao P1 (one-way, sem save/restore).
             try { EnsureP1Instance(); } catch { }
+            // Guarda de fechamento: se o R2 ainda esta segurado ao sair, consome o
+            // latch do teleporte para nao teleportar no primeiro frame do mundo.
+            // (O latch de menu e independente; o do teleporte ficou intacto porque
+            // o drive pausa em GAME_PAUSED.) So toca se segurado — senao o
+            // comportamento do R2 no mundo fica byte-identico.
+            try { DisarmTeleportIfTriggerHeld(); } catch { }
+        }
+
+        internal static void DisarmTeleportIfTriggerHeld()
+        {
+            try
+            {
+                bool held = false;
+                try { held = P2PausePatch.IsP2TriggerRightHeld(); } catch { held = false; }
+                if (!held) return;
+                try { if (Plugin.P2SourceStatic != null) Plugin.P2SourceStatic.TeleportDown(); } catch { }
+            }
+            catch { }
         }
 
         internal static PlayerController ResolveP1()
