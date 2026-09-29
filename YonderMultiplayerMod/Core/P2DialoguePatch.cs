@@ -136,7 +136,10 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsMenuConfirmPhase()
         {
-            // Fases de menu onde South (X) e "confirmar": inventario e pausa.
+            // Submenus do menu-categorias onde South (X) e "confirmar": itens,
+            // personagem, key items, receitas, log e journal + pausa. Diagnosticado
+            // via AffirmTrace: o usuario estava na aba crafting (fase RECIPE), fora
+            // da whitelist antiga (so INVENTORY/PAUSEMENU), e o X morria no gate.
             // TRADE fica de fora de proposito (Square tem papel proprio la).
             try
             {
@@ -147,6 +150,11 @@ namespace YonderMultiplayerMod.Core
                 string s = "";
                 try { s = phase.ToString(); } catch { s = ""; }
                 try { if (s == "INVENTORY") return true; } catch { }
+                try { if (s == "CHARACTER") return true; } catch { }
+                try { if (s == "KEYITEMS") return true; } catch { }
+                try { if (s == "RECIPE") return true; } catch { }
+                try { if (s == "LOG") return true; } catch { }
+                try { if (s == "JOURNAL") return true; } catch { }
                 try { if (s == "PAUSEMENU") return true; } catch { }
                 return false;
             }
