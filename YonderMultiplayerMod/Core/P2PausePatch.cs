@@ -440,6 +440,100 @@ namespace YonderMultiplayerMod.Core
             return 0f;
         }
 
+        internal static float GetP2MenuRightX()
+        {
+            // Stick DIREITO do pad 2, polaridade padrao crua (esquerda=-1).
+            // Espelha as fontes de CameraX (Rewired eixo 2 + Unity Axis 3 +
+            // Horizontal2_R). Usado como fallback nos polls de menu (dual-stick);
+            // a negacao p/ convencao de menu acontece no postfix, como no esquerdo.
+            // Nao entra no drive do mapa (zoom usa CameraY separado).
+            try
+            {
+                float joy = float.NaN;
+                try { joy = TryGetRewiredJoystick2Axis(2); } catch { joy = float.NaN; }
+                if (!float.IsNaN(joy) && Math.Abs(joy) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(joy);
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("RX", c, "joy2"); return c; }
+                }
+                float a = 0f;
+                try { a = Input.GetAxis("Joystick 2 Axis 3"); } catch { a = 0f; }
+                if (Math.Abs(a) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(a);
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("RX", c, "UAxis3"); return c; }
+                }
+                try { a = Input.GetAxis("Horizontal2_R"); } catch { a = 0f; }
+                if (Math.Abs(a) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(a);
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("RX", c, "Horizontal2_R"); return c; }
+                }
+            }
+            catch { }
+            return 0f;
+        }
+
+        internal static float GetP2MenuRightY()
+        {
+            // Stick DIREITO Y do pad 2, polaridade padrao crua (cima=+1).
+            // Espelha CameraY (Rewired eixo 3 + Unity Axis 4 + Vertical2_R).
+            try
+            {
+                float joy = float.NaN;
+                try { joy = TryGetRewiredJoystick2Axis(3); } catch { joy = float.NaN; }
+                if (!float.IsNaN(joy) && Math.Abs(joy) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(joy);
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("RY", c, "joy3"); return c; }
+                }
+                float a = 0f;
+                try { a = Input.GetAxis("Joystick 2 Axis 4"); } catch { a = 0f; }
+                if (Math.Abs(a) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(a);
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("RY", c, "UAxis4"); return c; }
+                }
+                try { a = Input.GetAxis("Vertical2_R"); } catch { a = 0f; }
+                if (Math.Abs(a) > 0.001f)
+                {
+                    float c = ApplyDeadzoneClamp(a);
+                    if (Math.Abs(c) > 0.001f) { TryLogDpad("RY", c, "Vertical2_R"); return c; }
+                }
+            }
+            catch { }
+            return 0f;
+        }
+
+        internal static float GetP2MenuMoveXDual()
+        {
+            // Dual-stick p/ polls de menu: esquerdo tem prioridade (preserva o
+            // comportamento atual); direito entra como fallback. Polaridade
+            // padrao crua — negacao no postfix.
+            try
+            {
+                float v = 0f;
+                try { v = GetP2MenuMoveX(); } catch { v = 0f; }
+                if (Math.Abs(v) > 0.001f) return v;
+                try { v = GetP2MenuRightX(); } catch { v = 0f; }
+                return v;
+            }
+            catch { return 0f; }
+        }
+
+        internal static float GetP2MenuMoveYDual()
+        {
+            try
+            {
+                float v = 0f;
+                try { v = GetP2MenuMoveY(); } catch { v = 0f; }
+                if (Math.Abs(v) > 0.001f) return v;
+                try { v = GetP2MenuRightY(); } catch { v = 0f; }
+                return v;
+            }
+            catch { return 0f; }
+        }
+
         private static float ApplyDeadzoneClamp(float v)
         {
             try
@@ -931,7 +1025,7 @@ namespace YonderMultiplayerMod.Core
                     if (P2CompassPatch.RouteMenuToP2Only())
                     {
                         float p2r = 0f;
-                        try { p2r = P2PausePatch.GetP2MenuMoveX(); } catch { p2r = 0f; }
+                        try { p2r = P2PausePatch.GetP2MenuMoveXDual(); } catch { p2r = 0f; }
                         __result = -p2r;
                         return;
                     }
@@ -940,7 +1034,7 @@ namespace YonderMultiplayerMod.Core
                 if (Math.Abs(__result) > 0.001f) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
-                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                try { p2 = P2PausePatch.GetP2MenuMoveXDual(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = -p2;
             }
             catch (Exception ex)
@@ -962,7 +1056,7 @@ namespace YonderMultiplayerMod.Core
                     if (P2CompassPatch.RouteMenuToP2Only())
                     {
                         float p2r = 0f;
-                        try { p2r = P2PausePatch.GetP2MenuMoveY(); } catch { p2r = 0f; }
+                        try { p2r = P2PausePatch.GetP2MenuMoveYDual(); } catch { p2r = 0f; }
                         __result = p2r;
                         return;
                     }
@@ -971,7 +1065,7 @@ namespace YonderMultiplayerMod.Core
                 if (Math.Abs(__result) > 0.001f) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
-                try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
+                try { p2 = P2PausePatch.GetP2MenuMoveYDual(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
             }
             catch (Exception ex)
@@ -994,7 +1088,7 @@ namespace YonderMultiplayerMod.Core
                     if (P2CompassPatch.RouteMenuToP2Only())
                     {
                         float p2r = 0f;
-                        try { p2r = P2PausePatch.GetP2MenuMoveX(); } catch { p2r = 0f; }
+                        try { p2r = P2PausePatch.GetP2MenuMoveXDual(); } catch { p2r = 0f; }
                         __result = -p2r;
                         return;
                     }
@@ -1003,7 +1097,7 @@ namespace YonderMultiplayerMod.Core
                 if (Math.Abs(__result) > 0.001f) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
-                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                try { p2 = P2PausePatch.GetP2MenuMoveXDual(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = -p2;
             }
             catch (Exception ex)
@@ -1025,7 +1119,7 @@ namespace YonderMultiplayerMod.Core
                     if (P2CompassPatch.RouteMenuToP2Only())
                     {
                         float p2r = 0f;
-                        try { p2r = P2PausePatch.GetP2MenuMoveY(); } catch { p2r = 0f; }
+                        try { p2r = P2PausePatch.GetP2MenuMoveYDual(); } catch { p2r = 0f; }
                         __result = p2r;
                         return;
                     }
@@ -1034,7 +1128,7 @@ namespace YonderMultiplayerMod.Core
                 if (Math.Abs(__result) > 0.001f) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
-                try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
+                try { p2 = P2PausePatch.GetP2MenuMoveYDual(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
             }
             catch (Exception ex)
@@ -1057,7 +1151,7 @@ namespace YonderMultiplayerMod.Core
                     if (P2CompassPatch.RouteMenuToP2Only())
                     {
                         float p2r = 0f;
-                        try { p2r = P2PausePatch.GetP2MenuMoveX(); } catch { p2r = 0f; }
+                        try { p2r = P2PausePatch.GetP2MenuMoveXDual(); } catch { p2r = 0f; }
                         __result = -p2r;
                         return;
                     }
@@ -1066,7 +1160,7 @@ namespace YonderMultiplayerMod.Core
                 if (Math.Abs(__result) > 0.001f) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
-                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                try { p2 = P2PausePatch.GetP2MenuMoveXDual(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = -p2;
             }
             catch (Exception ex)
@@ -1088,7 +1182,7 @@ namespace YonderMultiplayerMod.Core
                     if (P2CompassPatch.RouteMenuToP2Only())
                     {
                         float p2r = 0f;
-                        try { p2r = P2PausePatch.GetP2MenuMoveY(); } catch { p2r = 0f; }
+                        try { p2r = P2PausePatch.GetP2MenuMoveYDual(); } catch { p2r = 0f; }
                         __result = p2r;
                         return;
                     }
@@ -1097,7 +1191,7 @@ namespace YonderMultiplayerMod.Core
                 if (Math.Abs(__result) > 0.001f) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
-                try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
+                try { p2 = P2PausePatch.GetP2MenuMoveYDual(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
             }
             catch (Exception ex)
@@ -1121,7 +1215,7 @@ namespace YonderMultiplayerMod.Core
                     if (P2CompassPatch.RouteMenuToP2Only())
                     {
                         float p2r = 0f;
-                        try { p2r = P2PausePatch.GetP2MenuMoveX(); } catch { p2r = 0f; }
+                        try { p2r = P2PausePatch.GetP2MenuMoveXDual(); } catch { p2r = 0f; }
                         __result = -p2r;
                         return;
                     }
@@ -1130,7 +1224,7 @@ namespace YonderMultiplayerMod.Core
                 if (Math.Abs(__result) > 0.001f) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
-                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                try { p2 = P2PausePatch.GetP2MenuMoveXDual(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = -p2;
             }
             catch (Exception ex)
@@ -1157,7 +1251,7 @@ namespace YonderMultiplayerMod.Core
                     if (P2CompassPatch.RouteMenuToP2Only())
                     {
                         float p2r = 0f;
-                        try { p2r = P2PausePatch.GetP2MenuMoveY(); } catch { p2r = 0f; }
+                        try { p2r = P2PausePatch.GetP2MenuMoveYDual(); } catch { p2r = 0f; }
                         __result = p2r;
                         return;
                     }
@@ -1186,7 +1280,7 @@ namespace YonderMultiplayerMod.Core
                     if (P2CompassPatch.RouteMenuToP2Only())
                     {
                         float p2r = 0f;
-                        try { p2r = P2PausePatch.GetP2MenuMoveX(); } catch { p2r = 0f; }
+                        try { p2r = P2PausePatch.GetP2MenuMoveXDual(); } catch { p2r = 0f; }
                         __result = -p2r;
                         return;
                     }
@@ -1195,7 +1289,7 @@ namespace YonderMultiplayerMod.Core
                 if (Math.Abs(__result) > 0.001f) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
-                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                try { p2 = P2PausePatch.GetP2MenuMoveXDual(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = -p2;
             }
             catch (Exception ex)
@@ -1218,7 +1312,7 @@ namespace YonderMultiplayerMod.Core
                     if (P2CompassPatch.RouteMenuToP2Only())
                     {
                         float p2r = 0f;
-                        try { p2r = P2PausePatch.GetP2MenuMoveX(); } catch { p2r = 0f; }
+                        try { p2r = P2PausePatch.GetP2MenuMoveXDual(); } catch { p2r = 0f; }
                         __result = -p2r;
                         return;
                     }
@@ -1227,7 +1321,7 @@ namespace YonderMultiplayerMod.Core
                 if (Math.Abs(__result) > 0.001f) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
-                try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
+                try { p2 = P2PausePatch.GetP2MenuMoveXDual(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = -p2;
             }
             catch (Exception ex)
@@ -1251,7 +1345,7 @@ namespace YonderMultiplayerMod.Core
                     if (P2CompassPatch.RouteMenuToP2Only())
                     {
                         float p2r = 0f;
-                        try { p2r = P2PausePatch.GetP2MenuMoveY(); } catch { p2r = 0f; }
+                        try { p2r = P2PausePatch.GetP2MenuMoveYDual(); } catch { p2r = 0f; }
                         __result = p2r;
                         return;
                     }
@@ -1279,7 +1373,7 @@ namespace YonderMultiplayerMod.Core
                     if (P2CompassPatch.RouteMenuToP2Only())
                     {
                         float p2r = 0f;
-                        try { p2r = P2PausePatch.GetP2MenuMoveY(); } catch { p2r = 0f; }
+                        try { p2r = P2PausePatch.GetP2MenuMoveYDual(); } catch { p2r = 0f; }
                         __result = p2r;
                         return;
                     }
@@ -1288,7 +1382,7 @@ namespace YonderMultiplayerMod.Core
                 if (Math.Abs(__result) > 0.001f) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
-                try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
+                try { p2 = P2PausePatch.GetP2MenuMoveYDual(); } catch { p2 = 0f; }
                 if (Math.Abs(p2) > 0.001f) __result = p2;
             }
             catch (Exception ex)
@@ -1371,7 +1465,7 @@ namespace YonderMultiplayerMod.Core
                 if (__result) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
-                try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
+                try { p2 = P2PausePatch.GetP2MenuMoveYDual(); } catch { p2 = 0f; }
                 if (p2 > 0.5f) __result = true;
             }
             catch (Exception ex)
@@ -1391,7 +1485,7 @@ namespace YonderMultiplayerMod.Core
                 if (__result) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
-                try { p2 = P2PausePatch.GetP2MenuMoveY(); } catch { p2 = 0f; }
+                try { p2 = P2PausePatch.GetP2MenuMoveYDual(); } catch { p2 = 0f; }
                 if (p2 < -0.5f) __result = true;
             }
             catch (Exception ex)
@@ -1441,6 +1535,107 @@ namespace YonderMultiplayerMod.Core
         }
     }
 
+    // Triangle do P2 (botao 3) = Filter (troca categoria): o binding vanilla e
+    // pad-1-only (JSButton3 via Rewired player 0 sem joy[1]), entao precisa de OR
+    // proprio — mesma estrutura dos tabs. Consumidores (inventario, receitas,
+    // trade) sao menu-especificos, igual ao P1 (cujo Triangle dispara Filter e
+    // WearItem juntos; o menu ativo consome).
+    [HarmonyPatch(typeof(InputController), "PollInput_MenuFilter")]
+    internal static class Patch_InputController_PollInput_MenuFilter_P2
+    {
+        static void Postfix(ref bool __result)
+        {
+            try
+            {
+                try
+                {
+                    if (P2CompassPatch.RouteMenuToP2Only())
+                    {
+                        bool p2b = false;
+                        try { p2b = P1OnlyPoll.P2AltDown(); } catch { p2b = false; }
+                        __result = p2b;
+                        return;
+                    }
+                }
+                catch { }
+                if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
+                try { if (P2MapPatch.BlockP2MenuInput()) return; } catch { }
+                try { if (P1OnlyPoll.P2AltDown()) __result = true; } catch { }
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_MenuFilter postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    // Square do P2 (botao 2) = troca tudo/nada no popup de split (JSButton2):
+    // mesmo caso do Filter — binding pad-1-only, OR proprio.
+    [HarmonyPatch(typeof(InputController), "PollInput_MenuItemCountAllOrNothing")]
+    internal static class Patch_InputController_PollInput_MenuItemCountAllOrNothing_P2
+    {
+        static void Postfix(ref bool __result)
+        {
+            try
+            {
+                try
+                {
+                    if (P2CompassPatch.RouteMenuToP2Only())
+                    {
+                        bool p2b = false;
+                        try { p2b = P2PausePatch.IsP2BinItemDown(); } catch { p2b = false; }
+                        __result = p2b;
+                        return;
+                    }
+                }
+                catch { }
+                if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
+                try { if (P2MapPatch.BlockP2MenuInput()) return; } catch { }
+                try { if (P2PausePatch.IsP2BinItemDown()) __result = true; } catch { }
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_MenuItemCountAllOrNothing postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
+    // Start/Options do P2 (botoes 7/9) = Sort no inventario (SortInventory e
+    // Start do P1; Rewired nao agrega o joy[1]). Reaproveita IsP2PauseDown como
+    // borda de Start. Sem conflito: Sort so e lido em inventario/swap; o
+    // fechar-pausa via Start vive na fase PAUSEMENU.
+    [HarmonyPatch(typeof(InputController), "PollInput_MenuSort")]
+    internal static class Patch_InputController_PollInput_MenuSort_P2
+    {
+        static void Postfix(ref bool __result)
+        {
+            try
+            {
+                try
+                {
+                    if (P2CompassPatch.RouteMenuToP2Only())
+                    {
+                        bool p2b = false;
+                        try { p2b = P2PausePatch.IsP2PauseDown(); } catch { p2b = false; }
+                        __result = p2b;
+                        return;
+                    }
+                }
+                catch { }
+                if (__result) return;
+                try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
+                try { if (P2MapPatch.BlockP2MenuInput()) return; } catch { }
+                try { if (P2PausePatch.IsP2PauseDown()) __result = true; } catch { }
+            }
+            catch (Exception ex)
+            {
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] P2PausePatch PollInput_MenuSort postfix fail: {0}: {1}", ex.GetType().Name, ex.Message)); } catch { }
+            }
+        }
+    }
+
     [HarmonyPatch(typeof(InputController), "PollInput_MenuBinItem")]
     internal static class Patch_InputController_PollInput_MenuBinItem_P2
     {
@@ -1462,6 +1657,8 @@ namespace YonderMultiplayerMod.Core
                 catch { }
                 if (__result) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
+                try { if (P2MapPatch.BlockP2MenuInput()) return; } catch { }
+                try { if (P2PausePatch.IsP2BinItemDown()) __result = true; } catch { }
             }
             catch (Exception ex)
             {
