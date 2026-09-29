@@ -134,6 +134,65 @@ namespace YonderMultiplayerMod.Core
             catch { return false; }
         }
 
+        internal static bool IsMenuConfirmPhase()
+        {
+            // Fases de menu onde South (X) e "confirmar": inventario e pausa.
+            // TRADE fica de fora de proposito (Square tem papel proprio la).
+            try
+            {
+                if (GameController.instance == null) return false;
+                object phase = null;
+                try { phase = GameController.instance.GetGamePhase(); } catch { phase = null; }
+                if (ReferenceEquals(phase, null)) return false;
+                string s = "";
+                try { s = phase.ToString(); } catch { s = ""; }
+                try { if (s == "INVENTORY") return true; } catch { }
+                try { if (s == "PAUSEMENU") return true; } catch { }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        internal static bool IsP2AffirmDown()
+        {
+            // South/X puro do pad 2 (botao 0) — borda. Sem Square (Button2):
+            // no inventario Square = BinItem e no trade = AcceptTrade; virar
+            // Affirmative causaria acao dupla. JumpDown do P2 ja e so botao 0.
+            try
+            {
+                try
+                {
+                    IInputSource src = _injectedP2Source;
+                    if (ReferenceEquals(src, null))
+                    {
+                        try
+                        {
+                            Type pluginType = Type.GetType("Plugin, YonderMultiplayerMod");
+                            if (!ReferenceEquals(pluginType, null))
+                            {
+                                var prop = pluginType.GetProperty("P2SourceStatic");
+                                if (!ReferenceEquals(prop, null))
+                                {
+                                    object val = prop.GetValue(null, null);
+                                    if (val is IInputSource) src = (IInputSource)val;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                    if (!ReferenceEquals(src, null))
+                    {
+                        try { if (src.JumpDown()) return true; } catch { }
+                    }
+                }
+                catch { }
+                try { if (TryGetRewiredJoystick2ButtonDown(0)) return true; } catch { }
+                try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) return true; } catch { }
+            }
+            catch { }
+            return false;
+        }
+
         private static bool TryGetRewiredJoystick2ButtonDown(int buttonIndex)
         {
             try
@@ -201,7 +260,17 @@ namespace YonderMultiplayerMod.Core
                 // Fora de DIALOGUE (TRADE, INVENTORY, etc.) o Square do P2 (Button2)
                 // precisa chegar intacto ao poll vanilla — ex. MENU_ACCEPTTRADE no
                 // trade usa JSButton2, e sem este gate o Square virava Affirmative (X).
-                try { if (!P2DialoguePatch.IsDialoguePhase()) return; } catch { return; }
+                // Excecao: INVENTORY/PAUSEMENU ganham OR South-only (X confirma
+                // selecao; Square continua intacto p/ BinItem) — ver abaixo.
+                try
+                {
+                    if (!P2DialoguePatch.IsDialoguePhase())
+                    {
+                        try { if (!__result && P2DialoguePatch.IsMenuConfirmPhase() && P2DialoguePatch.IsP2AffirmDown()) __result = true; } catch { }
+                        return;
+                    }
+                }
+                catch { return; }
                 if (__result) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 try { if (YonderMultiplayerMod.Core.P2MapPatch.BlockP2MenuInput()) return; } catch { }
@@ -236,7 +305,16 @@ namespace YonderMultiplayerMod.Core
                 try { if (YonderMultiplayerMod.Core.P2MapPatch.IsMapSessionAlive()) return; } catch { }
                 // Whitelist DIALOGUE (ver Affirm acima): fora de dialogo nao misturar
                 // o advance do P2 (Square/Button2) no poll vanilla — protege o TRADE.
-                try { if (!P2DialoguePatch.IsDialoguePhase()) return; } catch { return; }
+                // INVENTORY/PAUSEMENU ganham OR South-only (X confirma, Square intacto).
+                try
+                {
+                    if (!P2DialoguePatch.IsDialoguePhase())
+                    {
+                        try { if (!__result && P2DialoguePatch.IsMenuConfirmPhase() && P2DialoguePatch.IsP2AffirmDown()) __result = true; } catch { }
+                        return;
+                    }
+                }
+                catch { return; }
                 if (__result) return;
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 try { if (P2DialoguePatch.IsP2DialogueAdvanceDown()) __result = true; } catch { }
