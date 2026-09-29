@@ -44,6 +44,9 @@ namespace YonderMultiplayerMod.Core
         /// <summary>Se true, clona PP_JDoF bloom/exposure + PP_PostLighting fog para P2 (RTX 4060 ~2x blit). Mantem HBAO off e GlobalUI como dono da UI (DrawWithCB suprimido). Default true para testar.</summary>
         public static bool P2FullBloomFog = true;
 
+        /// <summary>INC1: exposicao independente por viewport. Salva/restaura _Prev* blur globals + singleton PP_JDoF.instance ao redor do render P2 e desvia TAA do P2 (usa blit direto). Default true — reverta para false se voltar o vazamento.</summary>
+        public static bool P2ExposureIndependent = true;
+
         /// <summary>Multiplicador da cadeia orbital da camera P2 sobre o vanilla (1.0 = vanilla exato:
         /// InputController.PlayerInput_Movement x8 quando non-smooth + CameraController.EvaluateOrbitCamera
         /// com rotateSumRate 0.8, rotateMaxRateX 86 / Y 120, dampenRotate 6.5, CurveInOut e num2 polar).
