@@ -307,7 +307,12 @@ namespace YonderMultiplayerMod.Core
                     float c = ApplyDeadzoneClamp(a);
                     if (Math.Abs(c) > 0.001f) { TryLogDpad("X", c, "Horizontal2"); return c; }
                 }
-                // D-pad fallback — hat disjunto X (hat.x) + axis 6 raw (bypass axisCount) + Unity 6
+                // D-pad fallback — hat disjunto X (hat.x) + axis 6 raw (bypass axisCount) + Unity 6.
+                // Polaridade: o eixo 6 cru e PADRAO (esquerda=-1), igual ao stick e aos
+                // botoes. (Uma nota antiga alegava inversao com base em logs pos-flip;
+                // deducao cruzada — stick corrigido + D-pad do P1 correto + DLL atual +
+                // sintoma persistente — prova polaridade padrao.) Nao negar aqui: o
+                // postfix de menu aplica a unica negacao para a convencao de menu.
                 float dpad = float.NaN;
                 try { dpad = TryGetRewiredHatX(); } catch { dpad = float.NaN; }
                 if (!float.IsNaN(dpad) && Math.Abs(dpad) > 0.001f)
@@ -479,11 +484,15 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                // So botoes de cursor puros (D-pad L/R + fallbacks). NUNCA botoes com
-                // acao global (6=Share alterna split H/V, 7=Start abre pausa) — eles
-                // injetariam movimento fantasma no menu junto da acao real.
-                int[] leftX = new int[] { 12, 15 };
-                int[] rightX = new int[] { 14 };
+                // D-pad Rewired numerado em sentido horario a partir do up (11=up,
+                // 12=right, 13=down, 14=left — Y confirma 11/13). Evidencia via log
+                // verbose: segurando LEFT fisico, dispara o grupo do 14 (X=+1);
+                // segurando RIGHT, dispara o grupo {12,15} (X=-1). Grupos mantidos
+                // como observados (o log nao separa 12 de 15; 15 segue como fallback
+                // do lado direito). Retorna polaridade padrao (esquerda=-1); o postfix
+                // de menu nega para a convencao de menu (esquerda=+1).
+                int[] leftX = new int[] { 14 };
+                int[] rightX = new int[] { 12, 15 };
                 for (int i = 0; i < leftX.Length; i++)
                 {
                     int b = leftX[i];
@@ -912,6 +921,9 @@ namespace YonderMultiplayerMod.Core
     {
         static void Postfix(ref float __result)
         {
+            // Menus falam X invertido (esquerda=+1: teclado MOVELEFT pesa +1 e o
+            // vanilla aplica bFlip nos eixos). O valor cru do P2 precisa da mesma
+            // negacao — sem ela, esquerda fisica vira direita no menu.
             try
             {
                 try
@@ -920,7 +932,7 @@ namespace YonderMultiplayerMod.Core
                     {
                         float p2r = 0f;
                         try { p2r = P2PausePatch.GetP2MenuMoveX(); } catch { p2r = 0f; }
-                        __result = p2r;
+                        __result = -p2r;
                         return;
                     }
                 }
@@ -929,7 +941,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
-                if (Math.Abs(p2) > 0.001f) __result = p2;
+                if (Math.Abs(p2) > 0.001f) __result = -p2;
             }
             catch (Exception ex)
             {
@@ -974,6 +986,7 @@ namespace YonderMultiplayerMod.Core
     {
         static void Postfix(ref float __result)
         {
+            // Ver MenuMoveX: X de menu e invertido (esquerda=+1) — negar o cru do P2.
             try
             {
                 try
@@ -982,7 +995,7 @@ namespace YonderMultiplayerMod.Core
                     {
                         float p2r = 0f;
                         try { p2r = P2PausePatch.GetP2MenuMoveX(); } catch { p2r = 0f; }
-                        __result = p2r;
+                        __result = -p2r;
                         return;
                     }
                 }
@@ -991,7 +1004,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
-                if (Math.Abs(p2) > 0.001f) __result = p2;
+                if (Math.Abs(p2) > 0.001f) __result = -p2;
             }
             catch (Exception ex)
             {
@@ -1036,6 +1049,7 @@ namespace YonderMultiplayerMod.Core
     {
         static void Postfix(ref float __result)
         {
+            // Ver MenuMoveX: X de menu e invertido (esquerda=+1) — negar o cru do P2.
             try
             {
                 try
@@ -1044,7 +1058,7 @@ namespace YonderMultiplayerMod.Core
                     {
                         float p2r = 0f;
                         try { p2r = P2PausePatch.GetP2MenuMoveX(); } catch { p2r = 0f; }
-                        __result = p2r;
+                        __result = -p2r;
                         return;
                     }
                 }
@@ -1053,7 +1067,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
-                if (Math.Abs(p2) > 0.001f) __result = p2;
+                if (Math.Abs(p2) > 0.001f) __result = -p2;
             }
             catch (Exception ex)
             {
@@ -1099,6 +1113,7 @@ namespace YonderMultiplayerMod.Core
     {
         static void Postfix(ref float __result)
         {
+            // Ver MenuMoveX: X de menu e invertido (esquerda=+1) — negar o cru do P2.
             try
             {
                 try
@@ -1107,7 +1122,7 @@ namespace YonderMultiplayerMod.Core
                     {
                         float p2r = 0f;
                         try { p2r = P2PausePatch.GetP2MenuMoveX(); } catch { p2r = 0f; }
-                        __result = p2r;
+                        __result = -p2r;
                         return;
                     }
                 }
@@ -1116,7 +1131,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
-                if (Math.Abs(p2) > 0.001f) __result = p2;
+                if (Math.Abs(p2) > 0.001f) __result = -p2;
             }
             catch (Exception ex)
             {
@@ -1163,6 +1178,7 @@ namespace YonderMultiplayerMod.Core
     {
         static void Postfix(ref float __result)
         {
+            // Ver MenuMoveX: X de menu e invertido (esquerda=+1) — negar o cru do P2.
             try
             {
                 try
@@ -1171,7 +1187,7 @@ namespace YonderMultiplayerMod.Core
                     {
                         float p2r = 0f;
                         try { p2r = P2PausePatch.GetP2MenuMoveX(); } catch { p2r = 0f; }
-                        __result = p2r;
+                        __result = -p2r;
                         return;
                     }
                 }
@@ -1180,8 +1196,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
-                // SliderLeft espera -1 para left; GetP2MenuMoveX já retorna -1 para left
-                if (Math.Abs(p2) > 0.001f) __result = p2;
+                if (Math.Abs(p2) > 0.001f) __result = -p2;
             }
             catch (Exception ex)
             {
@@ -1195,6 +1210,7 @@ namespace YonderMultiplayerMod.Core
     {
         static void Postfix(ref float __result)
         {
+            // Ver MenuMoveX: X de menu e invertido (esquerda=+1) — negar o cru do P2.
             try
             {
                 try
@@ -1203,7 +1219,7 @@ namespace YonderMultiplayerMod.Core
                     {
                         float p2r = 0f;
                         try { p2r = P2PausePatch.GetP2MenuMoveX(); } catch { p2r = 0f; }
-                        __result = p2r;
+                        __result = -p2r;
                         return;
                     }
                 }
@@ -1212,7 +1228,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (P2CompassPatch.BlockP2MenuInput()) return; } catch { }
                 float p2 = 0f;
                 try { p2 = P2PausePatch.GetP2MenuMoveX(); } catch { p2 = 0f; }
-                if (Math.Abs(p2) > 0.001f) __result = p2;
+                if (Math.Abs(p2) > 0.001f) __result = -p2;
             }
             catch (Exception ex)
             {
