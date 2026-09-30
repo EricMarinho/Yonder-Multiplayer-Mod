@@ -54,6 +54,7 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonDown(7) || PadRouter.IsP2ButtonDown(9)) return true; } } catch { }
                 try
                 {
                     IInputSource src = _injectedP2Source;
@@ -90,6 +91,7 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
 
+                if (PadRouter.IsBound) return false;
                 try { if (TryGetRewiredJoystick2ButtonDown(7)) return true; } catch { }
                 try { if (TryGetRewiredJoystick2ButtonDown(9)) return true; } catch { }
                 try { if (Input.GetKeyDown(KeyCode.Joystick2Button7)) return true; } catch { }
@@ -103,6 +105,7 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonDown(1)) return true; } } catch { }
                 try
                 {
                     IInputSource src = _injectedP2Source;
@@ -139,6 +142,7 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
 
+                if (PadRouter.IsBound) return false;
                 try { if (TryGetRewiredJoystick2ButtonDown(1)) return true; } catch { }
                 try { if (Input.GetKeyDown(KeyCode.Joystick2Button1)) return true; } catch { }
                 try { if (Input.GetKeyDown(KeyCode.Escape)) return true; } catch { }
@@ -149,6 +153,7 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP2BinItemDown()
         {
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonDown(2)) return true; } } catch { }
             // BinItem (detalhes) = botao X do pad (Joy2Button2), mesmo do Interact do P2.
             try
             {
@@ -179,6 +184,7 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
 
+                if (PadRouter.IsBound) return false;
                 try { if (TryGetRewiredJoystick2ButtonDown(2)) return true; } catch { }
                 try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) return true; } catch { }
             }
@@ -188,6 +194,7 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP2TabLeftDown()
         {
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonDown(4)) return true; return false; } } catch { }
             // Bumpers do pad 2 (LB = botao 4): troca de aba nos menus (borda).
             try
             {
@@ -200,6 +207,7 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP2TabRightDown()
         {
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonDown(5)) return true; return false; } } catch { }
             // Bumpers do pad 2 (RB = botao 5): troca de aba nos menus (borda).
             try
             {

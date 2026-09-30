@@ -370,6 +370,15 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP1InventoryDown()
         {
+            try
+            {
+                if (PadRouter.IsBound)
+                {
+                    try { if (Input.GetKeyDown(KeyCode.Tab)) return true; } catch { }
+                    try { if (PadRouter.IsP1ButtonDown(3)) return true; } catch { }
+                    return false;
+                }
+            } catch { }
             // Teclado Tab + Triangle do pad 1 (Joy1Button3 / Rewired joy 0 btn 3).
             try { if (Input.GetKeyDown(KeyCode.Tab)) return true; } catch { }
             try { if (Input.GetKeyDown(KeyCode.Joystick1Button3)) return true; } catch { }
@@ -379,6 +388,15 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP2InventoryDown()
         {
+            try
+            {
+                if (PadRouter.IsBound)
+                {
+                    try { if (PadRouter.IsP2ButtonDown(3)) return true; } catch { }
+                    try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InventoryDown()) return true; } catch { }
+                    return false;
+                }
+            } catch { }
             try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InventoryDown()) return true; } catch { }
             try { if (RewiredBtnDown(1, 3)) return true; } catch { }
             try { if (Input.GetKeyDown(KeyCode.Joystick2Button3)) return true; } catch { }

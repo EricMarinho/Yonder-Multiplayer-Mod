@@ -212,6 +212,14 @@ namespace YonderMultiplayerMod.Core
 
                 if (!shouldJoin) return;
 
+                // Bind pad estavel antes de RequestP2Join — quem disparou agora fica P2 (Steam shuffle-proof)
+                try { if (!PadRouter.IsBound) PadRouter.BindAtJoin(); } catch { }
+                try
+                {
+                    if (PadRouter.IsBound && !ReferenceEquals(_logger, null))
+                        _logger.LogInfo(string.Format("[YonderMultiplayerMod] PadRouter pre-join {0}", PadRouter.Dump()));
+                } catch { }
+
                 bool first;
                 try { first = PlayerRegistry.RequestP2Join(); }
                 catch (Exception ex)

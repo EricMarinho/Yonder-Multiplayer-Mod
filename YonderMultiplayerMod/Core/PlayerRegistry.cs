@@ -154,6 +154,7 @@ namespace YonderMultiplayerMod.Core
                 lock (_lock) { _p2 = null; _p2JoinRequested = false; }
                 try { Debug.Log("[YonderMultiplayerMod] join reset"); } catch { }
                 try { P2InputGuard.UnregisterAll(); } catch { }
+                try { PadRouter.Reset(); } catch { }
             }
             catch { }
         }
@@ -164,6 +165,7 @@ namespace YonderMultiplayerMod.Core
             {
                 lock (_lock) { _p2JoinRequested = false; }
                 try { Debug.Log("[YonderMultiplayerMod] join reset"); } catch { }
+                try { if (!IsP2Active) PadRouter.Reset(); } catch { try { PadRouter.Reset(); } catch { } }
             }
             catch { }
         }
@@ -172,6 +174,7 @@ namespace YonderMultiplayerMod.Core
         public static void ResetForTesting()
         {
             lock (_lock) { _p2JoinRequested = false; _p2 = null; }
+            try { PadRouter.Reset(); } catch { }
         }
     }
 }

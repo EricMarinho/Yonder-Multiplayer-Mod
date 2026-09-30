@@ -40,6 +40,32 @@ namespace YonderMultiplayerMod.Core
             {
                 TryPollRewiredAnyButton();
 
+                // PadRouter bound: use stable pad mapping (Steam shuffle-proof)
+                if (PadRouter.IsBound)
+                {
+                    if (PlayerIndex == 0)
+                    {
+                        for (int i = 0; i < 20; i++) { try { if (PadRouter.IsP1ButtonDown(i)) return true; } catch { } }
+                        // P1 KB not counted as "any" for join; only pad
+                        return false;
+                    }
+                    else
+                    {
+                        for (int i = 0; i < 20; i++) { try { if (PadRouter.IsP2ButtonDown(i)) return true; } catch { } }
+                        // also axis trigger counts as any for join
+                        try
+                        {
+                            for (int a = 0; a < 4; a++)
+                            {
+                                float v = PadRouter.GetP2Axis(a);
+                                if (!float.IsNaN(v) && Math.Abs(v) > 0.6f) return true;
+                            }
+                        } catch { }
+                        return false;
+                    }
+                }
+
+                // Unbound pre-join: scan ALL joysticks (Rewired + Unity) so P2-first on either slot still joins
                 if (PlayerIndex == 0)
                 {
                     for (int i = 0; i < 20; i++)
@@ -55,20 +81,63 @@ namespace YonderMultiplayerMod.Core
                 }
                 else
                 {
-                    for (int i = 0; i < 20; i++)
+                    // Unity any slot
+                    for (int slot = 1; slot <= 4; slot++)
                     {
-                        try
+                        for (int i = 0; i < 20; i++)
                         {
-                            KeyCode kc = (KeyCode)((int)KeyCode.Joystick2Button0 + i);
-                            if (Input.GetKeyDown(kc)) return true;
+                            try
+                            {
+                                int base0 = (int)KeyCode.Joystick1Button0 + (slot - 1) * 20;
+                                KeyCode kc = (KeyCode)(base0 + i);
+                                if (Input.GetKeyDown(kc)) return true;
+                            } catch { }
                         }
-                        catch { }
                     }
+                    // Rewired any joystick
                     try
                     {
-                        if (TryGetRewiredJoystick1ButtonDown()) return true;
-                    }
-                    catch { }
+                        int cnt = 0;
+                        try
+                        {
+                            Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                            if (!ReferenceEquals(t, null))
+                            {
+                                var cp = t.GetProperty("controllers");
+                                if (!ReferenceEquals(cp, null))
+                                {
+                                    object co = cp.GetValue(null, null);
+                                    if (!ReferenceEquals(co, null))
+                                    {
+                                        var jsProp = co.GetType().GetProperty("Joysticks");
+                                        object js = null;
+                                        if (!ReferenceEquals(jsProp, null)) try { js = jsProp.GetValue(co, null); } catch { }
+                                        if (!ReferenceEquals(js, null))
+                                        {
+                                            var cProp = js.GetType().GetProperty("Count");
+                                            if (!ReferenceEquals(cProp, null)) { object c = cProp.GetValue(js, null); if (c is int) cnt = (int)c; }
+                                        }
+                                    }
+                                }
+                            }
+                        } catch { cnt = 0; }
+                        for (int ji = 0; ji < cnt; ji++)
+                        {
+                            for (int b = 0; b < 20; b++)
+                            {
+                                try { if (TryGetRewiredJoystickIndexButtonDown(ji, b)) return true; } catch { }
+                            }
+                            // axis trigger also counts as join
+                            for (int a = 0; a < 4; a++)
+                            {
+                                try
+                                {
+                                    float v = TryGetRewiredJoystickAxis(ji, a);
+                                    if (!float.IsNaN(v) && Math.Abs(v) > 0.6f) return true;
+                                } catch { }
+                            }
+                        }
+                    } catch { }
                     return false;
                 }
             }
@@ -292,6 +361,11 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                if (PadRouter.IsBound)
+                {
+                    if (PlayerIndex == 0) return PadRouter.GetP1MoveX();
+                    else return PadRouter.GetP2MoveX();
+                }
                 if (PlayerIndex == 0)
                 {
                     // Pad-1 exclusivo: joystick[0] bruto + teclado.
@@ -366,6 +440,11 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                if (PadRouter.IsBound)
+                {
+                    if (PlayerIndex == 0) return PadRouter.GetP1MoveY();
+                    else return PadRouter.GetP2MoveY();
+                }
                 if (PlayerIndex == 0)
                 {
                     // Pad-1 exclusivo (ver MoveX): sem action agregada, sem eixo Unity generico.
@@ -430,6 +509,12 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (PlayerIndex == 0) return 0f;
+                if (PadRouter.IsBound)
+                {
+                    float v = PadRouter.GetP2Axis(2);
+                    if (!float.IsNaN(v) && Math.Abs(v) > 0.001f) { float c = ApplyDeadzoneClamp(v); if (Math.Abs(c) > 0.001f) return c; return 0f; }
+                    return 0f;
+                }
                 float joy = TryGetRewiredJoystick2Axis(2);
                 if (!float.IsNaN(joy) && Math.Abs(joy) > 0.001f)
                 {
@@ -465,6 +550,12 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (PlayerIndex == 0) return 0f;
+                if (PadRouter.IsBound)
+                {
+                    float v = PadRouter.GetP2Axis(3);
+                    if (!float.IsNaN(v) && Math.Abs(v) > 0.001f) { float c = ApplyDeadzoneClamp(v); if (Math.Abs(c) > 0.001f) return c; return 0f; }
+                    return 0f;
+                }
                 float joy = TryGetRewiredJoystick2Axis(3);
                 if (!float.IsNaN(joy) && Math.Abs(joy) > 0.001f)
                 {
@@ -586,6 +677,11 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                if (PadRouter.IsBound)
+                {
+                    if (PlayerIndex == 0) return PadRouter.IsP1JumpDown();
+                    else return PadRouter.IsP2JumpDown();
+                }
                 if (PlayerIndex == 0)
                 {
                     try { if (Input.GetKeyDown(KeyCode.Space)) return true; } catch { }
@@ -608,6 +704,11 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                if (PadRouter.IsBound)
+                {
+                    if (PlayerIndex == 0) { if (Input.GetKeyDown(KeyCode.E)) return true; return PadRouter.IsP1ButtonDown(2); }
+                    else return PadRouter.IsP2ButtonDown(2);
+                }
                 if (PlayerIndex == 0)
                 {
                     try { if (Input.GetKeyDown(KeyCode.E)) return true; } catch { }
@@ -628,6 +729,11 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                if (PadRouter.IsBound)
+                {
+                    if (PlayerIndex == 0) { if (Input.GetKeyDown(KeyCode.Q)) return true; return PadRouter.IsP1ButtonDown(3); }
+                    else return PadRouter.IsP2ButtonDown(3);
+                }
                 if (PlayerIndex == 0)
                 {
                     try { if (Input.GetKeyDown(KeyCode.Q)) return true; } catch { }
@@ -648,6 +754,11 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                if (PadRouter.IsBound)
+                {
+                    if (PlayerIndex == 0) return PadRouter.IsP1ButtonDown(4);
+                    else return PadRouter.IsP2ButtonDown(4);
+                }
                 if (PlayerIndex == 0)
                 {
                     try { if (Input.GetKeyDown(KeyCode.Joystick1Button4)) return true; } catch { }
@@ -671,6 +782,7 @@ namespace YonderMultiplayerMod.Core
                 // Borda (Down), nao held. Mesma tecla fisica do AltInteract do P2;
                 // a prioridade (alt primeiro, senao inventario) mora no chamador
                 // (P2InventoryPatch), que e single-caller do trigger.
+                if (PadRouter.IsBound) { if (PlayerIndex == 0) return false; return PadRouter.IsP2ButtonDown(3); }
                 if (PlayerIndex == 0) return false;
                 try { if (TryGetRewiredJoystick2ButtonDown(3)) return true; } catch { }
                 try { if (Input.GetKeyDown(KeyCode.Joystick2Button3)) return true; } catch { }
@@ -683,6 +795,11 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                if (PadRouter.IsBound)
+                {
+                    if (PlayerIndex == 0) return PadRouter.IsP1ButtonDown(5);
+                    else return PadRouter.IsP2ButtonDown(5);
+                }
                 if (PlayerIndex == 0)
                 {
                     try { if (Input.GetKeyDown(KeyCode.Joystick1Button5)) return true; } catch { }
@@ -740,6 +857,23 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                if (PadRouter.IsBound)
+                {
+                    if (PlayerIndex == 0)
+                    {
+                        try { if (Input.GetKey(KeyCode.Mouse0)) return true; } catch { }
+                        try { if (PadRouter.IsP1ButtonHeld(2)) return true; } catch { }
+                        try { if (PadRouter.IsP1ButtonHeld(7)) return true; } catch { }
+                        return false;
+                    }
+                    else
+                    {
+                        try { if (PadRouter.IsP2ButtonHeld(2)) return true; } catch { }
+                        try { if (PadRouter.IsP2ButtonHeld(7)) return true; } catch { }
+                        try { if (PadRouter.IsP2ButtonHeld(3)) return true; } catch { }
+                        return false;
+                    }
+                }
                 if (PlayerIndex == 0)
                 {
                     try { if (Input.GetKey(KeyCode.Mouse0)) return true; } catch { }
@@ -786,18 +920,28 @@ namespace YonderMultiplayerMod.Core
                 bool isRewired = false;
                 try
                 {
-                    float rw2 = TryGetRewiredJoystick2Axis(4);
-                    if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; }
+                    if (PadRouter.IsBound)
+                    {
+                        float rw2 = PadRouter.GetP2Axis(4);
+                        if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; }
+                        else { rw2 = PadRouter.GetP2Axis(8); if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; } }
+                        if (!hasAxis) { try { int slot = PadRouter.P2RewiredIdx + 1; cur = Input.GetAxis(string.Format("Joystick {0} Axis 3", slot)); hasAxis = true; isRewired = false; } catch { } if (float.IsNaN(cur)) hasAxis = false; }
+                    }
                     else
                     {
-                        rw2 = TryGetRewiredJoystick2Axis(8);
+                        float rw2 = TryGetRewiredJoystick2Axis(4);
                         if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; }
-                    }
-                    if (!hasAxis)
-                    {
-                        float a2 = float.NaN;
-                        try { a2 = Input.GetAxis("Joystick 2 Axis 3"); hasAxis = true; cur = a2; isRewired = false; } catch { }
-                        if (float.IsNaN(cur)) hasAxis = false;
+                        else
+                        {
+                            rw2 = TryGetRewiredJoystick2Axis(8);
+                            if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; }
+                        }
+                        if (!hasAxis)
+                        {
+                            float a2 = float.NaN;
+                            try { a2 = Input.GetAxis("Joystick 2 Axis 3"); hasAxis = true; cur = a2; isRewired = false; } catch { }
+                            if (float.IsNaN(cur)) hasAxis = false;
+                        }
                     }
                 }
                 catch { hasAxis = false; cur = float.NaN; isRewired = false; }
@@ -867,18 +1011,28 @@ namespace YonderMultiplayerMod.Core
                 bool isRewired = false;
                 try
                 {
-                    float rw2 = TryGetRewiredJoystick2Axis(5);
-                    if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; }
+                    if (PadRouter.IsBound)
+                    {
+                        float rw2 = PadRouter.GetP2Axis(5);
+                        if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; }
+                        else { rw2 = PadRouter.GetP2Axis(9); if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; } }
+                        if (!hasAxis) { try { int slot = PadRouter.P2RewiredIdx + 1; cur = Input.GetAxis(string.Format("Joystick {0} Axis 3", slot)); hasAxis = true; isRewired = false; } catch { } if (float.IsNaN(cur)) hasAxis = false; }
+                    }
                     else
                     {
-                        rw2 = TryGetRewiredJoystick2Axis(9);
+                        float rw2 = TryGetRewiredJoystick2Axis(5);
                         if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; }
-                    }
-                    if (!hasAxis)
-                    {
-                        float a2 = float.NaN;
-                        try { a2 = Input.GetAxis("Joystick 2 Axis 3"); hasAxis = true; cur = a2; isRewired = false; } catch { }
-                        if (float.IsNaN(cur)) hasAxis = false;
+                        else
+                        {
+                            rw2 = TryGetRewiredJoystick2Axis(9);
+                            if (!float.IsNaN(rw2)) { cur = rw2; hasAxis = true; isRewired = true; }
+                        }
+                        if (!hasAxis)
+                        {
+                            float a2 = float.NaN;
+                            try { a2 = Input.GetAxis("Joystick 2 Axis 3"); hasAxis = true; cur = a2; isRewired = false; } catch { }
+                            if (float.IsNaN(cur)) hasAxis = false;
+                        }
                     }
                 }
                 catch { hasAxis = false; cur = float.NaN; isRewired = false; }
@@ -1111,6 +1265,22 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                if (PadRouter.IsBound)
+                {
+                    if (PlayerIndex == 0)
+                    {
+                        try { if (Input.GetKeyDown(KeyCode.Escape)) return true; } catch { }
+                        try { if (PadRouter.IsP1ButtonDown(7)) return true; } catch { }
+                        try { if (PadRouter.IsP1ButtonDown(9)) return true; } catch { }
+                        return false;
+                    }
+                    else
+                    {
+                        try { if (PadRouter.IsP2ButtonDown(7)) return true; } catch { }
+                        try { if (PadRouter.IsP2ButtonDown(9)) return true; } catch { }
+                        return false;
+                    }
+                }
                 if (PlayerIndex == 0)
                 {
                     try { if (Input.GetKeyDown(KeyCode.Escape)) return true; } catch { }
@@ -1136,6 +1306,20 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                if (PadRouter.IsBound)
+                {
+                    if (PlayerIndex == 0)
+                    {
+                        try { if (Input.GetKeyDown(KeyCode.Escape)) return true; } catch { }
+                        try { if (PadRouter.IsP1ButtonDown(1)) return true; } catch { }
+                        return false;
+                    }
+                    else
+                    {
+                        try { if (PadRouter.IsP2ButtonDown(1)) return true; } catch { }
+                        return false;
+                    }
+                }
                 if (PlayerIndex == 0)
                 {
                     try { if (Input.GetKeyDown(KeyCode.Escape)) return true; } catch { }
@@ -1164,6 +1348,13 @@ namespace YonderMultiplayerMod.Core
                 // senao todo L1 do P2 em mundo aberto abre bussola em vez de trocar ferramenta.
                 // Rewired player action nao existe p/ P2 (playerCount=1), entao
                 // eh o unico caminho. Edge (Down), nao held.
+                if (PadRouter.IsBound)
+                {
+                    if (PlayerIndex == 0) { try { if (TryGetRewiredPlayerActionDown(0, "Compass")) return true; } catch { } return false; }
+                    try { if (PadRouter.IsP2ButtonDown(11)) return true; } catch { }
+                    try { if (GetRewiredJoystick2HatY() > 0.5f) { bool hatUp = true; bool edge = hatUp && !_prevCompassHatUp; try { _prevCompassHatUp = hatUp; } catch { } if (edge) return true; } else { try { _prevCompassHatUp = false; } catch { } } } catch { }
+                    return false;
+                }
                 if (PlayerIndex == 0)
                 {
                     try { if (TryGetRewiredPlayerActionDown(0, "Compass")) return true; } catch { }
@@ -1192,6 +1383,7 @@ namespace YonderMultiplayerMod.Core
                 // DPad-Down do pad 2 em NIVEL (held), nao borda: a borda e feita
                 // pelo chamador (P2MapPatch), que e single-caller do trigger, e os
                 // prefixos de poll usam nivel p/ supressao de leak sem consumir estado.
+                if (PadRouter.IsBound) { if (PlayerIndex == 0) return false; try { if (PadRouter.IsP2ButtonHeld(13)) return true; } catch { } try { float hy = GetRewiredJoystick2HatY(); if (!float.IsNaN(hy) && hy < -0.5f) return true; } catch { } return false; }
                 if (PlayerIndex == 0) return false;
                 try { if (TryGetRewiredJoystick2ButtonHeld(13)) return true; } catch { }
                 try { if (Input.GetKey(KeyCode.Joystick2Button13)) return true; } catch { }
@@ -1210,6 +1402,83 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                // PadRouter bound: use live P2 idx (Steam reorder-proof)
+                int targetIdx = 1;
+                try
+                {
+                    if (PadRouter.IsBound)
+                    {
+                        // resolve via PadRouter to handle swap/invert case
+                        // Use reflection to get live idx without exposing internal: query PadRouter Dump? Instead reuse logic by checking P2 idx
+                        int stored = PadRouter.P2RewiredIdx;
+                        // Re-resolve via internal method by calling PadRouter GetP2Axis dummy? Simpler: try stored idx with fallback scanning for hat
+                        // We'll attempt to find joystick with most hats or use P2's live idx via reflection helper
+                        // Direct: if PadRouter bound, brute force search for joystick that has hatCount>0 and matches P2 name/id
+                        // For now try P2 idx directly with fallback scan
+                        if (stored >= 0) targetIdx = stored;
+                        // validate stored still exists and has hat, else scan all for hat
+                        Type tTmp = Type.GetType("Rewired.ReInput, Rewired_Core");
+                        if (!ReferenceEquals(tTmp, null))
+                        {
+                            var cpTmp = tTmp.GetProperty("controllers");
+                            if (!ReferenceEquals(cpTmp, null))
+                            {
+                                object coTmp = cpTmp.GetValue(null, null);
+                                if (!ReferenceEquals(coTmp, null))
+                                {
+                                    var jsPropTmp = coTmp.GetType().GetProperty("Joysticks");
+                                    object jsTmp = null;
+                                    if (!ReferenceEquals(jsPropTmp, null)) try { jsTmp = jsPropTmp.GetValue(coTmp, null); } catch { }
+                                    if (!ReferenceEquals(jsTmp, null))
+                                    {
+                                        int cntTmp = 0;
+                                        try { var cProp = jsTmp.GetType().GetProperty("Count"); if (!ReferenceEquals(cProp, null)) { object c = cProp.GetValue(jsTmp, null); if (c is int) cntTmp = (int)c; } } catch { }
+                                        // if targetIdx out of range or no hat, scan for any with hatCount>0
+                                        bool needScan = false;
+                                        if (targetIdx < 0 || targetIdx >= cntTmp) needScan = true;
+                                        else
+                                        {
+                                            try
+                                            {
+                                                var giTmp = jsTmp.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                                                object jTmp = null;
+                                                if (!ReferenceEquals(giTmp, null)) jTmp = giTmp.Invoke(jsTmp, new object[] { targetIdx });
+                                                int hc = 0;
+                                                if (!ReferenceEquals(jTmp, null))
+                                                {
+                                                    var hcProp = jTmp.GetType().GetProperty("hatCount");
+                                                    if (ReferenceEquals(hcProp, null)) hcProp = jTmp.GetType().GetProperty("HatCount");
+                                                    if (!ReferenceEquals(hcProp, null)) { object v = hcProp.GetValue(jTmp, null); if (v is int) hc = (int)v; }
+                                                }
+                                                if (hc <= 0) needScan = true;
+                                            } catch { needScan = true; }
+                                        }
+                                        if (needScan)
+                                        {
+                                            for (int hi = 0; hi < cntTmp; hi++)
+                                            {
+                                                try
+                                                {
+                                                    var gi2 = jsTmp.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                                                    object j2 = null;
+                                                    if (!ReferenceEquals(gi2, null)) j2 = gi2.Invoke(jsTmp, new object[] { hi });
+                                                    if (ReferenceEquals(j2, null)) continue;
+                                                    var hc2 = j2.GetType().GetProperty("hatCount");
+                                                    if (ReferenceEquals(hc2, null)) hc2 = j2.GetType().GetProperty("HatCount");
+                                                    if (ReferenceEquals(hc2, null)) continue;
+                                                    object v2 = hc2.GetValue(j2, null);
+                                                    int hcVal = 0;
+                                                    if (v2 is int) hcVal = (int)v2;
+                                                    if (hcVal > 0) { targetIdx = hi; break; }
+                                                } catch { }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch { targetIdx = 1; }
                 Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
                 if (ReferenceEquals(t, null)) return float.NaN;
                 System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
@@ -1231,12 +1500,13 @@ namespace YonderMultiplayerMod.Core
                     if (!ReferenceEquals(cp, null)) { object c = cp.GetValue(joysticks, null); if (c is int) { count = (int)c; hasCount = true; } }
                 }
                 catch { }
-                if (hasCount && count <= 1) return float.NaN;
+                if (hasCount && targetIdx >= count) return float.NaN;
+                if (hasCount && count <= targetIdx) return float.NaN;
                 object joy2 = null;
                 try
                 {
                     var gi = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
-                    if (!ReferenceEquals(gi, null)) joy2 = gi.Invoke(joysticks, new object[] { 1 });
+                    if (!ReferenceEquals(gi, null)) joy2 = gi.Invoke(joysticks, new object[] { targetIdx });
                 }
                 catch { joy2 = null; }
                 if (ReferenceEquals(joy2, null)) return float.NaN;
@@ -1321,7 +1591,22 @@ namespace YonderMultiplayerMod.Core
                 bool isRewired = false;
                 try
                 {
-                    if (PlayerIndex == 0)
+                    if (PadRouter.IsBound)
+                    {
+                        float rw = float.NaN;
+                        if (PlayerIndex == 0) { rw = PadRouter.GetP1Axis(5); if (float.IsNaN(rw)) rw = PadRouter.GetP1Axis(9); }
+                        else { rw = PadRouter.GetP2Axis(5); if (float.IsNaN(rw)) rw = PadRouter.GetP2Axis(9); }
+                        if (!float.IsNaN(rw)) { cur = rw; hasAxis = true; isRewired = true; }
+                        else
+                        {
+                            // fallback Unity slot correlated to bound index
+                            int slot = 0;
+                            try { slot = (PlayerIndex == 0 ? PadRouter.P1RewiredIdx : PadRouter.P2RewiredIdx) + 1; } catch { slot = PlayerIndex + 1; }
+                            try { float a = Input.GetAxis(string.Format("Joystick {0} Axis 3", slot)); cur = a; hasAxis = true; isRewired = false; } catch { }
+                            if (float.IsNaN(cur)) hasAxis = false;
+                        }
+                    }
+                    else if (PlayerIndex == 0)
                     {
                         float rw = TryGetRewiredJoystick1Axis(5);
                         if (!float.IsNaN(rw)) { cur = rw; hasAxis = true; isRewired = true; }

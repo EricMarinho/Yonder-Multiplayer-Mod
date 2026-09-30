@@ -247,7 +247,14 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (ReferenceEquals(__instance, null)) return true;
-                return true;
+                bool isP2Active = false;
+                try { isP2Active = PlayerRegistry.IsP2Active; } catch { isP2Active = false; }
+                if (!isP2Active) return true;
+                // P1-only: KB + pad bound to P1 via PadRouter. Blocks P2 stick leaking into P1 vanilla aggregate.
+                float p1 = 0f;
+                try { p1 = PadRouter.GetP1MoveX(); } catch { p1 = 0f; }
+                __result = p1;
+                return false;
             }
             catch (Exception ex)
             {
@@ -265,7 +272,13 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (ReferenceEquals(__instance, null)) return true;
-                return true;
+                bool isP2Active = false;
+                try { isP2Active = PlayerRegistry.IsP2Active; } catch { isP2Active = false; }
+                if (!isP2Active) return true;
+                float p1 = 0f;
+                try { p1 = PadRouter.GetP1MoveY(); } catch { p1 = 0f; }
+                __result = p1;
+                return false;
             }
             catch (Exception ex)
             {
@@ -286,64 +299,21 @@ namespace YonderMultiplayerMod.Core
                 bool isP2Active = false;
                 try { isP2Active = PlayerRegistry.IsP2Active; } catch { isP2Active = false; }
                 if (!isP2Active) return true;
+                // PadRouter-aware: P1 jump = Space + pad bound to P1, never P2 pad. Uses stable id lookup for Steam shuffling.
                 bool p1Jump = false;
-                bool p2Jump = false;
-                try { if (Input.GetKeyDown(KeyCode.Joystick1Button0)) p1Jump = true; } catch { }
-                try { if (Input.GetKeyDown(KeyCode.Space)) p1Jump = true; } catch { }
-                try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) p2Jump = true; } catch { }
-                try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.JumpDown()) p2Jump = true; } catch { }
-                if (!p1Jump && !p2Jump)
+                try
                 {
-                    try
+                    if (PadRouter.IsBound)
                     {
-                        Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
-                        if (!ReferenceEquals(t, null))
-                        {
-                            System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
-                            if (!ReferenceEquals(controllersProp, null))
-                            {
-                                object controllersObj = controllersProp.GetValue(null, null);
-                                if (!ReferenceEquals(controllersObj, null))
-                                {
-                                    System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
-                                    object joysticks = null;
-                                    if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { }
-                                    if (!ReferenceEquals(joysticks, null))
-                                    {
-                                        System.Reflection.MethodInfo getItem = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
-                                        if (!ReferenceEquals(getItem, null))
-                                        {
-                                            try
-                                            {
-                                                object joy1 = getItem.Invoke(joysticks, new object[] { 0 });
-                                                if (!ReferenceEquals(joy1, null))
-                                                {
-                                                    System.Reflection.MethodInfo getBtnDown1 = joy1.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
-                                                    if (!ReferenceEquals(getBtnDown1, null))
-                                                    {
-                                                        try { object r = getBtnDown1.Invoke(joy1, new object[] { 0 }); if (r is bool && (bool)r) p1Jump = true; } catch { }
-                                                    }
-                                                }
-                                            } catch { }
-                                            try
-                                            {
-                                                object joy2 = getItem.Invoke(joysticks, new object[] { 1 });
-                                                if (!ReferenceEquals(joy2, null))
-                                                {
-                                                    System.Reflection.MethodInfo getBtnDown2 = joy2.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
-                                                    if (!ReferenceEquals(getBtnDown2, null))
-                                                    {
-                                                        try { object r = getBtnDown2.Invoke(joy2, new object[] { 0 }); if (r is bool && (bool)r) p2Jump = true; } catch { }
-                                                    }
-                                                }
-                                            } catch { }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } catch { }
-                }
+                        p1Jump = PadRouter.IsP1JumpDown();
+                    }
+                    else
+                    {
+                        try { if (Input.GetKeyDown(KeyCode.Space)) p1Jump = true; } catch { }
+                        try { if (PadRouter.IsP1ButtonDown(0)) p1Jump = true; } catch { }
+                        if (!p1Jump) try { if (Input.GetKeyDown(KeyCode.Joystick1Button0)) p1Jump = true; } catch { }
+                    }
+                } catch { p1Jump = false; }
                 __result = p1Jump;
                 return false;
             }
@@ -368,61 +338,70 @@ namespace YonderMultiplayerMod.Core
                 if (!isP2Active) return true;
                 bool p1West = false;
                 bool p2West = false;
-                try { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) p1West = true; } catch { }
                 try { if (Input.GetKeyDown(KeyCode.E)) p1West = true; } catch { }
-                try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) p2West = true; } catch { }
-                try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) p2West = true; } catch { }
-                if (!p1West && !p2West)
+                if (PadRouter.IsBound)
                 {
-                    try
+                    try { if (PadRouter.IsP1ButtonDown(2)) p1West = true; } catch { }
+                    try { if (PadRouter.IsP2ButtonDown(2)) p2West = true; } catch { }
+                    try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) p2West = true; } catch { }
+                }
+                else
+                {
+                    try { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) p1West = true; } catch { }
+                    try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) p2West = true; } catch { }
+                    try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) p2West = true; } catch { }
+                    if (!p1West && !p2West)
                     {
-                        Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
-                        if (!ReferenceEquals(t, null))
+                        try
                         {
-                            System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
-                            if (!ReferenceEquals(controllersProp, null))
+                            Type t = Type.GetType("Rewired.ReInput, Rewired_Core");
+                            if (!ReferenceEquals(t, null))
                             {
-                                object controllersObj = controllersProp.GetValue(null, null);
-                                if (!ReferenceEquals(controllersObj, null))
+                                System.Reflection.PropertyInfo controllersProp = t.GetProperty("controllers");
+                                if (!ReferenceEquals(controllersProp, null))
                                 {
-                                    System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
-                                    object joysticks = null;
-                                    if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { }
-                                    if (!ReferenceEquals(joysticks, null))
+                                    object controllersObj = controllersProp.GetValue(null, null);
+                                    if (!ReferenceEquals(controllersObj, null))
                                     {
-                                        System.Reflection.MethodInfo getItem = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
-                                        if (!ReferenceEquals(getItem, null))
+                                        System.Reflection.PropertyInfo joysticksProp = controllersObj.GetType().GetProperty("Joysticks");
+                                        object joysticks = null;
+                                        if (!ReferenceEquals(joysticksProp, null)) try { joysticks = joysticksProp.GetValue(controllersObj, null); } catch { }
+                                        if (!ReferenceEquals(joysticks, null))
                                         {
-                                            try
+                                            System.Reflection.MethodInfo getItem = joysticks.GetType().GetMethod("get_Item", new Type[] { typeof(int) });
+                                            if (!ReferenceEquals(getItem, null))
                                             {
-                                                object joy1 = getItem.Invoke(joysticks, new object[] { 0 });
-                                                if (!ReferenceEquals(joy1, null))
+                                                try
                                                 {
-                                                    System.Reflection.MethodInfo getBtnDown1 = joy1.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
-                                                    if (!ReferenceEquals(getBtnDown1, null))
+                                                    object joy1 = getItem.Invoke(joysticks, new object[] { 0 });
+                                                    if (!ReferenceEquals(joy1, null))
                                                     {
-                                                        try { object r = getBtnDown1.Invoke(joy1, new object[] { 2 }); if (r is bool && (bool)r) p1West = true; } catch { }
+                                                        System.Reflection.MethodInfo getBtnDown1 = joy1.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
+                                                        if (!ReferenceEquals(getBtnDown1, null))
+                                                        {
+                                                            try { object r = getBtnDown1.Invoke(joy1, new object[] { 2 }); if (r is bool && (bool)r) p1West = true; } catch { }
+                                                        }
                                                     }
-                                                }
-                                            } catch { }
-                                            try
-                                            {
-                                                object joy2 = getItem.Invoke(joysticks, new object[] { 1 });
-                                                if (!ReferenceEquals(joy2, null))
+                                                } catch { }
+                                                try
                                                 {
-                                                    System.Reflection.MethodInfo getBtnDown2 = joy2.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
-                                                    if (!ReferenceEquals(getBtnDown2, null))
+                                                    object joy2 = getItem.Invoke(joysticks, new object[] { 1 });
+                                                    if (!ReferenceEquals(joy2, null))
                                                     {
-                                                        try { object r = getBtnDown2.Invoke(joy2, new object[] { 2 }); if (r is bool && (bool)r) p2West = true; } catch { }
+                                                        System.Reflection.MethodInfo getBtnDown2 = joy2.GetType().GetMethod("GetButtonDown", new Type[] { typeof(int) });
+                                                        if (!ReferenceEquals(getBtnDown2, null))
+                                                        {
+                                                            try { object r = getBtnDown2.Invoke(joy2, new object[] { 2 }); if (r is bool && (bool)r) p2West = true; } catch { }
+                                                        }
                                                     }
-                                                }
-                                            } catch { }
+                                                } catch { }
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                    } catch { }
+                        } catch { }
+                    }
                 }
                 __result = p1West;
                 return false;
@@ -551,32 +530,28 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool P1InteractDown()
         {
-            try { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) return true; } catch { }
             try { if (Input.GetKeyDown(KeyCode.E)) return true; } catch { }
-            try { if (RewiredBtnDown(0, 2)) return true; } catch { }
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP1ButtonDown(2)) return true; } else { if (Input.GetKeyDown(KeyCode.Joystick1Button2)) return true; if (RewiredBtnDown(0, 2)) return true; } } catch { }
             return false;
         }
 
         internal static bool P2InteractDown()
         {
-            try { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) return true; } catch { }
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonDown(2)) return true; } else { if (Input.GetKeyDown(KeyCode.Joystick2Button2)) return true; if (RewiredBtnDown(1, 2)) return true; } } catch { }
             try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) return true; } catch { }
-            try { if (RewiredBtnDown(1, 2)) return true; } catch { }
             return false;
         }
 
         internal static bool P1InteractHeld()
         {
-            try { if (Input.GetKey(KeyCode.Joystick1Button2)) return true; } catch { }
             try { if (Input.GetKey(KeyCode.E)) return true; } catch { }
-            try { if (RewiredBtnHeld(0, 2)) return true; } catch { }
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP1ButtonHeld(2)) return true; } else { if (Input.GetKey(KeyCode.Joystick1Button2)) return true; if (RewiredBtnHeld(0, 2)) return true; } } catch { }
             return false;
         }
 
         internal static bool P2InteractHeld()
         {
-            try { if (Input.GetKey(KeyCode.Joystick2Button2)) return true; } catch { }
-            try { if (RewiredBtnHeld(1, 2)) return true; } catch { }
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonHeld(2)) return true; } else { if (Input.GetKey(KeyCode.Joystick2Button2)) return true; if (RewiredBtnHeld(1, 2)) return true; } } catch { }
             return false;
         }
 
@@ -584,48 +559,42 @@ namespace YonderMultiplayerMod.Core
         {
             try { if (Input.GetKeyDown(KeyCode.Q)) return true; } catch { }
             try { if (Input.GetKeyDown(KeyCode.G)) return true; } catch { }
-            try { if (Input.GetKeyDown(KeyCode.Joystick1Button3)) return true; } catch { }
-            try { if (RewiredBtnDown(0, 3)) return true; } catch { }
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP1ButtonDown(3)) return true; } else { if (Input.GetKeyDown(KeyCode.Joystick1Button3)) return true; if (RewiredBtnDown(0, 3)) return true; } } catch { }
             return false;
         }
 
         internal static bool P2AltDown()
         {
-            try { if (Input.GetKeyDown(KeyCode.Joystick2Button3)) return true; } catch { }
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonDown(3)) return true; } else { if (Input.GetKeyDown(KeyCode.Joystick2Button3)) return true; if (RewiredBtnDown(1, 3)) return true; } } catch { }
             try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.AltInteractDown()) return true; } catch { }
-            try { if (RewiredBtnDown(1, 3)) return true; } catch { }
             return false;
         }
 
         internal static bool P1ToolLeftDown()
         {
             try { if (Input.GetKeyDown(KeyCode.Q)) return true; } catch { }
-            try { if (Input.GetKeyDown(KeyCode.Joystick1Button4)) return true; } catch { }
-            try { if (RewiredBtnDown(0, 4)) return true; } catch { }
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP1ButtonDown(4)) return true; } else { if (Input.GetKeyDown(KeyCode.Joystick1Button4)) return true; if (RewiredBtnDown(0, 4)) return true; } } catch { }
             return false;
         }
 
         internal static bool P2ToolLeftDown()
         {
-            try { if (Input.GetKeyDown(KeyCode.Joystick2Button4)) return true; } catch { }
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonDown(4)) return true; } else { if (Input.GetKeyDown(KeyCode.Joystick2Button4)) return true; if (RewiredBtnDown(1, 4)) return true; } } catch { }
             try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.ToolPrevDown()) return true; } catch { }
-            try { if (RewiredBtnDown(1, 4)) return true; } catch { }
             return false;
         }
 
         internal static bool P1ToolRightDown()
         {
             try { if (Input.GetKeyDown(KeyCode.E)) return true; } catch { }
-            try { if (Input.GetKeyDown(KeyCode.Joystick1Button5)) return true; } catch { }
-            try { if (RewiredBtnDown(0, 5)) return true; } catch { }
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP1ButtonDown(5)) return true; } else { if (Input.GetKeyDown(KeyCode.Joystick1Button5)) return true; if (RewiredBtnDown(0, 5)) return true; } } catch { }
             return false;
         }
 
         internal static bool P2ToolRightDown()
         {
-            try { if (Input.GetKeyDown(KeyCode.Joystick2Button5)) return true; } catch { }
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonDown(5)) return true; } else { if (Input.GetKeyDown(KeyCode.Joystick2Button5)) return true; if (RewiredBtnDown(1, 5)) return true; } } catch { }
             try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.ToolNextDown()) return true; } catch { }
-            try { if (RewiredBtnDown(1, 5)) return true; } catch { }
             return false;
         }
 
@@ -744,6 +713,172 @@ namespace YonderMultiplayerMod.Core
                 return true;
             }
             catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_Compass")]
+    internal static class Patch_InputController_PollInput_Compass_P1Only
+    {
+        static bool Prefix(InputController __instance, ref bool __result)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return true;
+                // P2 DPad-Up handled via P2CompassPatch, block vanilla P1 path when only P2 pad pressed
+                bool p2 = false;
+                try
+                {
+                    if (PadRouter.IsBound) p2 = PadRouter.IsP2ButtonDown(11);
+                    else p2 = P1OnlyPoll.RewiredBtnDown(1, 11) || Input.GetKeyDown(KeyCode.Joystick2Button11);
+                    // also hat Y up triggers compass via pad2, but vanilla PollInput_Compass is button-based; block if P2 held
+                    if (!p2)
+                    {
+                        float hat = float.NaN;
+                        try { hat = PadRouter.GetP2Axis(1); } catch { hat = float.NaN; }
+                        // hat already covered elsewhere, keep simple
+                    }
+                } catch { p2 = false; }
+                if (p2)
+                {
+                    bool p1 = false;
+                    try { p1 = PadRouter.IsBound ? PadRouter.IsP1ButtonDown(11) : (Input.GetKeyDown(KeyCode.Joystick1Button11) || P1OnlyPoll.RewiredBtnDown(0, 11)); } catch { p1 = false; }
+                    if (P1OnlyPoll.ShouldBlock(p1, p2)) { __result = false; return false; }
+                }
+                return true;
+            } catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_Map")]
+    internal static class Patch_InputController_PollInput_Map_P1Only
+    {
+        static bool Prefix(InputController __instance, ref bool __result)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return true;
+                bool p1 = false; bool p2 = false;
+                try { if (PadRouter.IsBound) p2 = PadRouter.IsP2ButtonDown(13); else p2 = P1OnlyPoll.RewiredBtnDown(1, 13) || Input.GetKey(KeyCode.Joystick2Button13); } catch { p2 = false; }
+                if (p2)
+                {
+                    try { if (PadRouter.IsBound) p1 = PadRouter.IsP1ButtonDown(13); else p1 = Input.GetKey(KeyCode.Joystick1Button13) || P1OnlyPoll.RewiredBtnDown(0, 13); } catch { p1 = false; }
+                    if (P1OnlyPoll.ShouldBlock(p1, p2)) { __result = false; return false; }
+                }
+                return true;
+            } catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_PlayerMenu")]
+    internal static class Patch_InputController_PollInput_PlayerMenu_Guard
+    {
+        static bool Prefix(InputController __instance, ref bool __result)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return true;
+                // Let P2InventoryPatch's own guard handle this when PadRouter not bound; when bound, use PadRouter for precise pad identity
+                if (PadRouter.IsBound)
+                {
+                    bool p1 = false; bool p2 = false;
+                    try { p2 = PadRouter.IsP2ButtonDown(3); } catch { p2 = false; }
+                    if (p2)
+                    {
+                        try { p1 = PadRouter.IsP1ButtonDown(3); } catch { p1 = false; }
+                        if (P1OnlyPoll.ShouldBlock(p1, p2)) { __result = false; return false; }
+                    }
+                    return true;
+                }
+                return true;
+            } catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_MainMenu")]
+    internal static class Patch_InputController_PollInput_MainMenu_P1Only
+    {
+        static bool Prefix(InputController __instance, ref bool __result)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return true;
+                bool p1 = false; bool p2 = false;
+                try { if (PadRouter.IsBound) p2 = PadRouter.IsP2ButtonDown(7) || PadRouter.IsP2ButtonDown(9); else p2 = Input.GetKeyDown(KeyCode.Joystick2Button7) || Input.GetKeyDown(KeyCode.Joystick2Button9) || P1OnlyPoll.RewiredBtnDown(1, 7) || P1OnlyPoll.RewiredBtnDown(1, 9); } catch { p2 = false; }
+                if (p2)
+                {
+                    try { if (PadRouter.IsBound) p1 = PadRouter.IsP1ButtonDown(7) || PadRouter.IsP1ButtonDown(9); else p1 = Input.GetKeyDown(KeyCode.Joystick1Button7) || Input.GetKeyDown(KeyCode.Joystick1Button9) || P1OnlyPoll.RewiredBtnDown(0, 7) || P1OnlyPoll.RewiredBtnDown(0, 9); } catch { p1 = false; }
+                    if (P1OnlyPoll.ShouldBlock(p1, p2)) { __result = false; return false; }
+                }
+                return true;
+            } catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_CameraRotateX")]
+    internal static class Patch_InputController_PollInput_CameraRotateX_P1Only
+    {
+        static bool Prefix(InputController __instance, ref float __result)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return true;
+                // block P2 right stick from rotating P1 camera: if PadRouter bound, recompute P1-only stick X
+                float p1x = 0f;
+                float p2x = 0f;
+                try { p1x = PadRouter.GetP1Axis(2); } catch { p1x = 0f; }
+                try { p2x = PadRouter.GetP2Axis(2); } catch { p2x = 0f; }
+                bool p1Has = false; bool p2Has = false;
+                try { p1Has = !float.IsNaN(p1x) && Math.Abs(p1x) > 0.2f; } catch { }
+                try { p2Has = !float.IsNaN(p2x) && Math.Abs(p2x) > 0.2f; } catch { }
+                if (p2Has && !p1Has)
+                {
+                    __result = 0f;
+                    return false;
+                }
+                return true;
+            } catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputController), "PollInput_CameraRotateY")]
+    internal static class Patch_InputController_PollInput_CameraRotateY_P1Only
+    {
+        static bool Prefix(InputController __instance, ref float __result)
+        {
+            try
+            {
+                if (ReferenceEquals(__instance, null)) return true;
+                bool active = false;
+                try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
+                if (!active) return true;
+                float p1y = 0f; float p2y = 0f;
+                try { p1y = PadRouter.GetP1Axis(3); } catch { p1y = 0f; }
+                try { p2y = PadRouter.GetP2Axis(3); } catch { p2y = 0f; }
+                bool p1Has = false; bool p2Has = false;
+                try { p1Has = !float.IsNaN(p1y) && Math.Abs(p1y) > 0.2f; } catch { }
+                try { p2Has = !float.IsNaN(p2y) && Math.Abs(p2y) > 0.2f; } catch { }
+                if (p2Has && !p1Has)
+                {
+                    __result = 0f;
+                    return false;
+                }
+                return true;
+            } catch { return true; }
         }
     }
 

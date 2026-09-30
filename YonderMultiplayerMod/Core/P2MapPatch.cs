@@ -567,6 +567,15 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP1MapLevel()
         {
+            try
+            {
+                if (PadRouter.IsBound)
+                {
+                    try { if (Input.GetKey(KeyCode.M)) return true; } catch { }
+                    try { if (PadRouter.IsP1ButtonHeld(13)) return true; } catch { }
+                    return false;
+                }
+            } catch { }
             try { if (Input.GetKey(KeyCode.M)) return true; } catch { }
             try { if (Input.GetKey(KeyCode.Joystick1Button13)) return true; } catch { }
             try { if (RewiredBtnHeld(0, 13)) return true; } catch { }
@@ -575,6 +584,15 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP1BackLevel()
         {
+            try
+            {
+                if (PadRouter.IsBound)
+                {
+                    try { if (Input.GetKeyDown(KeyCode.Escape)) return true; } catch { }
+                    try { if (PadRouter.IsP1ButtonHeld(1)) return true; } catch { }
+                    return false;
+                }
+            } catch { }
             try { if (Input.GetKeyDown(KeyCode.Escape)) return true; } catch { }
             try { if (Input.GetKey(KeyCode.Joystick1Button1)) return true; } catch { }
             try { if (RewiredBtnHeld(0, 1)) return true; } catch { }
@@ -583,6 +601,16 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP1AffirmLevel()
         {
+            try
+            {
+                if (PadRouter.IsBound)
+                {
+                    try { if (Input.GetKey(KeyCode.Return)) return true; } catch { }
+                    try { if (Input.GetMouseButton(0)) return true; } catch { }
+                    try { if (PadRouter.IsP1ButtonHeld(0)) return true; } catch { }
+                    return false;
+                }
+            } catch { }
             try { if (Input.GetKey(KeyCode.Return)) return true; } catch { }
             try { if (Input.GetKey(KeyCode.Joystick1Button0)) return true; } catch { }
             try { if (Input.GetMouseButton(0)) return true; } catch { }
@@ -592,6 +620,15 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP1WaypointAddLevel()
         {
+            try
+            {
+                if (PadRouter.IsBound)
+                {
+                    try { if (Input.GetKey(KeyCode.F)) return true; } catch { }
+                    try { if (PadRouter.IsP1ButtonHeld(2)) return true; } catch { }
+                    return false;
+                }
+            } catch { }
             try { if (Input.GetKey(KeyCode.F)) return true; } catch { }
             try { if (Input.GetKey(KeyCode.Joystick1Button2)) return true; } catch { }
             try { if (RewiredBtnHeld(0, 2)) return true; } catch { }
@@ -600,6 +637,15 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP1WaypointRemoveLevel()
         {
+            try
+            {
+                if (PadRouter.IsBound)
+                {
+                    try { if (Input.GetKey(KeyCode.G)) return true; } catch { }
+                    try { if (PadRouter.IsP1ButtonHeld(3)) return true; } catch { }
+                    return false;
+                }
+            } catch { }
             try { if (Input.GetKey(KeyCode.G)) return true; } catch { }
             try { if (Input.GetKey(KeyCode.Joystick1Button3)) return true; } catch { }
             try { if (RewiredBtnHeld(0, 3)) return true; } catch { }
@@ -620,6 +666,20 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP1ZoomLevel()
         {
+            try
+            {
+                if (PadRouter.IsBound)
+                {
+                    try { if (Input.GetKey(KeyCode.Q)) return true; } catch { }
+                    try { if (Input.GetKey(KeyCode.E)) return true; } catch { }
+                    try
+                    {
+                        float ry = PadRouter.GetP1Axis(3);
+                        if (!float.IsNaN(ry) && Math.Abs(ry) > 0.2f) return true;
+                    } catch { }
+                    return false;
+                }
+            } catch { }
             // Teclado Q/E + right stick Y do pad 1 (mesmo eixo que o zoom vanilla usa).
             try { if (Input.GetKey(KeyCode.Q)) return true; } catch { }
             try { if (Input.GetKey(KeyCode.E)) return true; } catch { }

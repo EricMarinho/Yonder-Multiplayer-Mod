@@ -55,6 +55,7 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonDown(0) || PadRouter.IsP2ButtonDown(2)) return true; } } catch { }
                 // 1. Try injected / Plugin static IInputSource
                 try
                 {
@@ -95,6 +96,7 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
 
+                if (PadRouter.IsBound) return false;
                 // 2. Direct fallback: Rewired Joystick[1] Button0 (X/Cross) + Button2 (Square).
                 //    Reflection-safe, no static Rewired reference.
                 //    Button1 (Circle/Back) intencionalmente excluido: vanilla nunca avanca
@@ -163,6 +165,7 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP2AffirmDown()
         {
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonDown(0)) return true; } } catch { }
             // South/X puro do pad 2 (botao 0) — borda. Sem Square (Button2):
             // no inventario Square = BinItem e no trade = AcceptTrade; virar
             // Affirmative causaria acao dupla. JumpDown do P2 ja e so botao 0.
@@ -194,6 +197,7 @@ namespace YonderMultiplayerMod.Core
                     }
                 }
                 catch { }
+                if (PadRouter.IsBound) return false;
                 try { if (TryGetRewiredJoystick2ButtonDown(0)) return true; } catch { }
                 try { if (Input.GetKeyDown(KeyCode.Joystick2Button0)) return true; } catch { }
             }

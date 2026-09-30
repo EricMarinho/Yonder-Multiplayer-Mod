@@ -133,6 +133,8 @@ public class Plugin : BaseUnityPlugin
     {
         try
         {
+            try { if (!PadRouter.IsBound) PadRouter.BindAtJoin(); } catch { }
+            try { Logger.LogInfo(string.Format("[YonderMultiplayerMod] PadRouter on-join {0}", PadRouter.Dump())); } catch { }
             CoopSpawner.TrySpawnP2(Logger, _p2Source);
         }
         catch (Exception ex)
@@ -225,11 +227,48 @@ public class Plugin : BaseUnityPlugin
         }
         catch { }
 
-        // F8 - dump diagnostico de trigger R2 (logga todos eixos 0..9 para achar R2 correto JP_X360)
+        // F12 - swap P1/P2 pads (correcao rapida se Steam embaralhou slots) - log PadRouter dump
+        try
+        {
+            if (Input.GetKeyDown(KeyCode.F12))
+            {
+                try { PadRouter.Swap(); } catch { }
+                try { string dump = PadRouter.Dump(); Logger.LogInfo(string.Format("[YonderMultiplayerMod] F12 pads swapped -> {0}", dump)); Debug.Log(string.Format("[YonderMultiplayerMod] pads swapped {0}", dump)); } catch { }
+                try { if (!ReferenceEquals(_p1Source, null)) ((LocalInputSource)_p1Source).LogButtonDump(); } catch { }
+                try { if (!ReferenceEquals(_p2Source, null)) ((LocalInputSource)_p2Source).LogButtonDump(); } catch { }
+            }
+        }
+        catch { }
+        // Also swap via Start held both pads + Share any (secundario sem teclado)
+        try
+        {
+            bool swapPad = false;
+            try
+            {
+                bool s1 = false; bool s2 = false;
+                try { s1 = PadRouter.IsBound ? PadRouter.IsP1ButtonHeld(6) : Input.GetKey(KeyCode.Joystick1Button6); } catch { s1 = false; }
+                try { s2 = PadRouter.IsBound ? PadRouter.IsP2ButtonHeld(6) : Input.GetKey(KeyCode.Joystick2Button6); } catch { s2 = false; }
+                // Require both shares held + any button press edge -> use GetKeyDown for share but held already, simplify: hold both shares 1 sec then press F12 alternative, here detect both shares down simultaneously as toggle
+                // Duplicate detection for convenience: Share held on both pads + Start pressed on either
+                bool st1 = false;
+                try { st1 = Input.GetKeyDown(KeyCode.Joystick1Button7) || Input.GetKeyDown(KeyCode.Joystick2Button7); } catch { }
+                try { if (PadRouter.IsBound) { if (PadRouter.IsP1ButtonDown(7) || PadRouter.IsP2ButtonDown(7)) st1 = true; } } catch { }
+                if (s1 && s2 && st1) swapPad = true;
+            } catch { }
+            if (swapPad)
+            {
+                try { PadRouter.Swap(); } catch { }
+                try { string dump2 = PadRouter.Dump(); Logger.LogInfo(string.Format("[YonderMultiplayerMod] Share+Start pads swapped -> {0}", dump2)); Debug.Log(string.Format("[YonderMultiplayerMod] pads swapped via Share+Start {0}", dump2)); } catch { }
+            }
+        }
+        catch { }
+
+        // F8 - dump diagnostico de trigger R2 (logga todos eixos 0..9 para achar R2 correto JP_X360) + PadRouter
         try
         {
             if (Input.GetKeyDown(KeyCode.F8))
             {
+                try { string pr = PadRouter.Dump(); Logger.LogInfo(string.Format("[YonderMultiplayerMod] PadRouter {0}", pr)); Debug.Log(string.Format("[YonderMultiplayerMod] PadRouter {0}", pr)); } catch { }
                 try { if (!ReferenceEquals(_p1Source, null)) ((LocalInputSource)_p1Source).LogTriggerDump(); } catch { }
                 try { if (!ReferenceEquals(_p2Source, null)) ((LocalInputSource)_p2Source).LogTriggerDump(); } catch { }
                 try { if (!ReferenceEquals(_p1Source, null)) ((LocalInputSource)_p1Source).LogButtonDump(); } catch { }
