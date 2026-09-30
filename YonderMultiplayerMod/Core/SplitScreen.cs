@@ -136,6 +136,11 @@ namespace YonderMultiplayerMod.Core
         private static Vector3 smoothedLookAhead = Vector3.zero;
         private static Vector3 smoothedMoveAhead = Vector3.zero;
 
+        // warp/cutscene snap: ignore stale P1 orbitOverride for a few frames + skip one slow-in lerp
+        private static int _p2WarpGraceFrames = 0;
+        private static int _p2PostCinematicIgnoreOverrideFrames = 0;
+        private static bool _wasCinematic = false;
+
         // PKG-C helpers: throttle + cached reflection resolvers
         private static bool ShouldCheckAudioListeners()
         {
@@ -1638,6 +1643,7 @@ namespace YonderMultiplayerMod.Core
                 try { _p2RotateVelX = 0f; _p2RotateVelY = 0f; _p2ClampedVelX = 0f; _p2PreRotQ = Quaternion.identity; } catch { }
                 try { _p2SmoothCamX = 0f; _p2SmoothCamY = 0f; } catch { }
                 try { ResetSpinMeter(); } catch { }
+                try { _p2WarpGraceFrames = 0; _p2PostCinematicIgnoreOverrideFrames = 0; _wasCinematic = false; } catch { }
                 try { _p2DefaultGameFoV = ReadCcLiveFloat("defaultGameFoV", 65f); } catch { _p2DefaultGameFoV = 65f; }
 
                 _p2camGO = new GameObject("CoopP2Camera");
@@ -1866,6 +1872,205 @@ namespace YonderMultiplayerMod.Core
             catch { }
         }
 
+        // P2-only vanilla snap after statue warp / cutscene exit — mirrors F8 recenter / P1 GameCamera_SetOrbitRotation.
+        // Resets dist+lookAhead+vel so collision no longer pins head-level + up-LookAt near buildings. P1 untouched.
+        public static void NotifyP2Warp(Quaternion destRot)
+        {
+            try
+            {
+                float yawReset = 0f;
+                bool gotYawFromDest = false;
+                try
+                {
+                    if (!ReferenceEquals(destRot, null) && destRot != Quaternion.identity)
+                    {
+                        float ang = 0f;
+                        try { ang = Quaternion.Angle(Quaternion.identity, destRot); } catch { ang = 0f; }
+                        if (ang > 0.01f)
+                        {
+                            try { yawReset = destRot.eulerAngles.y; gotYawFromDest = true; } catch { gotYawFromDest = false; }
+                        }
+                    }
+                }
+                catch { gotYawFromDest = false; }
+                float pr = ReadCcLiveStaticFloat("vertMidPoint", -13.5f);
+                bool gotLive = false;
+                if (!gotYawFromDest)
+                {
+                    try
+                    {
+                        EnsureCcCache();
+                        Type ccTypeR = s_ccType;
+                        if (ReferenceEquals(ccTypeR, null)) try { ccTypeR = Type.GetType("CameraController, Assembly-CSharp"); s_ccType = ccTypeR; } catch { }
+                        if (!ReferenceEquals(ccTypeR, null))
+                        {
+                            object ccInstR = null;
+                            try { ccInstR = CameraController.instance; } catch { ccInstR = null; }
+                            if (!ReferenceEquals(ccInstR, null))
+                            {
+                                try
+                                {
+                                    if (ReferenceEquals(s_ccRotQField, null))
+                                    {
+                                        try { s_ccRotQField = ccTypeR.GetField("rotationQ", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { s_ccRotQField = null; }
+                                    }
+                                    if (!ReferenceEquals(s_ccRotQField, null))
+                                    {
+                                        object rq = s_ccRotQField.GetValue(ccInstR);
+                                        if (rq is Quaternion) { yawReset = ((Quaternion)rq).eulerAngles.y; gotLive = true; }
+                                    }
+                                }
+                                catch { }
+                                if (gotLive)
+                                {
+                                    try
+                                    {
+                                        if (ReferenceEquals(s_ccVertAngleField, null))
+                                        {
+                                            try { s_ccVertAngleField = ccTypeR.GetField("vertAngle", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { s_ccVertAngleField = null; }
+                                        }
+                                        if (!ReferenceEquals(s_ccVertAngleField, null))
+                                        {
+                                            object vv = s_ccVertAngleField.GetValue(ccInstR);
+                                            if (vv is float)
+                                            {
+                                                float pv = (float)vv;
+                                                if (pv >= -90f && pv <= 90f) pr = pv;
+                                            }
+                                        }
+                                    }
+                                    catch { }
+                                }
+                            }
+                        }
+                        if (!gotLive)
+                        {
+                            try { yawReset = _initialP1Rotation.eulerAngles.y; } catch { yawReset = 0f; }
+                        }
+                    }
+                    catch { }
+                }
+                else
+                {
+                    // yaw from destRot, still seed pitch from live P1 vertAngle when possible
+                    try
+                    {
+                        EnsureCcCache();
+                        Type ccTypeR2 = s_ccType;
+                        if (ReferenceEquals(ccTypeR2, null)) try { ccTypeR2 = Type.GetType("CameraController, Assembly-CSharp"); s_ccType = ccTypeR2; } catch { }
+                        if (!ReferenceEquals(ccTypeR2, null))
+                        {
+                            object ccInstR2 = null;
+                            try { ccInstR2 = CameraController.instance; } catch { ccInstR2 = null; }
+                            if (!ReferenceEquals(ccInstR2, null))
+                            {
+                                try
+                                {
+                                    if (ReferenceEquals(s_ccVertAngleField, null))
+                                    {
+                                        try { s_ccVertAngleField = ccTypeR2.GetField("vertAngle", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); } catch { s_ccVertAngleField = null; }
+                                    }
+                                    if (!ReferenceEquals(s_ccVertAngleField, null))
+                                    {
+                                        object vv2 = s_ccVertAngleField.GetValue(ccInstR2);
+                                        if (vv2 is float)
+                                        {
+                                            float pv2 = (float)vv2;
+                                            if (pv2 >= -90f && pv2 <= 90f) pr = pv2;
+                                        }
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+                float minP = -90f;
+                float maxP = 90f;
+                try { minP = CoopConfig.P2CamMinPitch; } catch { minP = -90f; }
+                try { maxP = CoopConfig.P2CamMaxPitch; } catch { maxP = 90f; }
+                if (minP < -90f) minP = -90f;
+                if (maxP > 90f) maxP = 90f;
+                pr = Mathf.Clamp(pr, minP, maxP);
+                pr = Mathf.Clamp(pr, -90f, 90f);
+                _p2yaw = yawReset;
+                _p2pitch = pr;
+                _p2VertAngle = pr;
+                _p2RotQ = Quaternion.Euler(0f, yawReset, 0f);
+                _p2LookAhead = Vector3.zero;
+                _p2MoveAhead = Vector3.zero;
+                smoothedLookAhead = Vector3.zero;
+                smoothedMoveAhead = Vector3.zero;
+                try { _p2RotateVelX = 0f; } catch { }
+                try { _p2RotateVelY = 0f; } catch { }
+                try { _p2SmoothCamX = 0f; _p2SmoothCamY = 0f; } catch { }
+                try { ResetSpinMeter(); } catch { }
+                try { _p2ClampedVelX = 0f; _p2PreRotQ = _p2RotQ; } catch { }
+                try { InvalidatePivotCache(); } catch { }
+                try { _p2HasPrevRootPos = false; _p2PrevRootPos = Vector3.zero; } catch { }
+                // snap distance to full orbit (skip slow-in pinning head-level near wall)
+                Vector3 gd = new Vector3(0f, 0f, -3f);
+                try
+                {
+                    EnsureCcCache();
+                    Type ccT3 = s_ccType;
+                    if (ReferenceEquals(ccT3, null)) try { ccT3 = Type.GetType("CameraController, Assembly-CSharp"); s_ccType = ccT3; } catch { }
+                    bool gotDist = false;
+                    if (!ReferenceEquals(ccT3, null))
+                    {
+                        object ccInst3 = null;
+                        try { ccInst3 = CameraController.instance; } catch { ccInst3 = null; }
+                        if (!ReferenceEquals(ccInst3, null))
+                        {
+                            try
+                            {
+                                FieldInfo fDist = ccT3.GetField("gameCameraDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                if (!ReferenceEquals(fDist, null))
+                                {
+                                    object vd = fDist.GetValue(ccInst3);
+                                    if (vd is Vector3) { gd = (Vector3)vd; gotDist = true; }
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                    if (!gotDist)
+                    {
+                        FieldInfo ff = s_ccDefaultDistField;
+                        if (ReferenceEquals(ff, null))
+                        {
+                            try
+                            {
+                                Type t2 = Type.GetType("CameraController, Assembly-CSharp");
+                                if (!ReferenceEquals(t2, null)) { ff = t2.GetField("defaultGameCameraDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static); s_ccDefaultDistField = ff; }
+                            }
+                            catch { ff = null; }
+                        }
+                        if (!ReferenceEquals(ff, null))
+                        {
+                            object vd2 = ff.GetValue(null);
+                            if (vd2 is Vector3) gd = (Vector3)vd2;
+                        }
+                    }
+                }
+                catch { gd = new Vector3(0f, 0f, -3f); }
+                _p2Dist = gd.z;
+                if (_p2Dist > -0.3f) _p2Dist = -3f;
+                if (_p2Dist == 0f) _p2Dist = -3f;
+                try { _p2WarpGraceFrames = 3; } catch { }
+                try { _p2PostCinematicIgnoreOverrideFrames = 9; } catch { }
+                try { UnityEngine.Debug.Log(string.Format("[YonderMultiplayerMod] P2 camera warp snap yaw {0:F1} pitch {1:F1} dist {2:F1} from {3}", yawReset, pr, _p2Dist, gotYawFromDest ? "destRot" : "liveP1")); } catch { }
+            }
+            catch { }
+        }
+
+        // overload for cutscene/call without explicit destRot
+        public static void NotifyP2Warp()
+        {
+            try { NotifyP2Warp(Quaternion.identity); } catch { }
+        }
+
         public static void Tick()
         {
             try
@@ -1896,9 +2101,20 @@ namespace YonderMultiplayerMod.Core
                 bool cinematic = IsCinematicActive();
                 if (cinematic)
                 {
+                    try { _wasCinematic = true; } catch { }
                     try { HideP2Camera(); } catch { }
                     return;
                 }
+                // cutscene exit -> vanilla snap for P2 only (statue+cutscene scope)
+                try
+                {
+                    if (_wasCinematic)
+                    {
+                        _wasCinematic = false;
+                        try { NotifyP2Warp(); } catch { }
+                    }
+                }
+                catch { try { _wasCinematic = false; } catch { } }
 
                 // PKG-4: pos-cutscene preserva _p2yaw/_p2pitch/_p2Rig — re-enable sem re-EnableSplit
                 try
@@ -2172,9 +2388,20 @@ namespace YonderMultiplayerMod.Core
                 bool cinematic = IsCinematicActive();
                 if (cinematic)
                 {
+                    try { _wasCinematic = true; } catch { }
                     try { HideP2Camera(); } catch { }
                     return;
                 }
+                // cutscene exit -> vanilla snap for P2 only (shares Tick flag; handles case where LateTick fires first)
+                try
+                {
+                    if (_wasCinematic)
+                    {
+                        _wasCinematic = false;
+                        try { NotifyP2Warp(); } catch { }
+                    }
+                }
+                catch { try { _wasCinematic = false; } catch { } }
                 // PKG-4: pos-cutscene preserva _p2yaw/_p2pitch/_p2Rig — re-enable sem re-EnableSplit
                 try
                 {
@@ -2321,8 +2548,15 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { try { dt = Time.deltaTime; } catch { dt = 0.016f; } if (dt < 0f) dt = 0f; if (dt > 0.5f) dt = 0.5f; }
 
+                // cutscene/ warp grace: ignore stale P1 orbitOverride for a few frames so P2 doesn't get yanked up
+                try
+                {
+                    if (_p2PostCinematicIgnoreOverrideFrames > 0) _p2PostCinematicIgnoreOverrideFrames--;
+                    if (_p2WarpGraceFrames > 0) _p2WarpGraceFrames--;
+                }
+                catch { }
                 // vanilla parity: orbit override primeiro gira o yaw (GameCamera_UpdateOrbitOverrideRot), antes do input
-                try { ApplyOrbitOverrideRotP2(dt); } catch { }
+                try { if (_p2PostCinematicIgnoreOverrideFrames <= 0) ApplyOrbitOverrideRotP2(dt); } catch { }
                 bool doRecenter = false;
                 try
                 {
@@ -2624,8 +2858,8 @@ namespace YonderMultiplayerMod.Core
                             curYaw += yawAdd;
                             if (curYaw > 360f) curYaw -= 360f;
                             if (curYaw < -360f) curYaw += 360f;
-                            // interp orbital no yaw (vanilla GameCamera_UpdateOrbitInterp via Slerp)
-                            try { curYaw = ApplyOrbitInterpYawP2(curYaw, dt); } catch { }
+                            // interp orbital no yaw (vanilla GameCamera_UpdateOrbitInterp via Slerp) — skip during cutscene grace
+                            try { if (_p2PostCinematicIgnoreOverrideFrames <= 0) curYaw = ApplyOrbitInterpYawP2(curYaw, dt); } catch { }
                             _p2RotQ = Quaternion.Euler(0f, curYaw, 0f);
                             _p2yaw = curYaw;
                             float nv = _p2VertAngle + pitchAdd;
@@ -2885,6 +3119,8 @@ namespace YonderMultiplayerMod.Core
                 // paridade orbitOverride/Interp: se CameraController tem override ativo, interpola lookAtTarget igual vanilla GameCamera_UpdateOrbitOverridePos / UpdateOrbitInterp
                 try
                 {
+                    if (_p2PostCinematicIgnoreOverrideFrames <= 0)
+                    {
                     EnsureCcCache();
                     Type ccTypeTmp2 = s_ccType;
                     if (ReferenceEquals(ccTypeTmp2, null)) try { ccTypeTmp2 = Type.GetType("CameraController, Assembly-CSharp"); s_ccType = ccTypeTmp2; } catch { }
@@ -2957,6 +3193,7 @@ namespace YonderMultiplayerMod.Core
                         }
                         catch { }
                         // orbitInterp: yaw ja tratado via ApplyOrbitInterpYawP2 (Slerp vanilla); sem lerp posicional aqui.
+                    }
                     }
                 }
                 catch { }
@@ -3257,7 +3494,11 @@ namespace YonderMultiplayerMod.Core
 
                 try
                 {
-                    if (prevDist > _p2Dist)
+                    if (_p2WarpGraceFrames > 0)
+                    {
+                        // warp grace: snap direct, skip slow-in pinning at head-level after teleport near wall
+                    }
+                    else if (prevDist > _p2Dist)
                     {
                         _p2Dist = Mathf.Lerp(prevDist, _p2Dist, Mathf.Clamp01(dt * 2.5f));
                     }

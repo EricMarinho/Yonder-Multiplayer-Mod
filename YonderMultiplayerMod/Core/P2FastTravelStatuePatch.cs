@@ -1081,6 +1081,8 @@ namespace YonderMultiplayerMod.Core
                         // P1 camera only: P2 has its own SplitScreen camera. Moving the
                         // vanilla orbit camera on a P2 teleport would yank P1's view.
                         try { if (!isP2) CameraController.instance.GameCamera_SetOrbitRotation(destRot); } catch { }
+                        // P2 only: vanilla snap like P1 but on P2 SplitScreen orbit (statue scope)
+                        try { if (isP2 && !skipStep1Warp) SplitScreen.NotifyP2Warp(destRot); } catch { }
 
                         FieldInfo fEob = typeof(Event_GenericPlayerTeleport).GetField("eob", BindingFlags.NonPublic | BindingFlags.Instance);
                         FieldInfo fUia = typeof(Event_GenericPlayerTeleport).GetField("uia", BindingFlags.NonPublic | BindingFlags.Instance);
@@ -1253,6 +1255,33 @@ namespace YonderMultiplayerMod.Core
                 // SequenceStep3 is last step before unlock; safe to clear
                 // Vanilla unhides P1's prompt icons; unhide the actual traveler's too
                 // (Step0 hid them on target, vanilla Step3 only restores P1).
+                // P2 only statue warp final snap (covers non-P2 Step1 path + hub->world exit)
+                try
+                {
+                    PlayerController target = P2FastTravelStatuePatch.ResolveTripTarget();
+                    bool isP2 = false;
+                    try { isP2 = P2FastTravelStatuePatch.IsP2Actor(target); } catch { isP2 = false; }
+                    if (isP2)
+                    {
+                        Quaternion r = Quaternion.identity;
+                        try
+                        {
+                            FieldInfo fb = typeof(Event_GenericPlayerTeleport).GetField("genericTeleportBody", BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (!ReferenceEquals(fb, null))
+                            {
+                                object b = fb.GetValue(__instance);
+                                if (!ReferenceEquals(b, null))
+                                {
+                                    MethodInfo mR = b.GetType().GetMethod("GetDestinationRot", BindingFlags.Public | BindingFlags.Instance);
+                                    if (!ReferenceEquals(mR, null)) { object rv = mR.Invoke(b, null); if (rv is Quaternion) r = (Quaternion)rv; }
+                                }
+                            }
+                        }
+                        catch { }
+                        try { SplitScreen.NotifyP2Warp(r); } catch { }
+                    }
+                }
+                catch { }
                 try
                 {
                     PlayerController target = P2FastTravelStatuePatch.ResolveTripTarget();
