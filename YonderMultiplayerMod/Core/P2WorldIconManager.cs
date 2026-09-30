@@ -128,6 +128,22 @@ namespace YonderMultiplayerMod.Core
                 Rect eP2_16;
                 try { GetExpectedContextTipRects(true, out eP1_15, out eP1_16); } catch { return; }
                 try { GetExpectedContextTipRects(false, out eP2_15, out eP2_16); } catch { return; }
+                // Derive alt (Y / hire) rects below primary (X) — Y below ensures hire prompt does not overlap interact prompt
+                Rect eP1_15Alt = eP1_15;
+                Rect eP1_16Alt = eP1_16;
+                Rect eP2_15Alt = eP2_15;
+                Rect eP2_16Alt = eP2_16;
+                try
+                {
+                    float s = 1f;
+                    try { s = Helpers.aspectRatioScaler; } catch { s = 1f; }
+                    if (float.IsNaN(s) || float.IsInfinity(s) || s < 0.1f) s = 1f;
+                    try { eP1_15Alt.y = eP1_15.y + eP1_15.height + 4f * s * 4f; } catch { }
+                    try { eP1_16Alt.y = eP1_16.y + eP1_15.height * 4f; } catch { }
+                    try { eP2_15Alt.y = eP2_15.y + eP2_15.height + 4f * s * 4f; } catch { }
+                    try { eP2_16Alt.y = eP2_16.y + eP2_15.height * 4f; } catch { }
+                }
+                catch { }
                 bool need1 = false;
                 bool need2 = false;
                 try
@@ -144,12 +160,12 @@ namespace YonderMultiplayerMod.Core
                 {
                     try
                     {
-                        if (!ReferenceEquals(_p1ContextTipAlt, null)) { try { _p1ContextTipAlt.UpdateRectBasis(eP1_15); } catch { } try { _p1ContextTipAlt.startRect = eP1_16; } catch { } try { _p1ContextTipAlt.targetRect = eP1_15; } catch { } }
+                        if (!ReferenceEquals(_p1ContextTip, null)) { try { _p1ContextTip.UpdateRectBasis(eP1_15); } catch { } try { _p1ContextTip.startRect = eP1_16; } catch { } try { _p1ContextTip.targetRect = eP1_15; } catch { } }
                     }
                     catch { }
                     try
                     {
-                        if (!ReferenceEquals(_p1ContextTip, null)) { try { _p1ContextTip.UpdateRectBasis(eP1_15); } catch { } try { _p1ContextTip.startRect = eP1_16; } catch { } try { _p1ContextTip.targetRect = eP1_15; } catch { } }
+                        if (!ReferenceEquals(_p1ContextTipAlt, null)) { try { _p1ContextTipAlt.UpdateRectBasis(eP1_15Alt); } catch { } try { _p1ContextTipAlt.startRect = eP1_16Alt; } catch { } try { _p1ContextTipAlt.targetRect = eP1_15Alt; } catch { } }
                     }
                     catch { }
                     try { _p1TipRect15 = eP1_15; _p1TipRect16 = eP1_16; } catch { }
@@ -158,12 +174,12 @@ namespace YonderMultiplayerMod.Core
                 {
                     try
                     {
-                        if (!ReferenceEquals(_p2ContextTipAlt, null)) { try { _p2ContextTipAlt.UpdateRectBasis(eP2_15); } catch { } try { _p2ContextTipAlt.startRect = eP2_16; } catch { } try { _p2ContextTipAlt.targetRect = eP2_15; } catch { } }
+                        if (!ReferenceEquals(_p2ContextTip, null)) { try { _p2ContextTip.UpdateRectBasis(eP2_15); } catch { } try { _p2ContextTip.startRect = eP2_16; } catch { } try { _p2ContextTip.targetRect = eP2_15; } catch { } }
                     }
                     catch { }
                     try
                     {
-                        if (!ReferenceEquals(_p2ContextTip, null)) { try { _p2ContextTip.UpdateRectBasis(eP2_15); } catch { } try { _p2ContextTip.startRect = eP2_16; } catch { } try { _p2ContextTip.targetRect = eP2_15; } catch { } }
+                        if (!ReferenceEquals(_p2ContextTipAlt, null)) { try { _p2ContextTipAlt.UpdateRectBasis(eP2_15Alt); } catch { } try { _p2ContextTipAlt.startRect = eP2_16Alt; } catch { } try { _p2ContextTipAlt.targetRect = eP2_15Alt; } catch { } }
                     }
                     catch { }
                     try { _p2TipRect15 = eP2_15; _p2TipRect16 = eP2_16; } catch { }
@@ -272,23 +288,7 @@ namespace YonderMultiplayerMod.Core
                 Rect rect16 = rect15;
                 try { GetExpectedContextTipRects(false, out rect15, out rect16); } catch { }
                 try { num11 = 20f * Helpers.aspectRatioScaler; } catch { }
-                if (ReferenceEquals(_p2ContextTipAlt, null))
-                {
-                    try
-                    {
-                        UIElement_InputPrompt.Create(ref _p2ContextTipAlt, null, null, true);
-                        if (!ReferenceEquals(_p2ContextTipAlt, null))
-                        {
-                            TextContainer tc3 = new TextContainer(StringLibrary.SYS_EMPTY, 0, num11, TextAnchor.UpperCenter, false, Sprite.DrawQueue.DPG1_TEXT);
-                            _p2ContextTipAlt.InitMe(rect16, rect15, 0f, tc3, InputEventType.NONE, 32f * Helpers.aspectRatioScaler);
-                            _p2ContextTipAlt.SetAnimationType(UIAnimationType.INSTANT);
-                            _p2ContextTipAlt.TransitionOut();
-                        }
-                    }
-                    catch { _p2ContextTipAlt = null; }
-                }
-                // shift for second tip
-                try { rect16.y += rect15.height * 4f; rect15.y += rect15.height + 4f * Helpers.aspectRatioScaler * 4f; } catch { }
+                // Primary (X) at base, Alt (Y / hire) below it
                 if (ReferenceEquals(_p2ContextTip, null))
                 {
                     try
@@ -303,6 +303,25 @@ namespace YonderMultiplayerMod.Core
                         }
                     }
                     catch { _p2ContextTip = null; }
+                }
+                // shift for alt tip below primary (Y below X)
+                Rect alt15 = rect15;
+                Rect alt16 = rect16;
+                try { float s = Helpers.aspectRatioScaler; alt15.y += alt15.height + 4f * s * 4f; alt16.y += alt15.height * 4f; } catch { try { alt15.y += alt15.height + 4f * 1f * 4f; alt16.y += alt15.height * 4f; } catch { } }
+                if (ReferenceEquals(_p2ContextTipAlt, null))
+                {
+                    try
+                    {
+                        UIElement_InputPrompt.Create(ref _p2ContextTipAlt, null, null, true);
+                        if (!ReferenceEquals(_p2ContextTipAlt, null))
+                        {
+                            TextContainer tc3 = new TextContainer(StringLibrary.SYS_EMPTY, 0, num11, TextAnchor.UpperCenter, false, Sprite.DrawQueue.DPG1_TEXT);
+                            _p2ContextTipAlt.InitMe(alt16, alt15, 0f, tc3, InputEventType.NONE, 32f * Helpers.aspectRatioScaler);
+                            _p2ContextTipAlt.SetAnimationType(UIAnimationType.INSTANT);
+                            _p2ContextTipAlt.TransitionOut();
+                        }
+                    }
+                    catch { _p2ContextTipAlt = null; }
                 }
                 return !ReferenceEquals(_p2ContextTip, null) && !ReferenceEquals(_p2ContextTipAlt, null);
             }
@@ -323,22 +342,7 @@ namespace YonderMultiplayerMod.Core
                 Rect rect15 = new Rect(0f, 0f, num11 * 64f, num11);
                 Rect rect16 = rect15;
                 try { GetExpectedContextTipRects(true, out rect15, out rect16); } catch { }
-                if (ReferenceEquals(_p1ContextTipAlt, null))
-                {
-                    try
-                    {
-                        UIElement_InputPrompt.Create(ref _p1ContextTipAlt, null, null, true);
-                        if (!ReferenceEquals(_p1ContextTipAlt, null))
-                        {
-                            TextContainer tc3 = new TextContainer(StringLibrary.SYS_EMPTY, 0, num11, TextAnchor.UpperCenter, false, Sprite.DrawQueue.DPG1_TEXT);
-                            _p1ContextTipAlt.InitMe(rect16, rect15, 0f, tc3, InputEventType.NONE, 32f * Helpers.aspectRatioScaler);
-                            _p1ContextTipAlt.SetAnimationType(UIAnimationType.INSTANT);
-                            _p1ContextTipAlt.TransitionOut();
-                        }
-                    }
-                    catch { _p1ContextTipAlt = null; }
-                }
-                try { rect16.y += rect15.height * 4f; rect15.y += rect15.height + 4f * Helpers.aspectRatioScaler * 4f; } catch { }
+                // Primary (X) at base, Alt (Y / hire) below it
                 if (ReferenceEquals(_p1ContextTip, null))
                 {
                     try
@@ -353,6 +357,24 @@ namespace YonderMultiplayerMod.Core
                         }
                     }
                     catch { _p1ContextTip = null; }
+                }
+                Rect alt15 = rect15;
+                Rect alt16 = rect16;
+                try { float s = Helpers.aspectRatioScaler; alt15.y += alt15.height + 4f * s * 4f; alt16.y += alt15.height * 4f; } catch { try { alt15.y += alt15.height + 4f * 1f * 4f; alt16.y += alt15.height * 4f; } catch { } }
+                if (ReferenceEquals(_p1ContextTipAlt, null))
+                {
+                    try
+                    {
+                        UIElement_InputPrompt.Create(ref _p1ContextTipAlt, null, null, true);
+                        if (!ReferenceEquals(_p1ContextTipAlt, null))
+                        {
+                            TextContainer tc3 = new TextContainer(StringLibrary.SYS_EMPTY, 0, num11, TextAnchor.UpperCenter, false, Sprite.DrawQueue.DPG1_TEXT);
+                            _p1ContextTipAlt.InitMe(alt16, alt15, 0f, tc3, InputEventType.NONE, 32f * Helpers.aspectRatioScaler);
+                            _p1ContextTipAlt.SetAnimationType(UIAnimationType.INSTANT);
+                            _p1ContextTipAlt.TransitionOut();
+                        }
+                    }
+                    catch { _p1ContextTipAlt = null; }
                 }
                 return !ReferenceEquals(_p1ContextTip, null) && !ReferenceEquals(_p1ContextTipAlt, null);
             }
