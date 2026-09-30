@@ -21,7 +21,7 @@ namespace YonderMultiplayerMod.Core
         public static KeyCode JoinKeyAlternativo = KeyCode.F9;
 
         /// <summary>Log verboso opcional para diagnóstico de input. Default false para evitar spam; habilitar manualmente para debug de P2 join.</summary>
-        public static bool VerboseInputLog = false;
+        public static bool VerboseInputLog = true;
 
         /// <summary>Log de diagnóstico do singleton (quem é o instance + contagem de quests). Default false; habilitar para investigar quests sumindo.</summary>
         public static bool VerboseSingletonLog = false;

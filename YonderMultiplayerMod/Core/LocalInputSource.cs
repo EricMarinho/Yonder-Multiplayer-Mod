@@ -905,6 +905,14 @@ namespace YonderMultiplayerMod.Core
         private bool _subTabRArmed = true;
         private float _nextSubTabRVerboseTime = 0f;
 
+        public void DisarmSubTabLeft() { try { _subTabLArmed = false; _prevSubTabLAxis = 1f; } catch { } }
+        public void DisarmSubTabRight() { try { _subTabRArmed = false; _prevSubTabRAxis = 1f; } catch { } }
+        public void DisarmSubTabs() { try { _subTabLArmed = false; _subTabRArmed = false; _prevSubTabLAxis = 1f; _prevSubTabRAxis = 1f; } catch { } }
+        public bool IsSubTabLeftHeld() { try { if (PlayerIndex == 0) return false; float cur = float.NaN; bool has = false; bool rew = false; if (PadRouter.IsBound) { cur = PadRouter.GetP2Axis(4); if (!float.IsNaN(cur)) has = true; rew = true; if (!has) { cur = PadRouter.GetP2Axis(8); if (!float.IsNaN(cur)) has = true; rew = true; } if (!has) { int s = PadRouter.P2RewiredIdx + 1; try { cur = Input.GetAxis(string.Format("Joystick {0} Axis 3", s)); has = true; rew = false; } catch { } } } else { cur = TryGetRewiredJoystick2Axis(4); if (!float.IsNaN(cur)) { has = true; rew = true; } else { cur = TryGetRewiredJoystick2Axis(8); if (!float.IsNaN(cur)) { has = true; rew = true; } } if (!has) { try { cur = Input.GetAxis("Joystick 2 Axis 3"); has = true; rew = false; } catch { } } } if (!has || float.IsNaN(cur)) return false; if (rew) return cur > 0.3f; return cur > 0.3f; } catch { return false; } }
+        public bool IsSubTabRightHeld() { try { if (PlayerIndex == 0) return false; float cur = float.NaN; bool has = false; bool rew = false; if (PadRouter.IsBound) { cur = PadRouter.GetP2Axis(5); if (!float.IsNaN(cur)) has = true; rew = true; if (!has) { cur = PadRouter.GetP2Axis(9); if (!float.IsNaN(cur)) has = true; rew = true; } if (!has) { int s = PadRouter.P2RewiredIdx + 1; try { cur = Input.GetAxis(string.Format("Joystick {0} Axis 3", s)); has = true; rew = false; } catch { } } } else { cur = TryGetRewiredJoystick2Axis(5); if (!float.IsNaN(cur)) { has = true; rew = true; } else { cur = TryGetRewiredJoystick2Axis(9); if (!float.IsNaN(cur)) { has = true; rew = true; } } if (!has) { try { cur = Input.GetAxis("Joystick 2 Axis 3"); has = true; rew = false; } catch { } } } if (!has || float.IsNaN(cur)) return false; if (rew) return cur > 0.3f; return cur < -0.3f; } catch { return false; } }
+        public bool IsSubTabLeftReleased() { try { return !IsSubTabLeftHeld(); } catch { return true; } }
+        public bool IsSubTabRightReleased() { try { return !IsSubTabRightHeld(); } catch { return true; } }
+
         public bool SubTabLeftDown()
         {
             try

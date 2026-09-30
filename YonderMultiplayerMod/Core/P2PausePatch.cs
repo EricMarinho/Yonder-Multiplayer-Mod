@@ -1828,6 +1828,12 @@ namespace YonderMultiplayerMod.Core
         private static System.Reflection.MethodInfo _scrollTabMethod = null;
         private static bool _triedResolve = false;
         private static int _preIndex = -2;
+        // Hold-to-repeat OFF for L2/R2 sub-tabs: one physical press = one scroll until release.
+        // Shared press-group latch for vanilla InControl + mod Rewired paths.
+        private static bool _l2Consumed = false;
+        private static bool _r2Consumed = false;
+        private static float _lastScrollTime = -999f;
+        private static int _lastScrollFrame = -999;
 
         private static void EnsureResolved()
         {
@@ -1888,7 +1894,50 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(_scrollTabMethod, null)) return;
                 int cur = -2;
                 try { cur = (int)_selField.GetValue(__instance); } catch { return; }
-                if (cur != pre) return;
+                // Hold-to-repeat OFF for L2/R2: release <0.3 clears press-group latch.
+                // Must run every TickMe, even when vanilla already scrolled, so next press after release can fire.
+                try
+                {
+                    LocalInputSource lisRel = Plugin.P2SourceStatic as LocalInputSource;
+                    if (!ReferenceEquals(lisRel, null))
+                    {
+                        if (lisRel.IsSubTabLeftReleased()) _l2Consumed = false;
+                        if (lisRel.IsSubTabRightReleased()) _r2Consumed = false;
+                    }
+                }
+                catch { }
+                float now = 0f;
+                try { now = Time.realtimeSinceStartup; } catch { now = 0f; }
+                bool debounce = false;
+                try { debounce = (now - _lastScrollTime) < 0.30f && Time.frameCount != _lastScrollFrame; } catch { debounce = false; }
+                if (cur != pre)
+                {
+                    // Vanilla (InControl) already consumed for this press group. Mark that trigger
+                    // as consumed so the mod Rewired latch can't fire again next frame while still held.
+                    // Use held (>0.3) not pressed (>0.7) to catch deadband case 0.6 where vanilla fired but mod was still armed.
+                    try
+                    {
+                        LocalInputSource lis2 = Plugin.P2SourceStatic as LocalInputSource;
+                        if (!ReferenceEquals(lis2, null))
+                        {
+                            if (lis2.IsSubTabLeftHeld()) _l2Consumed = true;
+                            if (lis2.IsSubTabRightHeld()) _r2Consumed = true;
+                            lis2.DisarmSubTabs();
+                        }
+                        else
+                        {
+                            try { if (Plugin.P2SourceStatic != null) Plugin.P2SourceStatic.SubTabLeftDown(); } catch { }
+                            try { if (Plugin.P2SourceStatic != null) Plugin.P2SourceStatic.SubTabRightDown(); } catch { }
+                        }
+                    }
+                    catch
+                    {
+                        try { if (Plugin.P2SourceStatic != null) Plugin.P2SourceStatic.SubTabLeftDown(); } catch { }
+                        try { if (Plugin.P2SourceStatic != null) Plugin.P2SourceStatic.SubTabRightDown(); } catch { }
+                    }
+                    try { _lastScrollTime = now; _lastScrollFrame = Time.frameCount; } catch { }
+                    return;
+                }
                 int count = 0;
                 try
                 {
@@ -1906,25 +1955,46 @@ namespace YonderMultiplayerMod.Core
                     if (!ReferenceEquals(InputController.instance, null) && InputController.instance.PollInput_MenuBack()) return;
                 }
                 catch { }
-                bool left = false;
-                bool right = false;
-                try { left = P2PausePatch.IsP2TabLeftDown(); } catch { left = false; }
-                try { if (!left) right = P2PausePatch.IsP2TabRightDown(); } catch { right = false; }
-                // Sub-abas (L2/R2): mesma faixa, outra instancia de TabControl.
-                // Latches proprios de menu (SubTabLeftDown/SubTabRightDown): o latch
-                // do TeleportDown e consumido no mundo e pode chegar preso em false.
-                // Drive do P2 pausa em GAME_PAUSED, entao nada enfileira teleporte aqui.
+                if (debounce) return;
+                // Separate LB/RB (bumpers, edge) from L2/R2 (triggers, hold latch) to apply held latch only to triggers.
+                bool wantLB = false;
+                bool wantRB = false;
+                bool wantL2 = false;
+                bool wantR2 = false;
+                try { wantLB = P2PausePatch.IsP2TabLeftDown(); } catch { wantLB = false; }
+                try { if (!wantLB) wantRB = P2PausePatch.IsP2TabRightDown(); } catch { wantRB = false; }
                 try
                 {
-                    if (!left && !right && Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.SubTabLeftDown()) left = true;
+                    if (!wantLB && !wantRB && Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.SubTabLeftDown()) wantL2 = true;
                 }
                 catch { }
                 try
                 {
-                    if (!left && !right && Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.SubTabRightDown()) right = true;
+                    if (!wantLB && !wantRB && !wantL2 && Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.SubTabRightDown()) wantR2 = true;
                 }
                 catch { }
+                // Gate triggers by press-group latch (hold-to-repeat OFF). Bumpers are edge, so not gated.
+                if (wantL2 && _l2Consumed) wantL2 = false;
+                if (wantR2 && _r2Consumed) wantR2 = false;
+                if (wantL2 && debounce) wantL2 = false;
+                if (wantR2 && debounce) wantR2 = false;
+                bool left = wantLB || wantL2;
+                bool right = wantRB || wantR2;
                 if (!left && !right) return;
+                // Mark this trigger press as consumed for this hold.
+                try
+                {
+                    if (wantL2) _l2Consumed = true;
+                    if (wantR2) _r2Consumed = true;
+                    // Also disarm LocalInputSource latch for this trigger so next frame can't fire again while still held.
+                    LocalInputSource lis3 = Plugin.P2SourceStatic as LocalInputSource;
+                    if (!ReferenceEquals(lis3, null))
+                    {
+                        if (wantL2) lis3.DisarmSubTabLeft();
+                        if (wantR2) lis3.DisarmSubTabRight();
+                    }
+                }
+                catch { }
                 int delta = left ? -1 : 1;
                 int target = cur + delta;
                 // Gate do vanilla (trade trava abas): mesma semantica, indice sem wrap.
@@ -1945,6 +2015,7 @@ namespace YonderMultiplayerMod.Core
                     catch { sound = null; }
                     if (ReferenceEquals(sound, null)) sound = SoundController.Sounds.Menu_Next;
                     _scrollTabMethod.Invoke(__instance, new object[] { target, sound });
+                    try { _lastScrollTime = Time.realtimeSinceStartup; _lastScrollFrame = Time.frameCount; } catch { }
                 }
                 catch { }
             }
