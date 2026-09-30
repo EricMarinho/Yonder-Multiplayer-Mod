@@ -249,20 +249,25 @@ namespace YonderMultiplayerMod.Core
                 bool bGrown = (bool)fGrown.GetValue(__instance);
                 object curRes = fRes.GetValue(__instance);
                 IngredientUsageClass plotClass = (IngredientUsageClass)fPlot.GetValue(__instance);
-                bool can = !bGrown && curRes != null && curRes.ToString() == "NONE" && pc.GetSelectedToolClass() == plotClass;
+                bool isEmpty;
+                try { isEmpty = (Actor.ActorType)curRes == Actor.ActorType.NONE; }
+                catch { isEmpty = curRes != null && curRes.ToString() == "NONE"; }
+                bool can = !bGrown && isEmpty && pc.GetSelectedToolClass() == plotClass;
                 // fallback to original logic for owned/actor active checks: if our quick check false, let original run for proper base.CanInteract
                 if (!can)
                 {
                     // need to still check base.CanInteract and other conditions; simplest: compute full original with pc
                     // approximate: base.CanInteract is type != Stasis; assume true, let original handle? Return false to indicate no interact for plant
-                    __result = can;
+                    __result = false;
                     return false;
                 }
-                // if can, let original verify base.CanInteract as well - return our result only if base true
-                // Call base via reflection? Just return can and skip original base check - but base.CanInteract is just !bStasis.
-                __result = can && __instance.CanInteract(); // this would recurse! Use base via Actor
-                // To avoid recursion, just return can (base check already in original, but we are skipping it). Better return can.
-                __result = can;
+                // if can, also require non-stasis. NOTE: do NOT call __instance.CanInteract()
+                // here — this Prefix patches that exact method, so it would infinitely
+                // recurse and hard-crash (StackOverflow) as soon as a plot is in range.
+                // Actor.CanInteract() is just !bStasis.
+                bool notStasis = true;
+                try { notStasis = !__instance.GetStasis(); } catch { notStasis = true; }
+                __result = can && notStasis;
                 return false;
             }
             catch { return true; }
@@ -401,8 +406,28 @@ namespace YonderMultiplayerMod.Core
                 PlayerController pc = P2ToolRequirementHelper.GetEffectiveFor(targetActor);
                 if (ReferenceEquals(pc, null)) return true;
                 if (ReferenceEquals(targetActor, null) || targetActor.type != Actor.ActorType.PLAYER) { __result = false; return false; }
-                SoundController.instance.PlayLocationalSoundEffect(__instance.gameObject, SoundController.Sounds.Tool_PlantSeed);
-                __instance.NotifyPlanting(pc.selectedCachedToolType);
+                // P1 path: vanilla is already correct (uses singleton == P1), run it.
+                PlayerController p1 = null;
+                try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+                if (ReferenceEquals(pc, p1)) return true;
+                IngredientTypes seed = IngredientTypes.NONE;
+                try { seed = pc.selectedCachedToolType; } catch { seed = IngredientTypes.NONE; }
+                if (seed == IngredientTypes.NONE) { __result = false; return false; }
+                try
+                {
+                    if (!ReferenceEquals(SoundController.instance, null))
+                        SoundController.instance.PlayLocationalSoundEffect(__instance.gameObject, SoundController.Sounds.Tool_PlantSeed);
+                }
+                catch { }
+                __instance.NotifyPlanting(seed);
+                // NotifyPlanting removes the seed from PlayerController.instance (P1).
+                // Refund P1 and consume from the actual planter (P2) instead.
+                try
+                {
+                    if (!ReferenceEquals(p1, null)) p1.AddItem(seed, 1, false);
+                }
+                catch { }
+                try { pc.RemoveItem(seed); } catch { }
                 __result = true;
                 return false;
             }
