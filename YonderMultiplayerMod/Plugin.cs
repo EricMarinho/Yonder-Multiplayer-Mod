@@ -127,6 +127,9 @@ public class Plugin : BaseUnityPlugin
         {
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] WP2.1 wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
         }
+
+        try { ForceInControl.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] ForceInControl wired — IN_CONTROL travado (anti-pulo duplo)"); } catch (Exception ex) { Logger.LogInfo(string.Format("[YonderMultiplayerMod] ForceInControl wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message)); }
+        try { ForceInControl.TryEnforce("Awake"); } catch { }
     }
 
     private void OnP2JoinRequested()
@@ -166,6 +169,7 @@ public class Plugin : BaseUnityPlugin
 
     private void Update()
     {
+        try { ForceInControl.TryEnforce("Update"); } catch { }
         // WP1 — tick do P2JoinWatcher (isolado, não afeta P1 vanilla). Preserva 100% da lógica WP0 abaixo.
         try
         {
