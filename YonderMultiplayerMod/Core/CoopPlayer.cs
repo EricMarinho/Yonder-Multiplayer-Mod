@@ -413,6 +413,7 @@ namespace YonderMultiplayerMod.Core
                 catch { }
 
                 bool didInteractThisFrame = false;
+                bool didAltThisFrame = false;
                 bool interact = false;
                 try { interact = _interactQueued; _interactQueued = false; } catch { interact = false; }
                 try { if (!interact) interact = _source.InteractDown(); } catch { }
@@ -444,13 +445,26 @@ namespace YonderMultiplayerMod.Core
                 try { if (!altInteract) altInteract = _source.AltInteractDown(); } catch { }
                 if (altInteract)
                 {
+                    didAltThisFrame = true;
                     float now2 = 0f;
                     try { now2 = Time.realtimeSinceStartup; } catch { try { now2 = Time.time; } catch { now2 = 0f; } }
                     if (now2 >= _nextInteractTime)
                     {
                         _nextInteractTime = now2 + 0.2f;
-                        try { _p2.AttemptAlternativeInteraction(); } catch { }
-                        try { Debug.Log("[YonderMultiplayerMod] P2 alt interact"); } catch { }
+                        bool altRes = false;
+                        try { altRes = _p2.AttemptAlternativeInteraction(); } catch { altRes = false; }
+                        try { Debug.Log(string.Format("[YonderMultiplayerMod] P2 alt interact res={0}", altRes)); } catch { try { Debug.Log("[YonderMultiplayerMod] P2 alt interact"); } catch { } }
+                        if (altRes)
+                        {
+                            // Y pickup must never re-place on the next frame: arm the same
+                            // useTool cooldown as the X-path and drop any queued useTool.
+                            try { _nextUseToolTime = now2 + 0.45f; } catch { }
+                            try { _useToolQueued = false; } catch { }
+                        }
+                    }
+                    else
+                    {
+                        try { _useToolQueued = false; } catch { }
                     }
                 }
 
@@ -487,7 +501,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (!useTool) useTool = _source.UseToolDown(); } catch { }
                 if (useTool)
                 {
-                    if (didInteractThisFrame)
+                    if (didInteractThisFrame || didAltThisFrame)
                     {
                         try { Debug.Log("[YonderMultiplayerMod] P2 useTool suppressed by interact this frame"); } catch { }
                     }

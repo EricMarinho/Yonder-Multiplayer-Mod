@@ -868,9 +868,10 @@ namespace YonderMultiplayerMod.Core
                     }
                     else
                     {
+                        // Y/Triangle (button 3) never places: pickup/inventory only (vanilla parity).
+                        // Placement is X-path (AttemptInteraction fallback -> UseSelecedTool).
                         try { if (PadRouter.IsP2ButtonHeld(2)) return true; } catch { }
                         try { if (PadRouter.IsP2ButtonHeld(7)) return true; } catch { }
-                        try { if (PadRouter.IsP2ButtonHeld(3)) return true; } catch { }
                         return false;
                     }
                 }
@@ -883,12 +884,11 @@ namespace YonderMultiplayerMod.Core
                 }
                 else
                 {
+                    // Y/Triangle (button 3) never places: pickup/inventory only (vanilla parity).
                     try { if (TryGetRewiredJoystick2ButtonHeld(2)) return true; } catch { }
                     try { if (TryGetRewiredJoystick2ButtonHeld(7)) return true; } catch { }
-                    try { if (TryGetRewiredJoystick2ButtonHeld(3)) return true; } catch { }
                     try { if (Input.GetKey(KeyCode.Joystick2Button2)) return true; } catch { }
                     try { if (Input.GetKey(KeyCode.Joystick2Button7)) return true; } catch { }
-                    try { if (Input.GetKey(KeyCode.Joystick2Button3)) return true; } catch { }
                     return false;
                 }
             }

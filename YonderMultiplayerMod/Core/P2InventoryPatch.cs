@@ -225,7 +225,12 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 try { if (Plugin.P2SourceStatic != null) level = Plugin.P2SourceStatic.InventoryDown(); } catch { level = false; }
-                if (!level)
+                // When PadRouter is bound it already resolves stable pad identity
+                // (Steam shuffle-proof). Raw joystick fallbacks below alias P1's pad
+                // when slots are swapped, so skip them and trust PadRouter only.
+                bool bound = false;
+                try { bound = PadRouter.IsBound; } catch { bound = false; }
+                if (!bound && !level)
                 {
                     try { if (RewiredBtnDown(1, 3)) level = true; } catch { }
                     try { if (!level && Input.GetKeyDown(KeyCode.Joystick2Button3)) level = true; } catch { }
@@ -234,6 +239,30 @@ namespace YonderMultiplayerMod.Core
                 try { edge = level && !_prevTrigLevel; } catch { edge = false; }
                 try { _prevTrigLevel = level; } catch { }
                 return edge;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Strict P2 Y level (no aggregate aliasing): PadRouter identity when bound,
+        /// P2-only raw pads when unbound. Used to reject P1 presses misread as P2.
+        /// </summary>
+        private static bool IsStrictP2YDown()
+        {
+            try
+            {
+                bool bound = false;
+                try { bound = PadRouter.IsBound; } catch { bound = false; }
+                if (bound)
+                {
+                    try { return PadRouter.IsP2ButtonDown(3); } catch { return false; }
+                }
+                bool p2 = false;
+                bool p1 = false;
+                try { p2 = RewiredBtnDown(1, 3) || Input.GetKeyDown(KeyCode.Joystick2Button3); } catch { p2 = false; }
+                try { p1 = RewiredBtnDown(0, 3) || Input.GetKeyDown(KeyCode.Joystick1Button3); } catch { p1 = false; }
+                try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InventoryDown()) p2 = true; } catch { }
+                return p2 && !p1;
             }
             catch { return false; }
         }
@@ -310,6 +339,31 @@ namespace YonderMultiplayerMod.Core
                 bool edge = false;
                 try { edge = P2InventoryEdge(out level); } catch { edge = false; }
                 if (!edge) return;
+                // P1 priority: a P1 Y press misread as P2 (Steam slot shuffle / Rewired
+                // aggregate) must not open a P2 inventory session on the same frame
+                // vanilla P1 handles pickup-vs-inventory. Only proceed when the strict
+                // P2 pad really went down. Both-pressed-same-frame still proceeds so
+                // each player gets their own pickup.
+                try
+                {
+                    bool strictP2 = false;
+                    try { strictP2 = IsStrictP2YDown(); } catch { strictP2 = false; }
+                    // Edge latch above is level-based; GetButtonDown edges are gone by
+                    // now, so recompute strict from held state as a fallback: if the
+                    // P2 pad is not held at all, this edge came from P1 aliasing.
+                    if (!strictP2)
+                    {
+                        bool p2Held = false;
+                        try
+                        {
+                            if (PadRouter.IsBound) p2Held = PadRouter.IsP2ButtonHeld(3);
+                            else p2Held = Input.GetKey(KeyCode.Joystick2Button3);
+                        }
+                        catch { p2Held = false; }
+                        if (!p2Held) return;
+                    }
+                }
+                catch { }
                 if (!IsGameNormalPhase()) return;
                 try
                 {
