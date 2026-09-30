@@ -106,11 +106,30 @@ namespace YonderMultiplayerMod.Core
         {
             try { CurrentMapUser = pc; } catch { }
             try { _prevTrigLevel = true; } catch { }
+            try { ResetMapEdgeLatches(); } catch { }
             try
             {
                 string arg = "null";
                 try { if ((object)pc != null && (object)pc.gameObject != null) arg = pc.gameObject.name; } catch { }
                 Debug.Log(string.Format("[YonderMultiplayerMod] Map user set to {0} id={1}", arg, ((object)pc != null) ? pc.GetInstanceID() : 0));
+            }
+            catch { }
+        }
+
+        internal static void ResetMapEdgeLatches()
+        {
+            try { ResetPatchLatch(typeof(Patch_InputController_PollInput_MapWaypointAdd_P2)); } catch { }
+            try { ResetPatchLatch(typeof(Patch_InputController_PollInput_MapWaypointRemove_P2)); } catch { }
+            try { ResetPatchLatch(typeof(Patch_InputController_PollInput_MenuAffirmative_MapP2)); } catch { }
+            try { ResetPatchLatch(typeof(Patch_InputController_PollInput_MenuBack_MapP2)); } catch { }
+        }
+
+        private static void ResetPatchLatch(Type t)
+        {
+            try
+            {
+                FieldInfo f = t.GetField("_prev", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                if (!ReferenceEquals(f, null)) f.SetValue(null, false);
             }
             catch { }
         }
@@ -151,6 +170,7 @@ namespace YonderMultiplayerMod.Core
             try { CurrentMapUser = null; } catch { }
             try { _savedInstance = null; } catch { }
             try { _prevTrigLevel = true; } catch { }
+            try { ResetMapEdgeLatches(); } catch { }
             // Restaura singleton preso no P2 (self-heal).
             try { TrySwapOut(); } catch { }
         }
@@ -515,9 +535,9 @@ namespace YonderMultiplayerMod.Core
                 try { if (Plugin.P2SourceStatic != null) z += Plugin.P2SourceStatic.CameraY(); } catch { }
                 bool rb = false;
                 bool lb = false;
-                try { rb = RewiredBtnHeld(1, 5); } catch { rb = false; }
+                try { if (PadRouter.IsBound) rb = PadRouter.IsP2ButtonHeld(5); else rb = RewiredBtnHeld(1, 5); } catch { rb = false; }
                 try { if (!rb) rb = Input.GetKey(KeyCode.Joystick2Button5); } catch { }
-                try { lb = RewiredBtnHeld(1, 4); } catch { lb = false; }
+                try { if (PadRouter.IsBound) lb = PadRouter.IsP2ButtonHeld(4); else lb = RewiredBtnHeld(1, 4); } catch { lb = false; }
                 try { if (!lb) lb = Input.GetKey(KeyCode.Joystick2Button4); } catch { }
                 if (rb) z += 1f;
                 if (lb) z -= 1f;
@@ -529,6 +549,8 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP2AffirmLevel()
         {
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonHeld(0)) return true; return false; } } catch { }
+            try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.JumpDown()) return true; } catch { }
             try { if (RewiredBtnHeld(1, 0)) return true; } catch { }
             try { if (Input.GetKey(KeyCode.Joystick2Button0)) return true; } catch { }
             return false;
@@ -536,6 +558,7 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP2WaypointAddLevel()
         {
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonHeld(2)) return true; return false; } } catch { }
             try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InteractDown()) return true; } catch { }
             try { if (RewiredBtnHeld(1, 2)) return true; } catch { }
             try { if (Input.GetKey(KeyCode.Joystick2Button2)) return true; } catch { }
@@ -544,6 +567,7 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP2WaypointRemoveLevel()
         {
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonHeld(3)) return true; return false; } } catch { }
             try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.AltInteractDown()) return true; } catch { }
             try { if (RewiredBtnHeld(1, 3)) return true; } catch { }
             try { if (Input.GetKey(KeyCode.Joystick2Button3)) return true; } catch { }
@@ -552,6 +576,7 @@ namespace YonderMultiplayerMod.Core
 
         internal static bool IsP2BackLevel()
         {
+            try { if (PadRouter.IsBound) { if (PadRouter.IsP2ButtonHeld(1)) return true; return false; } } catch { }
             try { if (RewiredBtnHeld(1, 1)) return true; } catch { }
             try { if (Input.GetKey(KeyCode.Joystick2Button1)) return true; } catch { }
             return false;
@@ -588,12 +613,12 @@ namespace YonderMultiplayerMod.Core
             {
                 if (PadRouter.IsBound)
                 {
-                    try { if (Input.GetKeyDown(KeyCode.Escape)) return true; } catch { }
+                    try { if (Input.GetKey(KeyCode.Escape)) return true; } catch { }
                     try { if (PadRouter.IsP1ButtonHeld(1)) return true; } catch { }
                     return false;
                 }
             } catch { }
-            try { if (Input.GetKeyDown(KeyCode.Escape)) return true; } catch { }
+            try { if (Input.GetKey(KeyCode.Escape)) return true; } catch { }
             try { if (Input.GetKey(KeyCode.Joystick1Button1)) return true; } catch { }
             try { if (RewiredBtnHeld(0, 1)) return true; } catch { }
             return false;
