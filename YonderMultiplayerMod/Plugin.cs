@@ -207,10 +207,26 @@ public class Plugin : BaseUnityPlugin
             {
                 bool s1 = false;
                 bool s2 = false;
-                try { s1 = Input.GetKeyDown(KeyCode.Joystick1Button6); } catch { s1 = false; }
-                try { s2 = Input.GetKeyDown(KeyCode.Joystick2Button6); } catch { s2 = false; }
-                try { if (!s1 && TryRewiredSplitToggleButtonDown(0)) s1 = true; } catch { }
-                try { if (!s2 && TryRewiredSplitToggleButtonDown(1)) s2 = true; } catch { }
+                if (PadRouter.IsBound)
+                {
+                    try { s1 = PadRouter.IsP1ButtonDown(6); } catch { s1 = false; }
+                    try { s2 = PadRouter.IsP2ButtonDown(6); } catch { s2 = false; }
+                }
+                else
+                {
+                    try { s1 = Input.GetKeyDown(KeyCode.Joystick1Button6); } catch { s1 = false; }
+                    try { s2 = Input.GetKeyDown(KeyCode.Joystick2Button6); } catch { s2 = false; }
+                    try { if (!s1 && TryRewiredSplitToggleButtonDown(0)) s1 = true; } catch { }
+                    try { if (!s2 && TryRewiredSplitToggleButtonDown(1)) s2 = true; } catch { }
+                }
+                // swap context: ambos Shares segurados -> deixa só swap, não split
+                bool bothHeld = false;
+                try
+                {
+                    if (PadRouter.IsBound) bothHeld = PadRouter.IsP1ButtonHeld(6) && PadRouter.IsP2ButtonHeld(6);
+                    else bothHeld = Input.GetKey(KeyCode.Joystick1Button6) && Input.GetKey(KeyCode.Joystick2Button6);
+                } catch { bothHeld = false; }
+                if (bothHeld) { s1 = false; s2 = false; }
                 if (s1 || s2) { toggle = true; toggleSrc = "Share"; }
             }
             catch { }

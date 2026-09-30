@@ -814,11 +814,38 @@ namespace YonderMultiplayerMod.Core
                 bool active = false;
                 try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
                 if (!active) return true;
+                // Share nunca abre menu: qualquer Share sem Start -> bloqueia
+                bool anyShare = false;
+                bool anyStart = false;
+                try
+                {
+                    if (PadRouter.IsBound)
+                    {
+                        anyShare = PadRouter.IsP1ButtonDown(6) || PadRouter.IsP2ButtonDown(6);
+                        anyStart = PadRouter.IsP1ButtonDown(7) || PadRouter.IsP1ButtonDown(9) || PadRouter.IsP2ButtonDown(7) || PadRouter.IsP2ButtonDown(9) || Input.GetKeyDown(KeyCode.Escape);
+                    }
+                    else
+                    {
+                        anyShare = Input.GetKeyDown(KeyCode.Joystick1Button6) || Input.GetKeyDown(KeyCode.Joystick2Button6) || P1OnlyPoll.RewiredBtnDown(0, 6) || P1OnlyPoll.RewiredBtnDown(1, 6) || P1OnlyPoll.RewiredBtnDown(0, 8) || P1OnlyPoll.RewiredBtnDown(1, 8);
+                        anyStart = Input.GetKeyDown(KeyCode.Joystick1Button7) || Input.GetKeyDown(KeyCode.Joystick1Button9) || Input.GetKeyDown(KeyCode.Joystick2Button7) || Input.GetKeyDown(KeyCode.Joystick2Button9) || Input.GetKeyDown(KeyCode.Escape) || P1OnlyPoll.RewiredBtnDown(0, 7) || P1OnlyPoll.RewiredBtnDown(0, 9) || P1OnlyPoll.RewiredBtnDown(1, 7) || P1OnlyPoll.RewiredBtnDown(1, 9);
+                    }
+                } catch { }
+                if (anyShare && !anyStart) { __result = false; return false; }
+                // swap context: ambos Shares held + Start edge -> só swap, sem menu
+                bool bothHeld = false;
+                bool startEdge = false;
+                try
+                {
+                    if (PadRouter.IsBound) { bothHeld = PadRouter.IsP1ButtonHeld(6) && PadRouter.IsP2ButtonHeld(6); startEdge = PadRouter.IsP1ButtonDown(7) || PadRouter.IsP2ButtonDown(7); }
+                    else { bothHeld = Input.GetKey(KeyCode.Joystick1Button6) && Input.GetKey(KeyCode.Joystick2Button6); startEdge = Input.GetKeyDown(KeyCode.Joystick1Button7) || Input.GetKeyDown(KeyCode.Joystick2Button7); }
+                } catch { }
+                if (bothHeld && startEdge) { __result = false; return false; }
+
                 bool p1 = false; bool p2 = false;
-                try { if (PadRouter.IsBound) p2 = PadRouter.IsP2ButtonDown(7) || PadRouter.IsP2ButtonDown(9); else p2 = Input.GetKeyDown(KeyCode.Joystick2Button7) || Input.GetKeyDown(KeyCode.Joystick2Button9) || P1OnlyPoll.RewiredBtnDown(1, 7) || P1OnlyPoll.RewiredBtnDown(1, 9); } catch { p2 = false; }
+                try { if (PadRouter.IsBound) p2 = PadRouter.IsP2ButtonDown(6) || PadRouter.IsP2ButtonDown(7) || PadRouter.IsP2ButtonDown(9); else p2 = Input.GetKeyDown(KeyCode.Joystick1Button6) || Input.GetKeyDown(KeyCode.Joystick2Button6) || Input.GetKeyDown(KeyCode.Joystick2Button7) || Input.GetKeyDown(KeyCode.Joystick2Button9) || P1OnlyPoll.RewiredBtnDown(1, 6) || P1OnlyPoll.RewiredBtnDown(1, 7) || P1OnlyPoll.RewiredBtnDown(1, 9); } catch { p2 = false; }
                 if (p2)
                 {
-                    try { if (PadRouter.IsBound) p1 = PadRouter.IsP1ButtonDown(7) || PadRouter.IsP1ButtonDown(9); else p1 = Input.GetKeyDown(KeyCode.Joystick1Button7) || Input.GetKeyDown(KeyCode.Joystick1Button9) || P1OnlyPoll.RewiredBtnDown(0, 7) || P1OnlyPoll.RewiredBtnDown(0, 9); } catch { p1 = false; }
+                    try { if (PadRouter.IsBound) p1 = PadRouter.IsP1ButtonDown(6) || PadRouter.IsP1ButtonDown(7) || PadRouter.IsP1ButtonDown(9); else p1 = Input.GetKeyDown(KeyCode.Joystick1Button7) || Input.GetKeyDown(KeyCode.Joystick1Button9) || P1OnlyPoll.RewiredBtnDown(0, 7) || P1OnlyPoll.RewiredBtnDown(0, 9); } catch { p1 = false; }
                     if (P1OnlyPoll.ShouldBlock(p1, p2)) { __result = false; return false; }
                 }
                 return true;
