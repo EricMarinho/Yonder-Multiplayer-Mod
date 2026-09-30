@@ -38,6 +38,7 @@ namespace YonderMultiplayerMod.Core
         private bool _interactQueued;
         private bool _altInteractQueued;
         private bool _teleportQueued;
+        private float _nextUseToolTime;
 
         public void Init(IInputSource source)
         {
@@ -49,6 +50,7 @@ namespace YonderMultiplayerMod.Core
             catch { _p2 = null; }
             _nextInteractTime = 0f;
             _nextToolTime = 0f;
+            _nextUseToolTime = 0f;
             try { _nextLogTime = Time.realtimeSinceStartup + 1f; } catch { _nextLogTime = 1f; }
             _hasLastPos = false;
             _lastPos = Vector3.zero;
@@ -410,18 +412,30 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
 
+                bool didInteractThisFrame = false;
                 bool interact = false;
                 try { interact = _interactQueued; _interactQueued = false; } catch { interact = false; }
                 try { if (!interact) interact = _source.InteractDown(); } catch { }
                 if (interact)
                 {
+                    didInteractThisFrame = true;
                     float now = 0f;
                     try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
                     if (now >= _nextInteractTime)
                     {
                         _nextInteractTime = now + 0.2f;
-                        try { _p2.AttemptInteraction(); } catch { }
-                        try { Debug.Log("[YonderMultiplayerMod] P2 interact"); } catch { }
+                        bool res = false;
+                        try { res = _p2.AttemptInteraction(); } catch { res = false; }
+                        try { Debug.Log(string.Format("[YonderMultiplayerMod] P2 interact res={0}", res)); } catch { try { Debug.Log("[YonderMultiplayerMod] P2 interact"); } catch { } }
+                        if (res)
+                        {
+                            try { _nextUseToolTime = now + 0.45f; } catch { }
+                            try { _useToolQueued = false; } catch { }
+                        }
+                    }
+                    else
+                    {
+                        try { _useToolQueued = false; } catch { }
                     }
                 }
 
@@ -473,7 +487,33 @@ namespace YonderMultiplayerMod.Core
                 try { if (!useTool) useTool = _source.UseToolDown(); } catch { }
                 if (useTool)
                 {
-                    try { _p2.UseSelecedTool(); } catch { }
+                    if (didInteractThisFrame)
+                    {
+                        try { Debug.Log("[YonderMultiplayerMod] P2 useTool suppressed by interact this frame"); } catch { }
+                    }
+                    else
+                    {
+                        float nowU = 0f;
+                        try { nowU = Time.realtimeSinceStartup; } catch { try { nowU = Time.time; } catch { nowU = 0f; } }
+                        if (nowU < _nextUseToolTime)
+                        {
+                            try { Debug.Log("[YonderMultiplayerMod] P2 useTool suppressed by cooldown"); } catch { }
+                        }
+                        else
+                        {
+                            bool resU = false;
+                            try { resU = _p2.UseSelecedTool(); } catch { resU = false; }
+                            try { if (resU) Debug.Log(string.Format("[YonderMultiplayerMod] P2 useTool res={0}", resU)); } catch { }
+                            if (resU)
+                            {
+                                try { _nextUseToolTime = nowU + 0.45f; } catch { }
+                            }
+                            else
+                            {
+                                try { _nextUseToolTime = nowU + 0.15f; } catch { }
+                            }
+                        }
+                    }
                 }
 
                 bool teleport = false;
