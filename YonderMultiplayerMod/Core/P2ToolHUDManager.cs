@@ -456,7 +456,52 @@ namespace YonderMultiplayerMod.Core
                     {
                         _p2.backingRect = cur2;
                         try { _p2.backing.UpdateRectBasis(cur2); } catch { }
-                        try { if (!ReferenceEquals(_p2.backing, null)) { _p2.backing.startRect = cur2; _p2.backing.targetRect = cur2; } } catch { }
+                        // Preserve off-screen startRect for TransitionOut slide: never overwrite with on-screen cur2,
+                        // otherwise TransitionOut animates target->start = nowhere and sprite stays on-screen over menus.
+                        try
+                        {
+                            if (!ReferenceEquals(_p2.backing, null))
+                            {
+                                UIElement_AnimElement backing = _p2.backing;
+                                Rect oldTarget = backing.targetRect;
+                                Rect oldStart = backing.startRect;
+                                // delta that was used to go off-screen (target -> start)
+                                Vector2 delta = Vector2.zero;
+                                try { delta = oldStart.center - oldTarget.center; } catch { delta = Vector2.zero; }
+                                bool deltaValid = true;
+                                try
+                                {
+                                    if (float.IsNaN(delta.x) || float.IsNaN(delta.y) || float.IsInfinity(delta.x) || float.IsInfinity(delta.y)) deltaValid = false;
+                                    if (!deltaValid || delta.sqrMagnitude < 1f)
+                                    {
+                                        // fallback: recompute canonical off-screen start like EnsureSet does
+                                        float sx = 0f; float sy = 0f; float sw = cur2.width; float sh = cur2.height;
+                                        try { sx = Helpers.screenRect.x - sw; } catch { sx = cur2.x - sw; }
+                                        try { sy = Helpers.screenRect.y - sh; } catch { sy = cur2.y - sh; }
+                                        if (float.IsNaN(sx) || float.IsInfinity(sx)) sx = cur2.x - sw;
+                                        if (float.IsNaN(sy) || float.IsInfinity(sy)) sy = cur2.y - sh;
+                                        Rect off = new Rect(sx, sy, sw, sh);
+                                        backing.startRect = off;
+                                    }
+                                    else
+                                    {
+                                        // preserve distance/direction: newStart = newTarget + delta
+                                        Rect newStart = cur2;
+                                        try { newStart.center = cur2.center + delta; } catch { newStart = cur2; }
+                                        backing.startRect = newStart;
+                                    }
+                                } catch
+                                {
+                                    try
+                                    {
+                                        float sx2 = Helpers.screenRect.x - cur2.width;
+                                        float sy2 = Helpers.screenRect.y - cur2.height;
+                                        backing.startRect = new Rect(sx2, sy2, cur2.width, cur2.height);
+                                    } catch { }
+                                }
+                                backing.targetRect = cur2;
+                            }
+                        } catch { try { if (!ReferenceEquals(_p2.backing, null)) _p2.backing.targetRect = cur2; } catch { } }
                         try { ReanchorBackingChildren(_p2, cur2); } catch { }
                     }
                 }
