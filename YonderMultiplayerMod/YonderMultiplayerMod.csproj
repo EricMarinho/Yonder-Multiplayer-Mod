@@ -73,6 +73,7 @@
     <Compile Include="Core\P2MinimapManager.cs" />
     <Compile Include="Core\P2ToolHUDManager.cs" />
     <Compile Include="Core\P2ToolRequirementPatch.cs" />
+    <Compile Include="Core\P2PlaceablePatch.cs" />
     <Compile Include="Core\P2ToolSync.cs" />
     <Compile Include="Core\P2FishingPatch.cs" />
     <Compile Include="Core\P2AnimFix.cs" />

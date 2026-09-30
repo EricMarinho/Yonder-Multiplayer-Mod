@@ -116,6 +116,10 @@ public class Plugin : BaseUnityPlugin
         {
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2PausePatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
         }
+        try { YonderMultiplayerMod.Core.P2PlaceablePatch.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2PlaceablePatch wired — P2 trap/firework spawns at owner pos"); } catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2PlaceablePatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
 
         try
         {
