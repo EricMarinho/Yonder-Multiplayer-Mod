@@ -140,6 +140,7 @@ namespace YonderMultiplayerMod.Core
         private static int _p2WarpGraceFrames = 0;
         private static int _p2PostCinematicIgnoreOverrideFrames = 0;
         private static bool _wasCinematic = false;
+        private static bool _wasDialogue = false;
 
         // PKG-C helpers: throttle + cached reflection resolvers
         private static bool ShouldCheckAudioListeners()
@@ -1643,7 +1644,7 @@ namespace YonderMultiplayerMod.Core
                 try { _p2RotateVelX = 0f; _p2RotateVelY = 0f; _p2ClampedVelX = 0f; _p2PreRotQ = Quaternion.identity; } catch { }
                 try { _p2SmoothCamX = 0f; _p2SmoothCamY = 0f; } catch { }
                 try { ResetSpinMeter(); } catch { }
-                try { _p2WarpGraceFrames = 0; _p2PostCinematicIgnoreOverrideFrames = 0; _wasCinematic = false; } catch { }
+                try { _p2WarpGraceFrames = 0; _p2PostCinematicIgnoreOverrideFrames = 0; _wasCinematic = false; _wasDialogue = false; } catch { }
                 try { _p2DefaultGameFoV = ReadCcLiveFloat("defaultGameFoV", 65f); } catch { _p2DefaultGameFoV = 65f; }
 
                 _p2camGO = new GameObject("CoopP2Camera");
@@ -2115,6 +2116,22 @@ namespace YonderMultiplayerMod.Core
                     }
                 }
                 catch { try { _wasCinematic = false; } catch { } }
+                // dialogue exit -> vanilla snap for P2 only (any talker, P2 only)
+                try
+                {
+                    bool dlg = false;
+                    try { dlg = P2DialoguePatch.IsDialoguePhase(); } catch { dlg = false; }
+                    if (dlg)
+                    {
+                        try { _wasDialogue = true; } catch { }
+                    }
+                    else if (_wasDialogue)
+                    {
+                        _wasDialogue = false;
+                        try { NotifyP2Warp(); } catch { }
+                    }
+                }
+                catch { try { _wasDialogue = false; } catch { } }
 
                 // PKG-4: pos-cutscene preserva _p2yaw/_p2pitch/_p2Rig — re-enable sem re-EnableSplit
                 try
@@ -2402,6 +2419,22 @@ namespace YonderMultiplayerMod.Core
                     }
                 }
                 catch { try { _wasCinematic = false; } catch { } }
+                // dialogue exit -> vanilla snap for P2 only (any talker, shares Tick flag)
+                try
+                {
+                    bool dlg2 = false;
+                    try { dlg2 = P2DialoguePatch.IsDialoguePhase(); } catch { dlg2 = false; }
+                    if (dlg2)
+                    {
+                        try { _wasDialogue = true; } catch { }
+                    }
+                    else if (_wasDialogue)
+                    {
+                        _wasDialogue = false;
+                        try { NotifyP2Warp(); } catch { }
+                    }
+                }
+                catch { try { _wasDialogue = false; } catch { } }
                 // PKG-4: pos-cutscene preserva _p2yaw/_p2pitch/_p2Rig — re-enable sem re-EnableSplit
                 try
                 {
