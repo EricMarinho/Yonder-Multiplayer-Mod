@@ -109,6 +109,10 @@ public class Plugin : BaseUnityPlugin
         {
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2InventoryPatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
         }
+        try { YonderMultiplayerMod.Core.P2CosmeticSync.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2CosmeticSync wired — P1 Wear/Clear/avatar mirrors live onto P2"); } catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2CosmeticSync wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
         try { YonderMultiplayerMod.Core.P2DialoguePatch.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2DialoguePatch wired — P1 OR P2 South advances dialogue"); } catch (Exception ex)
         {
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2DialoguePatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
