@@ -3042,6 +3042,19 @@ namespace YonderMultiplayerMod.Core
                         }
                     }
                     catch { liveHigh = 3f; liveLow = -0.9375f; }
+                    // Farm session live: P2 ignores the grid-driven singleton (P1's camera
+                    // state) and uses role constants — insider top-down, outsider normal.
+                    try
+                    {
+                        if (P2FarmBuildPatch.IsFarmSessionLive())
+                        {
+                            bool insiderH = false;
+                            try { insiderH = P2FarmBuildPatch.IsP2FarmInsider(); } catch { insiderH = false; }
+                            if (insiderH) { liveHigh = 16f; liveLow = 10f; }
+                            else { liveHigh = 3f; liveLow = -0.9375f; }
+                        }
+                    }
+                    catch { }
                     bool ok = false;
                     try
                     {
@@ -3295,6 +3308,46 @@ namespace YonderMultiplayerMod.Core
                     }
                 }
                 catch { gameCameraDist = new Vector3(0f, 0f, -3f); }
+                // Farm session live: decouple P2 distance from the singleton — insider
+                // top-down (0,0,-14), outsider normal default (static, never the grid value).
+                try
+                {
+                    if (P2FarmBuildPatch.IsFarmSessionLive())
+                    {
+                        bool insiderD = false;
+                        try { insiderD = P2FarmBuildPatch.IsP2FarmInsider(); } catch { insiderD = false; }
+                        if (insiderD) { gameCameraDist = new Vector3(0f, 0f, -14f); }
+                        else
+                        {
+                            bool gotDef = false;
+                            try
+                            {
+                                FieldInfo fdef = s_ccDefaultDistField;
+                                if (ReferenceEquals(fdef, null))
+                                {
+                                    try
+                                    {
+                                        Type ccTDef = Type.GetType("CameraController, Assembly-CSharp");
+                                        if (!ReferenceEquals(ccTDef, null))
+                                        {
+                                            fdef = ccTDef.GetField("defaultGameCameraDist", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                                            s_ccDefaultDistField = fdef;
+                                        }
+                                    }
+                                    catch { fdef = null; }
+                                }
+                                if (!ReferenceEquals(fdef, null))
+                                {
+                                    object vvd = fdef.GetValue(null);
+                                    if (vvd is Vector3) { gameCameraDist = (Vector3)vvd; gotDef = true; }
+                                }
+                            }
+                            catch { gotDef = false; }
+                            if (!gotDef) gameCameraDist = new Vector3(0f, 0f, -3f);
+                        }
+                    }
+                }
+                catch { }
 
                 Vector3 desiredPos = Vector3.zero;
                 Vector3 rotatedPivot = Vector3.zero;
@@ -3470,6 +3523,17 @@ namespace YonderMultiplayerMod.Core
                 _p2Dist = curDist;
                 bool skipCollision = false;
                 try { skipCollision = ReadCcLiveBool("bDisableOrbitCollision", false); } catch { skipCollision = false; }
+                // Farm session live: P2's collision-skip follows its own role, not P1's.
+                try
+                {
+                    if (P2FarmBuildPatch.IsFarmSessionLive())
+                    {
+                        bool insiderC = false;
+                        try { insiderC = P2FarmBuildPatch.IsP2FarmInsider(); } catch { insiderC = false; }
+                        skipCollision = insiderC;
+                    }
+                }
+                catch { }
 
                 if (!skipCollision)
                 {
