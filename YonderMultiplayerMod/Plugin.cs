@@ -87,6 +87,7 @@ public class Plugin : BaseUnityPlugin
         try { GlobalUIRenderer.EnsureCreated(); } catch { }
         try { P2WorldIconManager.EnsureCreated(); } catch { }
         try { P2ToolHUDManager.EnsureCreated(); } catch { }
+        try { P2GainNotifyManager.EnsureCreated(); } catch { }
         try { YonderMultiplayerMod.Core.P2MinimapManager.EnsureCreated(); } catch { }
         try { YonderMultiplayerMod.Core.P2MinimapManager.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2MinimapManager wired — per-player minimaps, P2 marker stays on P2 map"); } catch (Exception ex)
         {
