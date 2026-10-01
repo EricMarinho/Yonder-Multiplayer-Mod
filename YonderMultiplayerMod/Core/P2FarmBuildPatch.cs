@@ -34,12 +34,6 @@ namespace YonderMultiplayerMod.Core
         private static FieldInfo _fBPlayerIsAtFarm = null;
         private static FieldInfo _fDistFromBounds = null;
         private static FieldInfo _fLoadedBuildings = null;
-        private static FieldInfo _fCcDist = null;
-        private static FieldInfo _fCcHigh = null;
-        private static FieldInfo _fCcLow = null;
-        private static FieldInfo _fCcSkipColl = null;
-        private static FieldInfo _fCcDefDist = null;
-        internal static int FarmCamState = -1;
         private static MethodInfo _mCellBoundRespawn = null;
 
         public static void EnsurePatched()
@@ -198,7 +192,6 @@ namespace YonderMultiplayerMod.Core
             try { CurrentBuilder = null; } catch { }
             try { AnchorPlayer = null; } catch { }
             try { ActiveBuilding = null; } catch { }
-            try { FarmCamState = -1; } catch { }
         }
 
         internal static void NoteP1Action()
@@ -296,87 +289,6 @@ namespace YonderMultiplayerMod.Core
                 }
             }
             catch { }
-        }
-
-        // Single rule for every farm poll postfix. Helpers report RAW edges; the mask
-        // decides: insider edge fires (anchor follows), proven outsider leak through
-        // the Rewired aggregate is suppressed, unattributed (mouse) falls through to
-        // the reclaim path. Both-pressed-same-frame fires once (aggregate unsplittable).
-        internal static void ResolveFarmPoll(ref bool result, bool rawP1, bool rawP2, bool allowMouseReclaim)
-        {
-            try
-            {
-                bool mP1 = rawP1;
-                bool mP2 = rawP2;
-                try { MaskByParticipation(ref mP1, ref mP2); } catch { }
-                if (mP1 || mP2)
-                {
-                    result = true;
-                    try { NoteFarmEdge(mP1, mP2); } catch { }
-                    return;
-                }
-                if (result)
-                {
-                    if (rawP1 || rawP2)
-                    {
-                        result = false;
-                        return;
-                    }
-                    if (allowMouseReclaim)
-                    {
-                        bool suppress = false;
-                        try { suppress = ShouldSuppressUnattributedMouse(); } catch { suppress = false; }
-                        if (suppress) result = false;
-                    }
-                }
-            }
-            catch { }
-        }
-
-        // True while a build session owns a building (regardless of who is inside).
-        internal static bool IsFarmSessionLive()
-        {
-            try
-            {
-                if (!IsFarmEditActive()) return false;
-                bool p2active = false;
-                try { p2active = PlayerRegistry.IsP2Active; } catch { p2active = false; }
-                if (!p2active) return false;
-                OBJ_OwnedBuilding b = ActiveBuilding;
-                if (ReferenceEquals(b, null)) return false;
-                try { if (b.gameObject == null) return false; } catch { return false; }
-                return true;
-            }
-            catch { return false; }
-        }
-
-        internal static bool IsP2FarmInsider()
-        {
-            try
-            {
-                if (!IsFarmSessionLive()) return false;
-                PlayerController p2 = null;
-                try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
-                if (!IsValidFarmPlayer(p2)) return false;
-                OBJ_OwnedBuilding b = ActiveBuilding;
-                bool inside = false;
-                try { inside = IsInsideFarm(b, p2); } catch { inside = false; }
-                return inside;
-            }
-            catch { return false; }
-        }
-
-        // P2 keeps the normal follow cam while roaming outside a live session.
-        internal static bool UseNormalCameraForP2()
-        {
-            try
-            {
-                if (!IsFarmSessionLive()) return false;
-                bool insider = false;
-                try { insider = IsP2FarmInsider(); } catch { insider = false; }
-                return !insider;
-            }
-            catch { return false; }
         }
 
         // Effective anchor with walk-out handoff: keep the anchor while it is inside; if the
@@ -536,86 +448,6 @@ namespace YonderMultiplayerMod.Core
                     try { resU = p1.UseSelecedTool(); } catch { resU = false; }
                     try { _nextP1OutUseTime = now + (resU ? 0.45f : 0.15f); } catch { }
                 }
-            }
-            catch { }
-        }
-
-        // P1's framing follows its own role while a session is live: insider keeps the
-        // vanilla grid values, outsider gets normal follow values. Change-triggered only
-        // (FarmCamState), skipped when P2 inactive or paused. Occlusion-culling untouched.
-        internal static void ManageFarmCameras()
-        {
-            try
-            {
-                bool p2active = false;
-                try { p2active = PlayerRegistry.IsP2Active; } catch { p2active = false; }
-                if (!p2active) return;
-                try { if (TimeController.instance != null && TimeController.instance.IsGamePaused()) return; } catch { }
-                if (!IsFarmEditActive()) return;
-                OBJ_OwnedBuilding b = ActiveBuilding;
-                if (ReferenceEquals(b, null)) return;
-                PlayerController p1 = null;
-                try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
-                if (!IsValidFarmPlayer(p1)) return;
-                bool p1in = false;
-                try { p1in = IsInsideFarm(b, p1); } catch { p1in = false; }
-                int want = p1in ? 1 : 0;
-                int cur = -1;
-                try { cur = FarmCamState; } catch { cur = -1; }
-                if (want == cur) return;
-                try { FarmCamState = want; } catch { }
-                object ccInst = null;
-                try { ccInst = CameraController.instance; } catch { ccInst = null; }
-                if (ReferenceEquals(ccInst, null)) return;
-                Type ccT = null;
-                try { ccT = typeof(CameraController); } catch { ccT = null; }
-                if (ReferenceEquals(ccT, null)) return;
-                try
-                {
-                    if (ReferenceEquals(_fCcDist, null)) _fCcDist = ccT.GetField("gameCameraDist", BindingFlags.NonPublic | BindingFlags.Instance);
-                }
-                catch { _fCcDist = null; }
-                try
-                {
-                    if (ReferenceEquals(_fCcHigh, null)) _fCcHigh = ccT.GetField("camPosOffset_High", BindingFlags.NonPublic | BindingFlags.Instance);
-                }
-                catch { _fCcHigh = null; }
-                try
-                {
-                    if (ReferenceEquals(_fCcLow, null)) _fCcLow = ccT.GetField("camPosOffset_Low", BindingFlags.NonPublic | BindingFlags.Instance);
-                }
-                catch { _fCcLow = null; }
-                try
-                {
-                    if (ReferenceEquals(_fCcSkipColl, null)) _fCcSkipColl = ccT.GetField("bDisableOrbitCollision", BindingFlags.NonPublic | BindingFlags.Instance);
-                }
-                catch { _fCcSkipColl = null; }
-                if (want == 1)
-                {
-                    try { if (!ReferenceEquals(_fCcDist, null)) _fCcDist.SetValue(ccInst, new Vector3(0f, 0f, -14f)); } catch { }
-                    try { if (!ReferenceEquals(_fCcHigh, null)) _fCcHigh.SetValue(ccInst, 16f); } catch { }
-                    try { if (!ReferenceEquals(_fCcLow, null)) _fCcLow.SetValue(ccInst, 10f); } catch { }
-                    try { if (!ReferenceEquals(_fCcSkipColl, null)) _fCcSkipColl.SetValue(ccInst, true); } catch { }
-                }
-                else
-                {
-                    Vector3 def = new Vector3(0f, 0f, -3f);
-                    try
-                    {
-                        if (ReferenceEquals(_fCcDefDist, null)) _fCcDefDist = ccT.GetField("defaultGameCameraDist", BindingFlags.NonPublic | BindingFlags.Static);
-                        if (!ReferenceEquals(_fCcDefDist, null))
-                        {
-                            object v = _fCcDefDist.GetValue(null);
-                            if (v is Vector3) def = (Vector3)v;
-                        }
-                    }
-                    catch { }
-                    try { if (!ReferenceEquals(_fCcDist, null)) _fCcDist.SetValue(ccInst, def); } catch { }
-                    try { if (!ReferenceEquals(_fCcHigh, null)) _fCcHigh.SetValue(ccInst, 3f); } catch { }
-                    try { if (!ReferenceEquals(_fCcLow, null)) _fCcLow.SetValue(ccInst, -0.9375f); } catch { }
-                    try { if (!ReferenceEquals(_fCcSkipColl, null)) _fCcSkipColl.SetValue(ccInst, false); } catch { }
-                }
-                try { Debug.Log("[YonderMultiplayerMod] Farm camera P1 -> " + (want == 1 ? "grid" : "normal")); } catch { }
             }
             catch { }
         }
@@ -1129,7 +961,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (Input.GetKeyDown(KeyCode.F)) p1 = true; } catch { }
                 try { if (IsP1FarmButtonDown(2)) p1 = true; } catch { }
                 try { if (IsP2FarmButtonDown(2)) p2 = true; } catch { }
-                // RAW edges: participation mask is applied by ResolveFarmPoll in the postfix.
+                try { MaskByParticipation(ref p1, ref p2); } catch { }
             }
             catch { p1 = false; p2 = false; }
         }
@@ -1146,7 +978,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (Input.GetKeyDown(KeyCode.Delete)) p1 = true; } catch { }
                 try { if (IsP1FarmButtonDown(3)) p1 = true; } catch { }
                 try { if (IsP2FarmButtonDown(3)) p2 = true; } catch { }
-                // RAW edges: participation mask is applied by ResolveFarmPoll in the postfix.
+                try { MaskByParticipation(ref p1, ref p2); } catch { }
             }
             catch { p1 = false; p2 = false; }
         }
@@ -1163,7 +995,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (Input.GetKeyDown(KeyCode.Q)) p1 = true; } catch { }
                 try { if (IsP1FarmButtonDown(4)) p1 = true; } catch { }
                 try { if (IsP2FarmButtonDown(4)) p2 = true; } catch { }
-                // RAW edges: participation mask is applied by ResolveFarmPoll in the postfix.
+                try { MaskByParticipation(ref p1, ref p2); } catch { }
             }
             catch { p1 = false; p2 = false; }
         }
@@ -1180,7 +1012,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (Input.GetKeyDown(KeyCode.E)) p1 = true; } catch { }
                 try { if (IsP1FarmButtonDown(5)) p1 = true; } catch { }
                 try { if (IsP2FarmButtonDown(5)) p2 = true; } catch { }
-                // RAW edges: participation mask is applied by ResolveFarmPoll in the postfix.
+                try { MaskByParticipation(ref p1, ref p2); } catch { }
             }
             catch { p1 = false; p2 = false; }
         }
@@ -1197,7 +1029,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (Input.GetKeyDown(KeyCode.Return)) p1 = true; } catch { }
                 try { if (IsP1FarmButtonDown(0)) p1 = true; } catch { }
                 try { if (IsP2FarmButtonDown(0)) p2 = true; } catch { }
-                // RAW edges: participation mask is applied by ResolveFarmPoll in the postfix.
+                try { MaskByParticipation(ref p1, ref p2); } catch { }
             }
             catch { p1 = false; p2 = false; }
         }
@@ -1214,7 +1046,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (Input.GetKeyDown(KeyCode.Escape)) p1 = true; } catch { }
                 try { if (IsP1FarmButtonDown(1)) p1 = true; } catch { }
                 try { if (IsP2FarmButtonDown(1)) p2 = true; } catch { }
-                // RAW edges: participation mask is applied by ResolveFarmPoll in the postfix.
+                try { MaskByParticipation(ref p1, ref p2); } catch { }
             }
             catch { p1 = false; p2 = false; }
         }
@@ -1495,10 +1327,23 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                bool vanilla = __result;
                 bool p1 = false;
                 bool p2 = false;
                 try { P2FarmBuildPatch.FarmPickupPlaceEdges(out p1, out p2); } catch { return; }
-                try { P2FarmBuildPatch.ResolveFarmPoll(ref __result, p1, p2, true); } catch { }
+                if (p1 || p2)
+                {
+                    __result = true;
+                    try { P2FarmBuildPatch.NoteFarmEdge(p1, p2); } catch { }
+                }
+                else if (vanilla)
+                {
+                    // Unattributed (shared mouse) while its owner roams outside: reclaim
+                    // so clicks act on the world instead of grabbing the session.
+                    bool suppress = false;
+                    try { suppress = P2FarmBuildPatch.ShouldSuppressUnattributedMouse(); } catch { suppress = false; }
+                    if (suppress) __result = false;
+                }
             }
             catch { }
         }
@@ -1511,10 +1356,21 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                bool vanilla = __result;
                 bool p1 = false;
                 bool p2 = false;
                 try { P2FarmBuildPatch.FarmPickupPlaceEdges(out p1, out p2); } catch { return; }
-                try { P2FarmBuildPatch.ResolveFarmPoll(ref __result, p1, p2, true); } catch { }
+                if (p1 || p2)
+                {
+                    __result = true;
+                    try { P2FarmBuildPatch.NoteFarmEdge(p1, p2); } catch { }
+                }
+                else if (vanilla)
+                {
+                    bool suppress = false;
+                    try { suppress = P2FarmBuildPatch.ShouldSuppressUnattributedMouse(); } catch { suppress = false; }
+                    if (suppress) __result = false;
+                }
             }
             catch { }
         }
@@ -1527,10 +1383,21 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                bool vanilla = __result;
                 bool p1 = false;
                 bool p2 = false;
                 try { P2FarmBuildPatch.FarmDeleteEdges(out p1, out p2); } catch { return; }
-                try { P2FarmBuildPatch.ResolveFarmPoll(ref __result, p1, p2, true); } catch { }
+                if (p1 || p2)
+                {
+                    __result = true;
+                    try { P2FarmBuildPatch.NoteFarmEdge(p1, p2); } catch { }
+                }
+                else if (vanilla)
+                {
+                    bool suppress = false;
+                    try { suppress = P2FarmBuildPatch.ShouldSuppressUnattributedMouse(); } catch { suppress = false; }
+                    if (suppress) __result = false;
+                }
             }
             catch { }
         }
@@ -1546,7 +1413,11 @@ namespace YonderMultiplayerMod.Core
                 bool p1 = false;
                 bool p2 = false;
                 try { P2FarmBuildPatch.FarmRotateLeftEdges(out p1, out p2); } catch { return; }
-                try { P2FarmBuildPatch.ResolveFarmPoll(ref __result, p1, p2, false); } catch { }
+                if (p1 || p2)
+                {
+                    __result = true;
+                    try { P2FarmBuildPatch.NoteFarmEdge(p1, p2); } catch { }
+                }
             }
             catch { }
         }
@@ -1562,7 +1433,11 @@ namespace YonderMultiplayerMod.Core
                 bool p1 = false;
                 bool p2 = false;
                 try { P2FarmBuildPatch.FarmRotateRightEdges(out p1, out p2); } catch { return; }
-                try { P2FarmBuildPatch.ResolveFarmPoll(ref __result, p1, p2, false); } catch { }
+                if (p1 || p2)
+                {
+                    __result = true;
+                    try { P2FarmBuildPatch.NoteFarmEdge(p1, p2); } catch { }
+                }
             }
             catch { }
         }
@@ -1578,7 +1453,11 @@ namespace YonderMultiplayerMod.Core
                 bool p1 = false;
                 bool p2 = false;
                 try { P2FarmBuildPatch.FarmAffirmEdges(out p1, out p2); } catch { return; }
-                try { P2FarmBuildPatch.ResolveFarmPoll(ref __result, p1, p2, false); } catch { }
+                if (p1 || p2)
+                {
+                    __result = true;
+                    try { P2FarmBuildPatch.NoteFarmEdge(p1, p2); } catch { }
+                }
             }
             catch { }
         }
@@ -1594,7 +1473,11 @@ namespace YonderMultiplayerMod.Core
                 bool p1 = false;
                 bool p2 = false;
                 try { P2FarmBuildPatch.FarmBackEdges(out p1, out p2); } catch { return; }
-                try { P2FarmBuildPatch.ResolveFarmPoll(ref __result, p1, p2, false); } catch { }
+                if (p1 || p2)
+                {
+                    __result = true;
+                    try { P2FarmBuildPatch.NoteFarmEdge(p1, p2); } catch { }
+                }
             }
             catch { }
         }
@@ -1620,7 +1503,6 @@ namespace YonderMultiplayerMod.Core
                     try { b = __instance.ownedBuilding; } catch { b = null; }
                 }
                 if (ReferenceEquals(b, null)) return;
-                try { P2FarmBuildPatch.ManageFarmCameras(); } catch { }
                 PlayerController p1 = null;
                 PlayerController p2 = null;
                 try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
