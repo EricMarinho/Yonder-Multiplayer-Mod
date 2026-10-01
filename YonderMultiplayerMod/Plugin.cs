@@ -120,6 +120,10 @@ public class Plugin : BaseUnityPlugin
         {
             Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2PlaceablePatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
         }
+        try { YonderMultiplayerMod.Core.P2FarmBuildPatch.EnsurePatched(); Logger.LogInfo("[YonderMultiplayerMod] P2FarmBuildPatch wired — P2 farm build mode (any-opener shared session, anchor follows last actor)"); } catch (Exception ex)
+        {
+            Logger.LogInfo(string.Format("[YonderMultiplayerMod] P2FarmBuildPatch wiring falhou: {0}: {1}", ex.GetType().Name, ex.Message));
+        }
 
         try
         {

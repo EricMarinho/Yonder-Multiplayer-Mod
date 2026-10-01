@@ -155,6 +155,14 @@ namespace YonderMultiplayerMod.Core
                     return;
                 }
 
+                // Farm build mode (GRID_EDIT_MODE): P2 keeps walking (builder positioning
+                // needs movement) but discrete world actions are suppressed — farm keys are
+                // consumed by P2FarmBuildPatch OR-routing instead. Prevents tool swing on
+                // X (AttemptInteraction -> UseSelecedTool fallback), jump, teleport, etc.
+                // Queues are still drained by the readers below so nothing fires on exit.
+                bool farmMode = false;
+                try { farmMode = P2FarmBuildPatch.IsFarmEditActive(); } catch { farmMode = false; }
+
                 // hover fix guarded by IsUmbrellaOpen (preserve 0.4 umbrella glide)
                 try
                 {
@@ -371,7 +379,7 @@ namespace YonderMultiplayerMod.Core
                 try { jump = _jumpQueued; _jumpQueued = false; } catch { jump = false; }
                 // fallback direct poll if queue missed (e.g., Update throttled)
                 try { if (!jump) jump = _source.JumpDown(); } catch { }
-                if (jump)
+                if (jump && !farmMode)
                 {
                     try
                     {
@@ -417,7 +425,7 @@ namespace YonderMultiplayerMod.Core
                 bool interact = false;
                 try { interact = _interactQueued; _interactQueued = false; } catch { interact = false; }
                 try { if (!interact) interact = _source.InteractDown(); } catch { }
-                if (interact)
+                if (interact && !farmMode)
                 {
                     didInteractThisFrame = true;
                     float now = 0f;
@@ -443,7 +451,7 @@ namespace YonderMultiplayerMod.Core
                 bool altInteract = false;
                 try { altInteract = _altInteractQueued; _altInteractQueued = false; } catch { altInteract = false; }
                 try { if (!altInteract) altInteract = _source.AltInteractDown(); } catch { }
-                if (altInteract)
+                if (altInteract && !farmMode)
                 {
                     didAltThisFrame = true;
                     float now2 = 0f;
@@ -471,7 +479,7 @@ namespace YonderMultiplayerMod.Core
                 bool toolPrev = false;
                 try { toolPrev = _toolPrevQueued; _toolPrevQueued = false; } catch { toolPrev = false; }
                 try { if (!toolPrev) toolPrev = _source.ToolPrevDown(); } catch { }
-                if (toolPrev)
+                if (toolPrev && !farmMode)
                 {
                     float now3 = 0f;
                     try { now3 = Time.realtimeSinceStartup; } catch { try { now3 = Time.time; } catch { now3 = 0f; } }
@@ -485,7 +493,7 @@ namespace YonderMultiplayerMod.Core
                 bool toolNext = false;
                 try { toolNext = _toolNextQueued; _toolNextQueued = false; } catch { toolNext = false; }
                 try { if (!toolNext) toolNext = _source.ToolNextDown(); } catch { }
-                if (toolNext)
+                if (toolNext && !farmMode)
                 {
                     float now4 = 0f;
                     try { now4 = Time.realtimeSinceStartup; } catch { try { now4 = Time.time; } catch { now4 = 0f; } }
@@ -499,7 +507,7 @@ namespace YonderMultiplayerMod.Core
                 bool useTool = false;
                 try { useTool = _useToolQueued; _useToolQueued = false; } catch { useTool = false; }
                 try { if (!useTool) useTool = _source.UseToolDown(); } catch { }
-                if (useTool)
+                if (useTool && !farmMode)
                 {
                     if (didInteractThisFrame || didAltThisFrame)
                     {
@@ -533,7 +541,7 @@ namespace YonderMultiplayerMod.Core
                 bool teleport = false;
                 try { teleport = _teleportQueued; _teleportQueued = false; } catch { teleport = false; }
                 try { if (!teleport) teleport = _source.TeleportDown(); } catch { }
-                if (teleport)
+                if (teleport && !farmMode)
                 {
                     try { CoopTeleport.TryTeleportToOther(_p2); } catch { }
                 }
