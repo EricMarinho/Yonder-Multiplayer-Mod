@@ -76,6 +76,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (typeof(OBJ_OwnedBuilding).GetMethod("AssessPlayerRespawn", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) == null) miss.Add("OBJ_OwnedBuilding.AssessPlayerRespawn"); } catch { miss.Add("OBJ_OwnedBuilding.AssessPlayerRespawn?"); }
                 try { if (typeof(Event_FarmGridEditMode).GetMethod("ResetEvent", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) == null) miss.Add("Event_FarmGridEditMode.ResetEvent"); } catch { miss.Add("Event_FarmGridEditMode.ResetEvent?"); }
                 try { if (typeof(Event_FarmGridEditMode).GetMethod("SequenceStep3", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) == null) miss.Add("Event_FarmGridEditMode.SequenceStep3"); } catch { miss.Add("Event_FarmGridEditMode.SequenceStep3?"); }
+                try { if (typeof(Event_FarmGridEditMode).GetMethod("SequenceStep1", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) == null) miss.Add("Event_FarmGridEditMode.SequenceStep1"); } catch { miss.Add("Event_FarmGridEditMode.SequenceStep1?"); }
                 string[] polls = new string[] { "PollInput_PickUpFarmObject", "PollInput_PlaceFarmObject", "PollInput_DeleteFarmObject", "PollInput_RotateFarmObjectLeft", "PollInput_RotateFarmObjectRight", "PollInput_MenuAffirmative", "PollInput_MenuBack" };
                 for (int i = 0; i < polls.Length; i++)
                 {
@@ -84,7 +85,7 @@ namespace YonderMultiplayerMod.Core
                 try { missing = miss.ToArray(); } catch { missing = new string[0]; }
                 if (missing.Length == 0)
                 {
-                    try { Debug.Log("[YonderMultiplayerMod] P2FarmBuildPatch targets OK (18)"); } catch { }
+                    try { Debug.Log("[YonderMultiplayerMod] P2FarmBuildPatch targets OK (19)"); } catch { }
                 }
                 else
                 {
@@ -145,12 +146,12 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                bool p2active = false;
-                try { p2active = PlayerRegistry.IsP2Active; } catch { p2active = false; }
-                if (!p2active) return null;
-                PlayerController a = AnchorPlayer;
-                if (IsValidFarmPlayer(a) && IsP2Player(a)) return a;
-                return null;
+                PlayerController eff = null;
+                try { eff = ResolveEffectiveAnchor(); } catch { eff = null; }
+                if (ReferenceEquals(eff, null)) return null;
+                bool isP2 = false;
+                try { isP2 = IsP2Player(eff); } catch { isP2 = false; }
+                return isP2 ? eff : null;
             }
             catch { return null; }
         }
@@ -225,6 +226,222 @@ namespace YonderMultiplayerMod.Core
             {
                 if (p2 && !p1) NoteP2Action();
                 else if (p1 && !p2) NoteP1Action();
+            }
+            catch { }
+        }
+
+        // Participation: farm edges only count while the player is inside the active farm.
+        // The outsider roams (and acts on) the world instead of yanking the shared cursor.
+        internal static bool IsParticipant(PlayerController pc)
+        {
+            try
+            {
+                if (!IsValidFarmPlayer(pc)) return false;
+                OBJ_OwnedBuilding b = ActiveBuilding;
+                if (ReferenceEquals(b, null)) return true;
+                bool inside = false;
+                try { inside = IsInsideFarm(b, pc); } catch { inside = false; }
+                return inside;
+            }
+            catch { return false; }
+        }
+
+        internal static bool IsP2FarmParticipant()
+        {
+            try
+            {
+                if (!IsFarmEditActive()) return false;
+                bool p2active = false;
+                try { p2active = PlayerRegistry.IsP2Active; } catch { p2active = false; }
+                if (!p2active) return false;
+                PlayerController p2 = null;
+                try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                return IsParticipant(p2);
+            }
+            catch { return false; }
+        }
+
+        internal static void MaskByParticipation(ref bool p1, ref bool p2)
+        {
+            try
+            {
+                if (p1)
+                {
+                    PlayerController p1c = null;
+                    try { p1c = PlayerRegistry.P1; } catch { p1c = null; }
+                    bool ok = false;
+                    try { ok = IsParticipant(p1c); } catch { ok = false; }
+                    if (!ok) p1 = false;
+                }
+                if (p2)
+                {
+                    PlayerController p2c = null;
+                    try { p2c = PlayerRegistry.P2; } catch { p2c = null; }
+                    bool ok2 = false;
+                    try { ok2 = IsParticipant(p2c); } catch { ok2 = false; }
+                    if (!ok2) p2 = false;
+                }
+            }
+            catch { }
+        }
+
+        // Effective anchor with walk-out handoff: keep the anchor while it is inside; if the
+        // anchor left the farm and the other player is inside, hand over (ghost follows insider).
+        internal static PlayerController ResolveEffectiveAnchor()
+        {
+            try
+            {
+                bool p2active = false;
+                try { p2active = PlayerRegistry.IsP2Active; } catch { p2active = false; }
+                if (!p2active) return AnchorPlayer;
+                PlayerController p1 = null;
+                PlayerController p2 = null;
+                try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+                try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                PlayerController a = AnchorPlayer;
+                if (IsValidFarmPlayer(a) && IsParticipant(a)) return a;
+                if (IsValidFarmPlayer(p2) && IsParticipant(p2))
+                {
+                    AnchorPlayer = p2;
+                    if (!IsValidFarmPlayer(CurrentBuilder)) CurrentBuilder = p2;
+                    return p2;
+                }
+                if (IsValidFarmPlayer(p1) && IsParticipant(p1))
+                {
+                    AnchorPlayer = p1;
+                    if (!IsValidFarmPlayer(CurrentBuilder)) CurrentBuilder = p1;
+                    return p1;
+                }
+                return a;
+            }
+            catch { try { return AnchorPlayer; } catch { return null; } }
+        }
+
+        // Shared mouse (unattributable) fired the farm while its owner (P1) roams outside:
+        // reclaim it so clicks act on the world instead of grabbing the session.
+        internal static bool ShouldSuppressUnattributedMouse()
+        {
+            try
+            {
+                if (!IsFarmEditActive()) return false;
+                bool p2active = false;
+                try { p2active = PlayerRegistry.IsP2Active; } catch { p2active = false; }
+                if (!p2active) return false;
+                OBJ_OwnedBuilding b = ActiveBuilding;
+                if (ReferenceEquals(b, null)) return false;
+                PlayerController p1 = null;
+                try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+                if (!IsValidFarmPlayer(p1)) return false;
+                bool p1in = false;
+                try { p1in = IsInsideFarm(b, p1); } catch { p1in = false; }
+                return !p1in;
+            }
+            catch { return false; }
+        }
+
+        private static float _nextP1OutInteractTime = 0f;
+        private static float _nextP1OutUseTime = 0f;
+
+        internal static bool IsP1FarmButtonHeld(int btn)
+        {
+            try
+            {
+                try { if (PadRouter.IsBound && PadRouter.IsP1ButtonHeld(btn)) return true; } catch { }
+                if (PadRouter.IsBound) return false;
+                try
+                {
+                    KeyCode kc = (KeyCode)((int)KeyCode.Joystick1Button0 + btn);
+                    if (Input.GetKey(kc)) return true;
+                }
+                catch { }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        internal static bool P1OutInteractEdge()
+        {
+            try { if (Input.GetKeyDown(KeyCode.E)) return true; } catch { }
+            try { if (Input.GetMouseButtonDown(0)) return true; } catch { }
+            try { if (IsP1FarmButtonDown(2)) return true; } catch { }
+            return false;
+        }
+
+        internal static bool P1OutAltEdge()
+        {
+            try { if (Input.GetKeyDown(KeyCode.Q)) return true; } catch { }
+            try { if (Input.GetKeyDown(KeyCode.G)) return true; } catch { }
+            try { if (Input.GetMouseButtonDown(1)) return true; } catch { }
+            try { if (IsP1FarmButtonDown(3)) return true; } catch { }
+            return false;
+        }
+
+        internal static bool P1OutJumpEdge()
+        {
+            try { if (Input.GetKeyDown(KeyCode.Space)) return true; } catch { }
+            try { if (IsP1FarmButtonDown(0)) return true; } catch { }
+            return false;
+        }
+
+        internal static bool P1OutUseHeld()
+        {
+            try { if (Input.GetKey(KeyCode.Mouse0)) return true; } catch { }
+            try { if (IsP1FarmButtonHeld(2)) return true; } catch { }
+            return false;
+        }
+
+        // P1 roams outside while P2 owns the session inside: forward P1's world inputs.
+        // Farm-wise P1 is fully masked, so nothing double-fires into the session.
+        internal static void ForwardP1Outsider(OBJ_OwnedBuilding b, PlayerController p1)
+        {
+            try
+            {
+                if (ReferenceEquals(b, null) || !IsValidFarmPlayer(p1)) return;
+                float now = 0f;
+                try { now = Time.realtimeSinceStartup; } catch { try { now = Time.time; } catch { now = 0f; } }
+                bool iEdge = false;
+                try { iEdge = P1OutInteractEdge(); } catch { iEdge = false; }
+                if (iEdge && now >= _nextP1OutInteractTime)
+                {
+                    _nextP1OutInteractTime = now + 0.2f;
+                    try { p1.AttemptInteraction(); } catch { }
+                }
+                else
+                {
+                    bool aEdge = false;
+                    try { aEdge = P1OutAltEdge(); } catch { aEdge = false; }
+                    if (aEdge && now >= _nextP1OutInteractTime)
+                    {
+                        _nextP1OutInteractTime = now + 0.2f;
+                        try { p1.AttemptAlternativeInteraction(); } catch { }
+                    }
+                }
+                bool tp = false;
+                try { tp = IsP1FarmButtonDown(4); } catch { tp = false; }
+                if (tp)
+                {
+                    try { p1.ScrollSelectTool(-1); } catch { }
+                }
+                bool tn = false;
+                try { tn = IsP1FarmButtonDown(5); } catch { tn = false; }
+                if (tn)
+                {
+                    try { p1.ScrollSelectTool(1); } catch { }
+                }
+                bool j = false;
+                try { j = P1OutJumpEdge(); } catch { j = false; }
+                if (j)
+                {
+                    try { p1.Action_Jump(); } catch { }
+                }
+                bool u = false;
+                try { u = P1OutUseHeld(); } catch { u = false; }
+                if (u && now >= _nextP1OutUseTime)
+                {
+                    bool resU = false;
+                    try { resU = p1.UseSelecedTool(); } catch { resU = false; }
+                    try { _nextP1OutUseTime = now + (resU ? 0.45f : 0.15f); } catch { }
+                }
             }
             catch { }
         }
@@ -628,6 +845,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (Input.GetKeyDown(KeyCode.F)) p1 = true; } catch { }
                 try { if (IsP1FarmButtonDown(2)) p1 = true; } catch { }
                 try { if (IsP2FarmButtonDown(2)) p2 = true; } catch { }
+                try { MaskByParticipation(ref p1, ref p2); } catch { }
             }
             catch { p1 = false; p2 = false; }
         }
@@ -644,6 +862,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (Input.GetKeyDown(KeyCode.Delete)) p1 = true; } catch { }
                 try { if (IsP1FarmButtonDown(3)) p1 = true; } catch { }
                 try { if (IsP2FarmButtonDown(3)) p2 = true; } catch { }
+                try { MaskByParticipation(ref p1, ref p2); } catch { }
             }
             catch { p1 = false; p2 = false; }
         }
@@ -660,6 +879,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (Input.GetKeyDown(KeyCode.Q)) p1 = true; } catch { }
                 try { if (IsP1FarmButtonDown(4)) p1 = true; } catch { }
                 try { if (IsP2FarmButtonDown(4)) p2 = true; } catch { }
+                try { MaskByParticipation(ref p1, ref p2); } catch { }
             }
             catch { p1 = false; p2 = false; }
         }
@@ -676,6 +896,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (Input.GetKeyDown(KeyCode.E)) p1 = true; } catch { }
                 try { if (IsP1FarmButtonDown(5)) p1 = true; } catch { }
                 try { if (IsP2FarmButtonDown(5)) p2 = true; } catch { }
+                try { MaskByParticipation(ref p1, ref p2); } catch { }
             }
             catch { p1 = false; p2 = false; }
         }
@@ -692,6 +913,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (Input.GetKeyDown(KeyCode.Return)) p1 = true; } catch { }
                 try { if (IsP1FarmButtonDown(0)) p1 = true; } catch { }
                 try { if (IsP2FarmButtonDown(0)) p2 = true; } catch { }
+                try { MaskByParticipation(ref p1, ref p2); } catch { }
             }
             catch { p1 = false; p2 = false; }
         }
@@ -708,6 +930,7 @@ namespace YonderMultiplayerMod.Core
                 try { if (Input.GetKeyDown(KeyCode.Escape)) p1 = true; } catch { }
                 try { if (IsP1FarmButtonDown(1)) p1 = true; } catch { }
                 try { if (IsP2FarmButtonDown(1)) p2 = true; } catch { }
+                try { MaskByParticipation(ref p1, ref p2); } catch { }
             }
             catch { p1 = false; p2 = false; }
         }
@@ -979,6 +1202,7 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                bool vanilla = __result;
                 bool p1 = false;
                 bool p2 = false;
                 try { P2FarmBuildPatch.FarmPickupPlaceEdges(out p1, out p2); } catch { return; }
@@ -986,6 +1210,14 @@ namespace YonderMultiplayerMod.Core
                 {
                     __result = true;
                     try { P2FarmBuildPatch.NoteFarmEdge(p1, p2); } catch { }
+                }
+                else if (vanilla)
+                {
+                    // Unattributed (shared mouse) while its owner roams outside: reclaim
+                    // so clicks act on the world instead of grabbing the session.
+                    bool suppress = false;
+                    try { suppress = P2FarmBuildPatch.ShouldSuppressUnattributedMouse(); } catch { suppress = false; }
+                    if (suppress) __result = false;
                 }
             }
             catch { }
@@ -999,6 +1231,7 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                bool vanilla = __result;
                 bool p1 = false;
                 bool p2 = false;
                 try { P2FarmBuildPatch.FarmPickupPlaceEdges(out p1, out p2); } catch { return; }
@@ -1006,6 +1239,12 @@ namespace YonderMultiplayerMod.Core
                 {
                     __result = true;
                     try { P2FarmBuildPatch.NoteFarmEdge(p1, p2); } catch { }
+                }
+                else if (vanilla)
+                {
+                    bool suppress = false;
+                    try { suppress = P2FarmBuildPatch.ShouldSuppressUnattributedMouse(); } catch { suppress = false; }
+                    if (suppress) __result = false;
                 }
             }
             catch { }
@@ -1019,6 +1258,7 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
+                bool vanilla = __result;
                 bool p1 = false;
                 bool p2 = false;
                 try { P2FarmBuildPatch.FarmDeleteEdges(out p1, out p2); } catch { return; }
@@ -1026,6 +1266,12 @@ namespace YonderMultiplayerMod.Core
                 {
                     __result = true;
                     try { P2FarmBuildPatch.NoteFarmEdge(p1, p2); } catch { }
+                }
+                else if (vanilla)
+                {
+                    bool suppress = false;
+                    try { suppress = P2FarmBuildPatch.ShouldSuppressUnattributedMouse(); } catch { suppress = false; }
+                    if (suppress) __result = false;
                 }
             }
             catch { }
@@ -1107,6 +1353,44 @@ namespace YonderMultiplayerMod.Core
                     __result = true;
                     try { P2FarmBuildPatch.NoteFarmEdge(p1, p2); } catch { }
                 }
+            }
+            catch { }
+        }
+    }
+
+    // P1 roams outside while P2 owns the session inside: forward P1's world inputs.
+    // Vanilla locks P1 to Move|Rotate for the whole session and never polls world
+    // actions in GRID_EDIT_MODE, so without this P1-outside could only walk.
+    [HarmonyPatch(typeof(Event_FarmGridEditMode), "SequenceStep1")]
+    internal static class Patch_FarmEditStep1_P1Outsider
+    {
+        static void Postfix(Event_FarmGridEditMode __instance)
+        {
+            try
+            {
+                bool p2active = false;
+                try { p2active = PlayerRegistry.IsP2Active; } catch { p2active = false; }
+                if (!p2active) return;
+                try { if (TimeController.instance != null && TimeController.instance.IsGamePaused()) return; } catch { }
+                OBJ_OwnedBuilding b = P2FarmBuildPatch.ActiveBuilding;
+                if (ReferenceEquals(b, null))
+                {
+                    try { b = __instance.ownedBuilding; } catch { b = null; }
+                }
+                if (ReferenceEquals(b, null)) return;
+                PlayerController p1 = null;
+                PlayerController p2 = null;
+                try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+                try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                if (!P2FarmBuildPatch.IsValidFarmPlayer(p1)) return;
+                bool p1in = false;
+                try { p1in = P2FarmBuildPatch.IsInsideFarm(b, p1); } catch { p1in = false; }
+                if (p1in) return;
+                if (!P2FarmBuildPatch.IsValidFarmPlayer(p2)) return;
+                bool p2in = false;
+                try { p2in = P2FarmBuildPatch.IsInsideFarm(b, p2); } catch { p2in = false; }
+                if (!p2in) return;
+                try { P2FarmBuildPatch.ForwardP1Outsider(b, p1); } catch { }
             }
             catch { }
         }

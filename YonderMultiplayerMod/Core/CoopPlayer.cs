@@ -155,13 +155,16 @@ namespace YonderMultiplayerMod.Core
                     return;
                 }
 
-                // Farm build mode (GRID_EDIT_MODE): P2 keeps walking (builder positioning
-                // needs movement) but discrete world actions are suppressed — farm keys are
-                // consumed by P2FarmBuildPatch OR-routing instead. Prevents tool swing on
-                // X (AttemptInteraction -> UseSelecedTool fallback), jump, teleport, etc.
-                // Queues are still drained by the readers below so nothing fires on exit.
+                // Farm build mode (GRID_EDIT_MODE): while P2 participates (inside the farm),
+                // P2 keeps walking (builder positioning needs movement) but discrete world
+                // actions are suppressed — farm keys are consumed by P2FarmBuildPatch
+                // OR-routing instead. Prevents tool swing on X (AttemptInteraction ->
+                // UseSelecedTool fallback), jump, teleport, etc. When P2 roams OUTSIDE the
+                // farm, suppression lifts and P2 acts on the world normally (farm polls
+                // ignore outsiders). Queues are still drained by the readers below so
+                // nothing fires on transitions.
                 bool farmMode = false;
-                try { farmMode = P2FarmBuildPatch.IsFarmEditActive(); } catch { farmMode = false; }
+                try { farmMode = P2FarmBuildPatch.IsP2FarmParticipant(); } catch { farmMode = false; }
 
                 // hover fix guarded by IsUmbrellaOpen (preserve 0.4 umbrella glide)
                 try
