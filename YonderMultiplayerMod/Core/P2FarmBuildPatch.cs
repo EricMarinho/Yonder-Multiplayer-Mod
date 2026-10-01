@@ -24,12 +24,16 @@ namespace YonderMultiplayerMod.Core
         public static PlayerController CurrentBuilder = null;
         public static PlayerController AnchorPlayer = null;
         public static OBJ_OwnedBuilding ActiveBuilding = null;
+        internal static int LastFlipId = 0;
+        internal static bool HappinessDriverAlive = false;
+        internal static int HappinessWinnerId = 0;
 
         private static bool _patched = false;
         private static readonly object _lock = new object();
 
         private static FieldInfo _fBPlayerIsAtFarm = null;
         private static FieldInfo _fDistFromBounds = null;
+        private static FieldInfo _fLoadedBuildings = null;
         private static MethodInfo _mCellBoundRespawn = null;
 
         public static void EnsurePatched()
@@ -77,6 +81,8 @@ namespace YonderMultiplayerMod.Core
                 try { if (typeof(Event_FarmGridEditMode).GetMethod("ResetEvent", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) == null) miss.Add("Event_FarmGridEditMode.ResetEvent"); } catch { miss.Add("Event_FarmGridEditMode.ResetEvent?"); }
                 try { if (typeof(Event_FarmGridEditMode).GetMethod("SequenceStep3", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) == null) miss.Add("Event_FarmGridEditMode.SequenceStep3"); } catch { miss.Add("Event_FarmGridEditMode.SequenceStep3?"); }
                 try { if (typeof(Event_FarmGridEditMode).GetMethod("SequenceStep1", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) == null) miss.Add("Event_FarmGridEditMode.SequenceStep1"); } catch { miss.Add("Event_FarmGridEditMode.SequenceStep1?"); }
+                try { if (typeof(GameController).GetMethod("Action_RequestFarmHappinessMenu", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) == null) miss.Add("GameController.Action_RequestFarmHappinessMenu"); } catch { miss.Add("GameController.Action_RequestFarmHappinessMenu?"); }
+                try { if (typeof(MenuManager).GetMethod("TickMenus", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) == null) miss.Add("MenuManager.TickMenus"); } catch { miss.Add("MenuManager.TickMenus?"); }
                 string[] polls = new string[] { "PollInput_PickUpFarmObject", "PollInput_PlaceFarmObject", "PollInput_DeleteFarmObject", "PollInput_RotateFarmObjectLeft", "PollInput_RotateFarmObjectRight", "PollInput_MenuAffirmative", "PollInput_MenuBack" };
                 for (int i = 0; i < polls.Length; i++)
                 {
@@ -85,7 +91,7 @@ namespace YonderMultiplayerMod.Core
                 try { missing = miss.ToArray(); } catch { missing = new string[0]; }
                 if (missing.Length == 0)
                 {
-                    try { Debug.Log("[YonderMultiplayerMod] P2FarmBuildPatch targets OK (19)"); } catch { }
+                    try { Debug.Log("[YonderMultiplayerMod] P2FarmBuildPatch targets OK (21)"); } catch { }
                 }
                 else
                 {
@@ -502,6 +508,116 @@ namespace YonderMultiplayerMod.Core
                 return sq <= dist * dist;
             }
             catch { return false; }
+        }
+
+        internal static FieldInfo FieldLoadedBuildings()
+        {
+            try
+            {
+                if (ReferenceEquals(_fLoadedBuildings, null))
+                {
+                    try { _fLoadedBuildings = typeof(OBJ_OwnedBuilding).GetField("sLoadedBuildings", BindingFlags.NonPublic | BindingFlags.Static); } catch { _fLoadedBuildings = null; }
+                }
+                return _fLoadedBuildings;
+            }
+            catch { return null; }
+        }
+
+        // Central happiness authority: one driver owns the single shared widget.
+        // Winner: P1's farm > P2's farm > none. Writes only on change so the
+        // transition animation fires once and settles (no per-frame hide+show).
+        internal static void DriveFarmHappiness()
+        {
+            try
+            {
+                bool p2active = false;
+                try { p2active = PlayerRegistry.IsP2Active; } catch { p2active = false; }
+                if (!p2active)
+                {
+                    try { HappinessDriverAlive = false; } catch { }
+                    try { HappinessWinnerId = 0; } catch { }
+                    return;
+                }
+                GameController gc = null;
+                try { gc = GameController.instance; } catch { gc = null; }
+                if (ReferenceEquals(gc, null)) return;
+                object mgr = null;
+                try { mgr = gc.menuManager; } catch { mgr = null; }
+                if (ReferenceEquals(mgr, null)) return;
+                FieldInfo fLoad = null;
+                try { fLoad = FieldLoadedBuildings(); } catch { fLoad = null; }
+                if (ReferenceEquals(fLoad, null)) return;
+                object raw = null;
+                try { raw = fLoad.GetValue(null); } catch { return; }
+                System.Collections.IList list = raw as System.Collections.IList;
+                if (ReferenceEquals(list, null)) return;
+                PlayerController p1 = null;
+                PlayerController p2 = null;
+                try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
+                try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                OBJ_OwnedBuilding p1Farm = null;
+                OBJ_OwnedBuilding p2Farm = null;
+                try
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        object entry = null;
+                        try { entry = list[i]; } catch { continue; }
+                        WeakReference wr = entry as WeakReference;
+                        if (ReferenceEquals(wr, null)) continue;
+                        object tgt = null;
+                        try { tgt = wr.Target; } catch { continue; }
+                        OBJ_OwnedBuilding b = tgt as OBJ_OwnedBuilding;
+                        if (ReferenceEquals(b, null)) continue;
+                        try { if (b.gameObject == null) continue; } catch { continue; }
+                        if (ReferenceEquals(p1Farm, null))
+                        {
+                            bool p1in = false;
+                            try { p1in = IsInsideFarm(b, p1); } catch { p1in = false; }
+                            if (p1in) p1Farm = b;
+                        }
+                        if (ReferenceEquals(p2Farm, null))
+                        {
+                            bool p2in = false;
+                            try { p2in = IsInsideFarm(b, p2); } catch { p2in = false; }
+                            if (p2in) p2Farm = b;
+                        }
+                        if (!ReferenceEquals(p1Farm, null) && !ReferenceEquals(p2Farm, null)) break;
+                    }
+                }
+                catch { return; }
+                try { HappinessDriverAlive = true; } catch { }
+                OBJ_OwnedBuilding winner = null;
+                try { winner = ReferenceEquals(p1Farm, null) ? p2Farm : p1Farm; } catch { winner = null; }
+                int wid = 0;
+                try { if (!ReferenceEquals(winner, null)) wid = winner.GetInstanceID(); } catch { wid = 0; }
+                int prev = 0;
+                try { prev = HappinessWinnerId; } catch { prev = 0; }
+                if (wid == prev) return;
+                try { HappinessWinnerId = wid; } catch { }
+                try
+                {
+                    UIMenu_FarmHappiness menu = null;
+                    try { menu = gc.menuFarmHappiness; } catch { menu = null; }
+                    MenuManager mm = mgr as MenuManager;
+                    if (ReferenceEquals(mm, null)) return;
+                    if (ReferenceEquals(winner, null))
+                    {
+                        try { mm.SetFarmMenu(null, null); } catch { }
+                        try { Debug.Log("[YonderMultiplayerMod] Farm happiness: no player inside, hidden"); } catch { }
+                    }
+                    else
+                    {
+                        if (ReferenceEquals(menu, null)) return;
+                        try { mm.SetFarmMenu(menu, winner); } catch { return; }
+                        bool p1won = false;
+                        try { p1won = ReferenceEquals(winner, p1Farm); } catch { p1won = false; }
+                        try { Debug.Log("[YonderMultiplayerMod] Farm happiness winner: " + (p1won ? "P1" : "P2")); } catch { }
+                    }
+                }
+                catch { }
+            }
+            catch { }
         }
 
         // Replica Event_FarmGridEditMode.ClearSelectedCells + SelectCells com os campos injetados.
@@ -1023,12 +1139,21 @@ namespace YonderMultiplayerMod.Core
                 bool p2in = false;
                 try { p2in = P2FarmBuildPatch.IsInsideFarm(__instance, p2); } catch { p2in = false; }
                 if (!p2in) return;
+                // Keep the presence-gate flag ORed so SequenceStep1 stays alive while
+                // P2 is inside. The happiness widget itself is owned by the central
+                // driver (DriveFarmHappiness), NOT re-requested here — re-requesting
+                // caused a per-frame hide+show flicker (vanilla requests false, we
+                // requested true, every frame).
                 try
                 {
                     FieldInfo f = P2FarmBuildPatch.FieldBPlayerIsAtFarm();
-                    if (!ReferenceEquals(f, null)) f.SetValue(__instance, true);
+                    if (ReferenceEquals(f, null)) return;
+                    object cur = f.GetValue(__instance);
+                    bool wasTrue = false;
+                    if (cur is bool) wasTrue = (bool)cur;
+                    if (!wasTrue) f.SetValue(__instance, true);
                 }
-                catch { }
+                catch { return; }
             }
             catch { }
         }
@@ -1393,6 +1518,39 @@ namespace YonderMultiplayerMod.Core
                 try { P2FarmBuildPatch.ForwardP1Outsider(b, p1); } catch { }
             }
             catch { }
+        }
+    }
+
+    // Single writer: swallow per-building vanilla happiness requests once the central
+    // driver is alive. Fail-safe: before the first successful drive (or on any error)
+    // vanilla flows untouched, so P1-solo is byte-identical.
+    [HarmonyPatch(typeof(GameController), "Action_RequestFarmHappinessMenu")]
+    internal static class Patch_FarmHappinessRequest_Swallow
+    {
+        static bool Prefix(bool bShow, OBJ_OwnedBuilding obj)
+        {
+            try
+            {
+                bool p2active = false;
+                try { p2active = PlayerRegistry.IsP2Active; } catch { p2active = false; }
+                if (!p2active) return true;
+                bool alive = false;
+                try { alive = P2FarmBuildPatch.HappinessDriverAlive; } catch { alive = false; }
+                if (!alive) return true;
+                return false;
+            }
+            catch { return true; }
+        }
+    }
+
+    // Central driver runs before vanilla's own UpdateFarmMenuVisibility inside TickMenus:
+    // same frame, no lag. Fail-open: any problem lets vanilla continue.
+    [HarmonyPatch(typeof(MenuManager), "TickMenus")]
+    internal static class Patch_MenuManagerTickMenus_FarmDriver
+    {
+        static void Prefix()
+        {
+            try { P2FarmBuildPatch.DriveFarmHappiness(); } catch { }
         }
     }
 }
