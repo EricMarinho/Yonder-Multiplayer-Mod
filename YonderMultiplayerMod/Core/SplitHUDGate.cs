@@ -79,7 +79,11 @@ namespace YonderMultiplayerMod.Core
                 try { if (IsActive(gc.menuSave)) return true; } catch { }
                 try { if (IsActive(gc.menuLoadSave)) return true; } catch { }
                 try { if (IsActive(gc.menuTutorial)) return true; } catch { }
-                try { if (IsActive(gc.menuFarmHappiness)) return true; } catch { }
+                // NOTE: menuFarmHappiness is intentionally NOT a covering menu. It is a
+                // passive widget shown the whole time a player stands inside a farm,
+                // and vanilla keeps interaction prompts (chest/book/plot/NPC) visible
+                // alongside it. Treating it as covering hid every split prompt for
+                // both players whenever anyone was inside a farm.
                 try { if (IsActive(gc.menuButtonListPopup)) return true; } catch { }
                 try { if (IsActive(gc.menuFrontEnd)) return true; } catch { }
                 try { if (IsActive(gc.menuStartup)) return true; } catch { }

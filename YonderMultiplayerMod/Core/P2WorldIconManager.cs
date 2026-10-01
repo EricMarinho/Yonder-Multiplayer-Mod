@@ -674,7 +674,14 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
                 // Seed P1 clone so P1's prompt survives the handoff without a 1-frame gap.
-                try { SetP1ContextTip(vType, vAltType, vText, vAltText); } catch { }
+                // Only clear vanilla once the clone actually holds the snapshot: if the
+                // clone tips can't be created (SC_GUISprite/DynamicTextController not
+                // ready during an UpdateInteractionTarget race), clearing here would
+                // erase P1's live chest/book/plot prompt with nothing to show it.
+                bool seeded = false;
+                try { SetP1ContextTip(vType, vAltType, vText, vAltText); } catch { seeded = false; }
+                try { seeded = !ReferenceEquals(_p1ContextTip, null) && !ReferenceEquals(_p1ContextTipAlt, null); } catch { seeded = false; }
+                if (!seeded) return;
                 // Clear vanilla stored state so UpdateContextTipAnims has nothing to resurrect.
                 try
                 {
@@ -1035,13 +1042,19 @@ namespace YonderMultiplayerMod.Core
                 try { cur = P2WorldIconManager.GetCurrentInteractionPlayer(); } catch { cur = null; }
                 P2WorldIconManager mgr = P2WorldIconManager.Instance;
                 if (ReferenceEquals(mgr, null)) { try { P2WorldIconManager.EnsureCreated(); mgr = P2WorldIconManager.Instance; } catch { mgr = null; } }
-                if (ReferenceEquals(mgr, null)) return false;
+                // Fail-open to vanilla when the clone router isn't ready: dropping the
+                // tip here (return false) would hide P1's prompt with no clone to show it.
+                if (ReferenceEquals(mgr, null)) return true;
                 bool isP2 = false; bool isP1 = false;
                 try { isP2 = !ReferenceEquals(cur, null) && !ReferenceEquals(PlayerRegistry.P2, null) && ReferenceEquals(cur, PlayerRegistry.P2); } catch { isP2 = false; }
                 try { isP1 = !ReferenceEquals(cur, null) && !ReferenceEquals(PlayerRegistry.P1, null) && ReferenceEquals(cur, PlayerRegistry.P1); } catch { isP1 = false; }
                 if (isP2) { try { mgr.SetP2ContextTip(type, alternativeType, text, textAlternative); } catch { } return false; }
                 if (isP1) { try { mgr.SetP1ContextTip(type, alternativeType, text, textAlternative); } catch { } return false; }
-                // when split and cur is null (e.g., fishing event not via UpdateInteractionTarget), keep vanilla hidden to avoid single global tip at wrong viewport
+                // cur == null (fishing/event, stale UpdateInteractionTarget, P1/P2 tick
+                // race inside farms): fall back to the P1 clone instead of dropping the
+                // tip. P1 owns the shared vanilla HUD state, so its clone is the safe
+                // default; P2's own scan will overwrite its clone on its own tick.
+                try { mgr.SetP1ContextTip(type, alternativeType, text, textAlternative); } catch { }
                 return false;
             }
             catch { return true; }

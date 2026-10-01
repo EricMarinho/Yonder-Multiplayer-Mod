@@ -253,6 +253,12 @@ namespace YonderMultiplayerMod.Core
         }
     }
 
+    // NOTE: no Awake/OnEnable patch needed here. Actor.Awake funnels through
+    // ActorAwake() -> PreInitActor(), and the singleton assignment
+    // (PlayerController.instance = this) lives in PlayerController.PreInitActor,
+    // which Patch_PreInitActor below already blocks while isCloning != 0.
+    // Patching PlayerController.Awake/OnEnable would target methods the class
+    // doesn't declare and risk breaking PatchAll for the whole assembly.
     [HarmonyPatch(typeof(PlayerController), "PreInitActor")]
     internal static class Patch_PreInitActor
     {
