@@ -174,6 +174,12 @@ public class Plugin : BaseUnityPlugin
     {
         // PKG-1: LateTickP2 espelhado de EvaluateOrbitCamera (LateTick) - preserva Update/Tick/F7, NUNCA escrever em CameraController.instance
         try { SplitScreen.LateTickP2(); } catch { }
+        // Ordered post-camera pipeline: world-following P2 UI projects with the
+        // finalized camera, then the global UI draw bakes those rects. Explicit
+        // call order (not Unity's arbitrary LateUpdate order) kills desync judder.
+        try { YonderMultiplayerMod.Core.P2GainNotifyManager.LateTickAfterCamera(); } catch { }
+        try { YonderMultiplayerMod.Core.P2WorldIconManager.LateTickAfterCamera(); } catch { }
+        try { YonderMultiplayerMod.Core.GlobalUIRenderer.DrawAfterLateTicks(); } catch { }
     }
 
     private void Update()

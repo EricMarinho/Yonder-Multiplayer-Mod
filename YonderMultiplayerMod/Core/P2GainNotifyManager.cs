@@ -31,6 +31,8 @@ namespace YonderMultiplayerMod.Core
             public float life;
             public bool active;
             public bool blindLogged;
+            public Vector2 smC;
+            public bool smInit;
         }
 
         private class QueuedGain
@@ -46,6 +48,11 @@ namespace YonderMultiplayerMod.Core
         private const float NotifySpawnTime = 2.857143f;
         private const float GainSizeDim = 32f;
         private const float GainSizeTextDim = 24f;
+        // Screen-space smoothing for the tracked center: kills anchor bob
+        // (head-bone idle sway) and sub-frame judder without gameplay lag.
+        // Snap threshold avoids streaking on teleports/respawns.
+        private const float SmoothRate = 15f;
+        private const float SnapDistSqr = 160000f;
 
         private GainSlot[] _pool;
         private List<GainSlot> _available;
@@ -347,17 +354,17 @@ namespace YonderMultiplayerMod.Core
                     // hide fully outside pure gameplay, but keep ticking so
                     // TransitionOut completes instead of freezing mid-fade.
                     // The pending queue is PRESERVED (capped) so pickups are not
-                    // lost to a single gated frame.
+                    // lost to a single gated frame. Draw ticks run on the late
+                    // after-camera path; Update only advances logic here.
                     try { HideVisualsKeepQueue(); } catch { }
                     try
                     {
                         if (!ReferenceEquals(_queue, null) && _queue.Count > PoolNum) _queue.RemoveRange(0, _queue.Count - PoolNum);
                     }
                     catch { }
-                    try { TickAll(); } catch { }
                     return;
                 }
-                if (!EnsurePool()) { try { TickAll(); } catch { } return; }
+                if (!EnsurePool()) return;
                 Camera p2cam = null;
                 try { p2cam = SplitScreen.GetP2Camera(); } catch { p2cam = null; }
                 if (ReferenceEquals(p2cam, null))
@@ -374,7 +381,6 @@ namespace YonderMultiplayerMod.Core
                         }
                     }
                     catch { }
-                    try { TickAll(); } catch { }
                     return;
                 }
 
@@ -397,7 +403,8 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
 
-                // age + reposition used slots with the P2 camera
+                // age used slots here; repositioning + draw ticks run on the
+                // late after-camera path so projection uses the final camera.
                 try
                 {
                     for (int i = _used.Count - 1; i >= 0; i--)
@@ -414,7 +421,47 @@ namespace YonderMultiplayerMod.Core
                             try { _used.RemoveAt(i); } catch { }
                             continue;
                         }
-                        try { Reposition(sl, p2cam); } catch { }
+                    }
+                }
+                catch { }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Late after-camera pass, called explicitly from Plugin.LateUpdate right
+        /// after SplitScreen.LateTickP2 and before the global UI draw, so world
+        /// projection uses the finalized P2 camera (no 1-frame desync judder).
+        /// Owns ALL draw ticks: Update never ticks, exactly one tick per frame.
+        /// </summary>
+        public static void LateTickAfterCamera()
+        {
+            try { if (!ReferenceEquals(_instance, null)) _instance.LateTickAfterCameraInst(); } catch { }
+        }
+
+        private void LateTickAfterCameraInst()
+        {
+            try
+            {
+                bool isSplit = false;
+                try { isSplit = PlayerRegistry.IsP2Active && !SplitScreen.IsCinematicNow(); } catch { isSplit = false; }
+                bool show = false;
+                try { show = isSplit && SplitHUDGate.ShouldShowSplitHUD(); } catch { show = false; }
+                if (!show || !PoolHealthy()) { try { TickAll(); } catch { } return; }
+                Camera p2cam = null;
+                try { p2cam = SplitScreen.GetP2Camera(); } catch { p2cam = null; }
+                if (ReferenceEquals(p2cam, null)) { try { TickAll(); } catch { } return; }
+                try
+                {
+                    if (!ReferenceEquals(_used, null))
+                    {
+                        for (int i = 0; i < _used.Count; i++)
+                        {
+                            GainSlot sl = null;
+                            try { sl = _used[i]; } catch { continue; }
+                            if (ReferenceEquals(sl, null) || ReferenceEquals(sl.textRef, null)) continue;
+                            try { Reposition(sl, p2cam); } catch { }
+                        }
                     }
                 }
                 catch { }
@@ -435,7 +482,7 @@ namespace YonderMultiplayerMod.Core
                 string s = "";
                 try { s = IngredientsCollection.instance.GetFriendlyIngredientIcon(q.itemType) + " +" + q.numGained.ToString(); } catch { try { s = " +" + q.numGained.ToString(); } catch { s = "+1"; } }
                 try { sl.textRef.UpdateString(s); } catch { }
-                try { sl.itemType = q.itemType; sl.numGained = q.numGained; sl.anchor = q.anchor; sl.fallbackPos = q.fallbackPos; sl.life = 0f; sl.active = true; sl.blindLogged = false; } catch { }
+                try { sl.itemType = q.itemType; sl.numGained = q.numGained; sl.anchor = q.anchor; sl.fallbackPos = q.fallbackPos; sl.life = 0f; sl.active = true; sl.blindLogged = false; sl.smInit = false; } catch { }
                 try { sl.textRef.SetGOParent(null); } catch { }
                 try { sl.textRef.TransitionIn(); } catch { }
                 try { _used.Add(sl); } catch { }
@@ -495,6 +542,29 @@ namespace YonderMultiplayerMod.Core
                 Vector2 c = Vector2.zero;
                 try { c = new Vector2(ui.x, (float)Screen.height - ui.y - curH / 2f); } catch { return; }
                 if (float.IsNaN(c.x) || float.IsNaN(c.y) || float.IsInfinity(c.x) || float.IsInfinity(c.y)) return;
+                // Screen-space smoothing: snap on first sight or large jumps
+                // (teleport/respawn), otherwise damp anchor bob + sub-frame judder.
+                try
+                {
+                    if (!sl.smInit) { sl.smC = c; sl.smInit = true; }
+                    else
+                    {
+                        Vector2 dd = c - sl.smC;
+                        if (dd.sqrMagnitude > SnapDistSqr) sl.smC = c;
+                        else
+                        {
+                            float sdt = 0f;
+                            try { sdt = AppDelta(); } catch { sdt = 0.016f; }
+                            if (float.IsNaN(sdt) || float.IsInfinity(sdt) || sdt < 0f) sdt = 0.016f;
+                            if (sdt > 0.1f) sdt = 0.1f;
+                            float t = 1f - Mathf.Exp(-sdt * SmoothRate);
+                            if (float.IsNaN(t) || float.IsInfinity(t) || t <= 0f || t > 1f) t = 1f;
+                            sl.smC = sl.smC + dd * t;
+                        }
+                    }
+                    c = sl.smC;
+                }
+                catch { }
                 // Move CENTERS only, exactly like vanilla UIElement_TextBox.TickMe.
                 // Sizes must stay as initialized (start 0x0 -> target 32px) so the
                 // SQUISHY transition animates the pop-in. UpdateRectBasis here

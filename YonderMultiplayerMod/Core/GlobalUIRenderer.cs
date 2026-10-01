@@ -20,6 +20,16 @@ namespace YonderMultiplayerMod.Core
             catch { }
         }
 
+        /// <summary>
+        /// Ordered draw after the late after-camera passes (called explicitly
+        /// from Plugin.LateUpdate). The internal frame guard makes the
+        /// MonoBehaviour's own LateUpdate a harmless no-op on the same frame.
+        /// </summary>
+        public static void DrawAfterLateTicks()
+        {
+            try { if (!ReferenceEquals(_instance, null)) _instance.DoGlobalUI(); } catch { }
+        }
+
         private int _lastFrame = -1;
 
         private void Update()
