@@ -78,6 +78,7 @@
     <Compile Include="Core\P2FarmBuildPatch.cs" />
     <Compile Include="Core\P2ToolSync.cs" />
     <Compile Include="Core\P2CosmeticSync.cs" />
+    <Compile Include="Core\P2CritterPatch.cs" />
     <Compile Include="Core\P2FishingPatch.cs" />
     <Compile Include="Core\P2AnimFix.cs" />
     <Compile Include="Core\P2PickupPatch.cs" />

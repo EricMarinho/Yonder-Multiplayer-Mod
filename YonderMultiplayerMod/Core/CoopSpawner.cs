@@ -913,15 +913,18 @@ namespace YonderMultiplayerMod.Core
             try { LogSkeletonCensus("post-orphan-destroy", p2, cloneGO, log); } catch { }
 
             // Companions / held items / movimento
+            // Listas PROPRIAS do P2 (nao Reset): o clone do Unity pode compartilhar a
+            // referencia com o P1, e Reset() apagaria os pets do P1 no join. Instancias
+            // novas isolam os dois jogadores (P2CritterPatch registra aqui os pets do P2).
             try { p2.DestroySpriteCompanion(); } catch { }
             try
             {
-                if (!ReferenceEquals(p2.Companions, null)) p2.Companions.Reset();
+                p2.Companions = new CritterCompanions(1);
             }
             catch { }
             try
             {
-                if (!ReferenceEquals(p2.CritterFollowers, null)) p2.CritterFollowers.Reset();
+                p2.CritterFollowers = new CritterCompanions(10);
             }
             catch { }
             try { p2.DetachSupportItem(false); } catch { }
