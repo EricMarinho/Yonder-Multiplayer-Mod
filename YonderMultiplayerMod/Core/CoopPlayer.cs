@@ -117,6 +117,7 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(_source, null))
                 {
                     TryStop();
+                    try { DropQueuedEdges(); } catch { }
                     return;
                 }
                 if (ReferenceEquals(_p2, null))
@@ -136,6 +137,7 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(p1, null) || ReferenceEquals(p2reg, null))
                 {
                     TryStop();
+                    try { DropQueuedEdges(); } catch { }
                     return;
                 }
                 // garantir que este componente ainda esta no P2 ativo
@@ -152,6 +154,12 @@ namespace YonderMultiplayerMod.Core
                 if (ShouldPauseDrive())
                 {
                     TryStop();
+                    // Bordas discretas nunca sobrevivem a pausa: sem isto um Y
+                    // enfileirado 1 frame antes de abrir um menu era reconsumido
+                    // ao fechar, reabrindo o inventario (ou teleportando/usando
+                    // tool) sem novo aperto. Mesmo principio do farmMode abaixo,
+                    // cujos leitores sempre drenam as filas.
+                    try { DropQueuedEdges(); } catch { }
                     try { MaybeLogPause(); } catch { }
                     return;
                 }
@@ -1703,6 +1711,22 @@ namespace YonderMultiplayerMod.Core
                     }
                     catch { }
                 }
+            }
+            catch { }
+        }
+
+        private void DropQueuedEdges()
+        {
+            try
+            {
+                try { _jumpQueued = false; } catch { }
+                try { _toolPrevQueued = false; } catch { }
+                try { _toolNextQueued = false; } catch { }
+                try { _useToolQueued = false; } catch { }
+                try { _interactQueued = false; } catch { }
+                try { _altInteractQueued = false; } catch { }
+                try { _altStrictEdge = false; } catch { }
+                try { _teleportQueued = false; } catch { }
             }
             catch { }
         }
