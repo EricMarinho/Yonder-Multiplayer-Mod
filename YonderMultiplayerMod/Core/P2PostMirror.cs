@@ -1515,6 +1515,56 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { isP2 = false; }
                 if (!isP2) return;
+                // P2 GI isolation: religa _GIProxyLighting para o buffer proprio do P2 (1a);
+                // se duplicacao indisponivel, fallback sem-GI no P2 (1b) para nao compor luz do P1.
+                try
+                {
+                    bool dupOn = false;
+                    try { dupOn = CoopConfig.P2LightIsolationEnabled && CoopConfig.P2GIDuplicateBuffer; } catch { dupOn = false; }
+                    if (dupOn)
+                    {
+                        Camera p2c = null;
+                        try { p2c = SplitScreen.GetP2Camera(); } catch { p2c = null; }
+                        if (ReferenceEquals(p2c, null))
+                        {
+                            try { Component cc2 = __instance as Component; if (!ReferenceEquals(cc2, null)) p2c = cc2.GetComponent<Camera>(); } catch { p2c = null; }
+                        }
+                        bool hasOwn = false;
+                        try { hasOwn = P2GIDuplicate.EnsureForP2(p2c); } catch { hasOwn = false; }
+                        if (hasOwn)
+                        {
+                            try
+                            {
+                                Texture p2buf = P2GIDuplicate.GetP2LightBuffer();
+                                if (!ReferenceEquals(p2buf, null))
+                                {
+                                    Type tt = __instance.GetType();
+                                    FieldInfo fMat = tt.GetField("fogMaterialInst", BindingFlags.NonPublic | BindingFlags.Instance);
+                                    object m = null;
+                                    if (!ReferenceEquals(fMat, null)) m = fMat.GetValue(__instance);
+                                    Material mat = m as Material;
+                                    if (!ReferenceEquals(mat, null)) mat.SetTexture("_GIProxyLighting", p2buf);
+                                }
+                            }
+                            catch { }
+                        }
+                        else
+                        {
+                            // fallback 1b: sem buffer proprio -> desliga composite GI no P2
+                            try
+                            {
+                                Type tt2 = __instance.GetType();
+                                FieldInfo fGI = tt2.GetField("bGICompSet", BindingFlags.NonPublic | BindingFlags.Instance);
+                                if (!ReferenceEquals(fGI, null)) fGI.SetValue(__instance, false);
+                                MethodInfo setGI = tt2.GetMethod("SetGIComposite", BindingFlags.NonPublic | BindingFlags.Instance);
+                                if (!ReferenceEquals(setGI, null)) setGI.Invoke(__instance, new object[] { false });
+                                else Shader.DisableKeyword("ENABLE_GI");
+                            }
+                            catch { try { Shader.DisableKeyword("ENABLE_GI"); } catch { } }
+                        }
+                    }
+                }
+                catch { }
                 // Force HBAO off for P2 — global ENABLE_AO would sample black AO when HBAO instance is P1-only
                 bool allowHBAO = false;
                 try { allowHBAO = CoopConfig.P2PostMirrorHBAO; } catch { allowHBAO = false; }

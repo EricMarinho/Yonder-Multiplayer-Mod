@@ -9,10 +9,16 @@ namespace YonderMultiplayerMod.Core
     /// INC1 — exposicao independente por viewport (Unity 5.6.5p1).
     /// PP_JDoF usa downsampleChain + exposurePPRT 2x2 por instancia (ja clonado no P2 via P2PostMirror),
     /// mas compartilha globals _PrevPrim/_PrevSubBlurTexture via Shader.SetGlobalTexture + singleton PP_JDoF.instance.
-    /// Ordem por frame: P1 -> P2. Sem isolamento, P2 sobrescreve os globals e o singleton, e o P1 do proximo
-    /// frame amostra blur/exposicao do P2 (vazamento simetrico claro/escuro + fantasma na linha do meio).
-    /// Este fix salva os globals do P1 antes do P2 renderizar e restaura logo depois, devolve o singleton
-    /// para a instancia do P1, e forca o P2 a pular o path TAA (blit direto) para nao contaminar os
+    /// Isolamento total exige as DUAS direcoes (as cameras tem depth igual => ordem P1/P2 indefinida):
+    /// escrita (P2 nao suja o estado do P1) E leitura (P2 nao amostra o blur do P1).
+    /// Sem o lado leitura, o P2 mistura o blur do P1 todo frame: fantasma aditivo nas mesmas UVs
+    /// (visivel com mesma rotacao, some quando o P1 desvia, mais visivel no escuro/oceano).
+    /// O bracketing e POR CAMERA (P2GlobalFix OnPreCull/OnPostRender), nao por OnRenderImage:
+    /// o scene-pass do P2 (oceano) amostra os globals DURANTE o render, e o hook de post chegava tarde.
+    /// Double-buffering: salva P1, vincula historico do P2, captura o que o P2 escreveu, restaura P1;
+    /// idem para o singleton PP_JDoF.instance. Os hooks de OnRenderImage mantem so ancoragem,
+    /// flag do TAA e log.
+    /// E forca o P2 a pular o path TAA (blit direto) para nao contaminar os
     /// reprojectionBuffers screen-size do singleton TemporalReprojection.
     /// Nao toca no sourceTexture nesta etapa (sem blackout/crop) — risco minimo a imagem.
     /// Flag: CoopConfig.P2ExposureIndependent (default true). net35 Unity 5.6 CLR2 — sem ?. , sem interpolacao, sem LINQ.
@@ -25,6 +31,12 @@ namespace YonderMultiplayerMod.Core
         private static Texture s_savedPrim = null;
         private static Texture s_savedSub = null;
         private static bool s_hasSaved = false;
+        // Slots proprios do P2 (leitura isolada): blur escrito pelo ultimo render do P2.
+        private static object s_p2JDoF = null;
+        private static Texture s_p2Prim = null;
+        private static Texture s_p2Sub = null;
+        private static bool s_hasP2 = false;
+        private static Type s_jdofType = null;
         private static float s_nextLogP1 = 0f;
         private static float s_nextLogP2 = 0f;
 
@@ -91,13 +103,107 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (ReferenceEquals(s_p1JDoF, null)) return;
-                Type t = P2PostMirror.FindType("PP_JDoF");
+                Type t = GetJDoFType();
                 if (ReferenceEquals(t, null)) return;
                 FieldInfo fInst = t.GetField("instance", BindingFlags.Public | BindingFlags.Static);
                 if (ReferenceEquals(fInst, null)) return;
                 try { fInst.SetValue(null, s_p1JDoF); } catch { }
             }
             catch { }
+        }
+
+        internal static void NoteP2Instance(object instance)
+        {
+            try
+            {
+                if (ReferenceEquals(instance, null)) return;
+                Component comp = instance as Component;
+                if (ReferenceEquals(comp, null)) return;
+                bool isP2 = false;
+                try { isP2 = IsP2JDoF(comp); } catch { isP2 = false; }
+                if (!isP2) return;
+                bool same = false;
+                try { same = ReferenceEquals(instance, s_p2JDoF); } catch { same = false; }
+                if (!same)
+                {
+                    // Instancia do P2 trocou (re-clone/reload): descarta historico obsoleto.
+                    s_p2JDoF = instance;
+                    s_p2Prim = null;
+                    s_p2Sub = null;
+                    s_hasP2 = false;
+                }
+            }
+            catch { }
+        }
+
+        // Vincula os globals proprios do P2 para que o P2 amostre so seu proprio blur.
+        // Primeira vez (sem historico): limpa (null), igual cold start vanilla.
+        internal static void BindP2Globals()
+        {
+            try
+            {
+                if (s_hasP2)
+                {
+                    try { Shader.SetGlobalTexture("_PrevPrimBlurTexture", s_p2Prim); } catch { }
+                    try { Shader.SetGlobalTexture("_PrevSubBlurTexture", s_p2Sub); } catch { }
+                }
+                else
+                {
+                    try { Shader.SetGlobalTexture("_PrevPrimBlurTexture", null); } catch { }
+                    try { Shader.SetGlobalTexture("_PrevSubBlurTexture", null); } catch { }
+                }
+            }
+            catch { }
+        }
+
+        // Captura o que o P2 acabou de escrever para o proximo frame do P2.
+        internal static void CaptureP2Globals()
+        {
+            try
+            {
+                s_p2Prim = null;
+                s_p2Sub = null;
+                try { s_p2Prim = Shader.GetGlobalTexture("_PrevPrimBlurTexture"); } catch { s_p2Prim = null; }
+                try { s_p2Sub = Shader.GetGlobalTexture("_PrevSubBlurTexture"); } catch { s_p2Sub = null; }
+                s_hasP2 = true;
+            }
+            catch { s_hasP2 = false; }
+        }
+
+        internal static void SetSingleton(object instance)
+        {
+            try
+            {
+                if (ReferenceEquals(instance, null)) return;
+                Type t = GetJDoFType();
+                if (ReferenceEquals(t, null)) return;
+                FieldInfo fInst = t.GetField("instance", BindingFlags.Public | BindingFlags.Static);
+                if (ReferenceEquals(fInst, null)) return;
+                try { fInst.SetValue(null, instance); } catch { }
+            }
+            catch { }
+        }
+
+        internal static object GetP2Instance()
+        {
+            try { return s_p2JDoF; } catch { return null; }
+        }
+
+        private static Type GetJDoFType()
+        {
+            try
+            {
+                if (!ReferenceEquals(s_jdofType, null)) return s_jdofType;
+                Type t = null;
+                try { t = Type.GetType("PP_JDoF, Assembly-CSharp"); } catch { t = null; }
+                if (ReferenceEquals(t, null))
+                {
+                    try { t = P2PostMirror.FindType("PP_JDoF"); } catch { t = null; }
+                }
+                if (!ReferenceEquals(t, null)) s_jdofType = t;
+                return t;
+            }
+            catch { return null; }
         }
 
         internal static void LogSourceInfo(object instance, RenderTexture source)
@@ -191,8 +297,9 @@ namespace YonderMultiplayerMod.Core
                     try { P2BloomFix.LogSourceInfo(__instance, sourceTexture); } catch { }
                     return;
                 }
-                // P2 entrando: globals atuais sao do P1 deste frame — salva antes de sujar.
-                try { P2BloomFix.SaveP1Globals(); } catch { }
+                // Bracketing de globals/singleton agora e por camera (P2GlobalFix OnPreCull/OnPostRender),
+                // que cobre o scene-pass (oceano) — aqui resta so ancora, flag do TAA e log.
+                try { P2BloomFix.NoteP2Instance(__instance); } catch { }
                 try { P2BloomFix.s_inP2JDoF = true; } catch { }
                 try { P2BloomFix.LogSourceInfo(__instance, sourceTexture); } catch { }
             }
@@ -210,10 +317,8 @@ namespace YonderMultiplayerMod.Core
                 bool isP2 = false;
                 try { isP2 = P2BloomFix.IsP2JDoF(comp); } catch { isP2 = false; }
                 if (!isP2) return;
-                // P2 terminou de compor com a propria chain/exposure — restaura P1 para o proximo frame/TAA.
+                // Restore/capture agora sao por camera (OnPostRender do P2); aqui so limpa a flag do TAA.
                 try { P2BloomFix.s_inP2JDoF = false; } catch { }
-                try { P2BloomFix.RestoreP1Globals(); } catch { }
-                try { P2BloomFix.RestoreP1Singleton(); } catch { }
             }
             catch
             {
@@ -278,8 +383,9 @@ namespace YonderMultiplayerMod.Core
             try
             {
                 if (ReferenceEquals(__instance, null)) return;
-                // Apenas ancora a instancia P1 o mais cedo possivel (antes do primeiro OnRenderImage).
+                // Apenas ancora as instancias o mais cedo possivel (antes do primeiro OnRenderImage).
                 try { P2BloomFix.NoteP1Instance(__instance); } catch { }
+                try { P2BloomFix.NoteP2Instance(__instance); } catch { }
             }
             catch { }
         }

@@ -174,6 +174,7 @@ public class Plugin : BaseUnityPlugin
         }
         catch { }
         try { YonderMultiplayerMod.Core.P2GlobalFix.Unhook(); } catch { }
+        try { YonderMultiplayerMod.Core.P2GIDuplicate.DestroyClone(); } catch { }
         try { SplitScreen.DisableSplit(); } catch { }
         try { CoopSpawner.DespawnP2(); } catch { }
     }
@@ -411,6 +412,16 @@ public class Plugin : BaseUnityPlugin
             if (Input.GetKeyDown(KeyCode.F5))
             {
                 try { YonderMultiplayerMod.Core.P2WaterDiag.CycleOcean(Logger); } catch { }
+            }
+        }
+        catch { }
+
+        // F3 - diagnostico luz: GI lightBuffer, fog P1/P2, lights, lanterna (somente leitura)
+        try
+        {
+            if (Input.GetKeyDown(KeyCode.F3))
+            {
+                try { YonderMultiplayerMod.Core.P2LightDiag.Dump(Logger); } catch { }
             }
         }
         catch { }

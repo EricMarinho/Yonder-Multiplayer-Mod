@@ -625,7 +625,8 @@ namespace YonderMultiplayerMod.Core
                 catch { }
 
                 // logs "P2 spawned count/id/hash/pending"
-                try
+                // P2 pode herdar LanternVis clonada + criar outra via CreateLanternObject (2 tochas) — mantem 1
+                try { P2LanternDedupe.EnsureSingleLantern(p2); } catch { }                try
                 {
                     int count = 0;
                     try

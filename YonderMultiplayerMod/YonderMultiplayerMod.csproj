@@ -103,6 +103,10 @@
     <Compile Include="Core\P2NPCStasisPatch.cs" />
     <Compile Include="Core\P2TeleportFader.cs" />
     <Compile Include="Core\P2WaterDiag.cs" />
+    <Compile Include="Core\P2LightDiag.cs" />
+    <Compile Include="Core\P2LightIsolation.cs" />
+    <Compile Include="Core\P2GIDuplicate.cs" />
+    <Compile Include="Core\P2LanternDedupe.cs" />
     <Compile Include="Core\SaveGuard.cs" />
     <Compile Include="Plugin.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />

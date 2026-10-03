@@ -88,6 +88,12 @@ namespace YonderMultiplayerMod.Core
         /// <summary>Se true, P2GlobalFix empurra matrizes/keywords por camera (gViewProj etc) com snapshot/restore. Desligar testa se jitter vem do state leak. Default true.</summary>
         public static bool P2GlobalFixEnabled = true;
 
+        /// <summary>Se true, fade de luzes (LightBehaviours DistFade/ShadowManage) usa uniao conservadora min(dist P1, dist P2) — lamparina perto de qualquer camera fica acesa. Com P2 inativo, roda vanilla byte-identico. Default true.</summary>
+        public static bool P2LightIsolationEnabled = true;
+
+        /// <summary>Se true, cria GIProxy_Deferred proprio para o P2 (viewport P2) e religa o fog do P2 nele. Se falhar, fallback automatico sem-GI no P2. Default true.</summary>
+        public static bool P2GIDuplicateBuffer = true;
+
         /// <summary>Se true, teleporte R2 habilitado (P1->P2 e P2->P1 simetrico). Default true.</summary>
         public static bool TeleportEnabled = true;
 

@@ -7,6 +7,8 @@ namespace YonderMultiplayerMod.Core
     /// <summary>
     /// Fixes global shader leak for split-screen: keywords (ENABLE_GI/AO) + view-dependent matrices (gViewProj etc).
     /// Hooks Camera.onPreCull/onPreRender to push correct globals per-camera just before render.
+    /// Tambem hospeda o bracketing INC1b do blur temporal (_PrevPrim/_PrevSubBlurTexture + singleton
+    /// PP_JDoF.instance) por camera: o scene-pass do P2 nao pode amostrar o blur do P1.
     /// Net35 Unity 5.6 CLR2 — no ?. , no string interpolation, no LINQ.
     /// </summary>
     public static class P2GlobalFix
@@ -391,6 +393,24 @@ namespace YonderMultiplayerMod.Core
                     // Salva estado P1 antes de sujar com P2
                     SaveSnapshot();
                     try { SaveOceanSnapshot(); } catch { }
+                    // INC1b: blur temporal + singleton por camera. O scene-pass do P2 (oceano, etc)
+                    // amostra _PrevPrim/_PrevSubBlurTexture DURANTE o render — o bracketing no
+                    // OnRenderImage chegava tarde demais. Vincula o historico proprio do P2 aqui.
+                    try
+                    {
+                        if (P2BloomFix.IsEnabled())
+                        {
+                            try { P2BloomFix.SaveP1Globals(); } catch { }
+                            try { P2BloomFix.BindP2Globals(); } catch { }
+                            try
+                            {
+                                object p2j = P2BloomFix.GetP2Instance();
+                                if (!ReferenceEquals(p2j, null)) P2BloomFix.SetSingleton(p2j);
+                            }
+                            catch { }
+                        }
+                    }
+                    catch { }
                 }
                 PushMatrices(cam);
                 if (isP2)
@@ -452,6 +472,17 @@ namespace YonderMultiplayerMod.Core
                 try
                 {
                     if (SplitScreen.IsCinematicNow()) return;
+                }
+                catch { }
+                // INC1b: captura o blur que o P2 escreveu e restaura o do P1 (par do bracketing no OnPreCull).
+                try
+                {
+                    if (P2BloomFix.IsEnabled())
+                    {
+                        try { P2BloomFix.CaptureP2Globals(); } catch { }
+                        try { P2BloomFix.RestoreP1Globals(); } catch { }
+                        try { P2BloomFix.RestoreP1Singleton(); } catch { }
+                    }
                 }
                 catch { }
                 // Restaura P1 imediatamente apos P2 desenhar — evita state leak no proximo LateTick de P1
