@@ -17,7 +17,9 @@ namespace YonderMultiplayerMod.Core
     /// deixava o menu meio-inicializado e travava o jogo — entao a abertura roda sempre como P1
     /// (instance intocado) e o P2 dirige via inputs agregados/OR ja existentes. A unica escrita
     /// permitida no singleton e cura one-way para P1 se estiver preso no P2.
-    /// PollP2Trigger (Update) tem prioridade P1: alt-interact do P2 primeiro, senao inventario.
+    /// Prioridade P1 por dono unico de edge: o Y do P2 e consumido uma unica vez
+    /// no CoopPlayer (alt-interact primeiro, senao RequestP2Inventory); o
+    /// PollP2Trigger (Update) so abre o inventario quando pedido.
     /// Inventario pausa o mundo como vanilla.
     /// net35 Unity 5.6 CLR2 — try/catch + ReferenceEquals em tudo.
     /// </summary>
@@ -29,9 +31,19 @@ namespace YonderMultiplayerMod.Core
         private static readonly object _lock = new object();
         private static FieldInfo _instanceField = null;
 
-        // Latch de borda do trigger (InventoryDown e borda; o latch mora aqui, que e
-        // single-caller do trigger, para exigir release entre aberturas).
-        private static bool _prevTrigLevel = true;
+        // Requisicao de inventario vinda do CoopPlayer (dono unico do edge de Y
+        // do P2). Single-fire: o Y do P2 tenta AttemptAlternativeInteraction UMA
+        // vez no CoopPlayer (FixedUpdate); so quando ele falha o CoopPlayer pede
+        // inventario aqui, consumido no proximo PollP2Trigger (Update). Antes o
+        // PollP2Trigger tambem chamava AttemptAlternativeInteraction no mesmo
+        // edge (Update + FixedUpdate = 2 disparos por aperto: num companion isso
+        // fazia REMOVE e RE-PROMPT no mesmo gesto, o pet nunca estabilizava).
+        private static bool _inventoryRequested = false;
+
+        internal static void RequestP2Inventory()
+        {
+            try { _inventoryRequested = true; } catch { }
+        }
 
         public static void EnsurePatched()
         {
@@ -83,7 +95,6 @@ namespace YonderMultiplayerMod.Core
         internal static void SetInventoryUser(PlayerController pc)
         {
             try { CurrentInventoryUser = pc; } catch { }
-            try { _prevTrigLevel = true; } catch { }
             try
             {
                 string arg = "null";
@@ -219,35 +230,12 @@ namespace YonderMultiplayerMod.Core
             catch { return false; }
         }
 
-        private static bool P2InventoryEdge(out bool level)
-        {
-            level = false;
-            try
-            {
-                try { if (Plugin.P2SourceStatic != null) level = Plugin.P2SourceStatic.InventoryDown(); } catch { level = false; }
-                // When PadRouter is bound it already resolves stable pad identity
-                // (Steam shuffle-proof). Raw joystick fallbacks below alias P1's pad
-                // when slots are swapped, so skip them and trust PadRouter only.
-                bool bound = false;
-                try { bound = PadRouter.IsBound; } catch { bound = false; }
-                if (!bound && !level)
-                {
-                    try { if (RewiredBtnDown(1, 3)) level = true; } catch { }
-                    try { if (!level && Input.GetKeyDown(KeyCode.Joystick2Button3)) level = true; } catch { }
-                }
-                bool edge = false;
-                try { edge = level && !_prevTrigLevel; } catch { edge = false; }
-                try { _prevTrigLevel = level; } catch { }
-                return edge;
-            }
-            catch { return false; }
-        }
-
         /// <summary>
-        /// Strict P2 Y level (no aggregate aliasing): PadRouter identity when bound,
+        /// Strict P2 Y edge (no aggregate aliasing): PadRouter identity when bound,
         /// P2-only raw pads when unbound. Used to reject P1 presses misread as P2.
+        /// Chamar no Update (borda valida); para FixedUpdate usar CheckStrictP2YHeld.
         /// </summary>
-        private static bool IsStrictP2YDown()
+        internal static bool CheckStrictP2YEdge()
         {
             try
             {
@@ -263,6 +251,27 @@ namespace YonderMultiplayerMod.Core
                 try { p1 = RewiredBtnDown(0, 3) || Input.GetKeyDown(KeyCode.Joystick1Button3); } catch { p1 = false; }
                 try { if (Plugin.P2SourceStatic != null && Plugin.P2SourceStatic.InventoryDown()) p2 = true; } catch { }
                 return p2 && !p1;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Strict P2 Y held (mesma identidade do Edge, mas por nivel): fallback para
+        /// leitura direta no FixedUpdate, onde bordas GetButtonDown nao sao confiaveis.
+        /// </summary>
+        internal static bool CheckStrictP2YHeld()
+        {
+            try
+            {
+                bool bound = false;
+                try { bound = PadRouter.IsBound; } catch { bound = false; }
+                if (bound)
+                {
+                    try { return PadRouter.IsP2ButtonHeld(3); } catch { return false; }
+                }
+                bool held = false;
+                try { held = Input.GetKey(KeyCode.Joystick2Button3); } catch { held = false; }
+                return held;
             }
             catch { return false; }
         }
@@ -321,7 +330,9 @@ namespace YonderMultiplayerMod.Core
             catch { return false; }
         }
 
-        /// <summary>Chamado de Plugin.Update: Triangle do Joy2 abre o inventario como P2 (uma sessao por vez).</summary>
+        /// <summary>Chamado de Plugin.Update: abre o inventario como P2 quando o CoopPlayer
+        /// pedir (Y do P2 cujo alt-interact falhou). Uma sessao por vez. O edge de Y
+        /// pertence ao CoopPlayer (single-fire); aqui so consome a requisicao.</summary>
         public static void PollP2Trigger()
         {
             try
@@ -334,36 +345,15 @@ namespace YonderMultiplayerMod.Core
                 {
                     try { ClearInventoryUser(); } catch { }
                 }
+                // Consome antes dos returns: pedido obsoleto (ex. Y durante o
+                // inventario do P1) morre aqui em vez de abrir depois.
+                bool req = false;
+                try { req = _inventoryRequested; _inventoryRequested = false; } catch { req = false; }
                 if (IsInventoryActive()) return;
-                bool level = false;
-                bool edge = false;
-                try { edge = P2InventoryEdge(out level); } catch { edge = false; }
-                if (!edge) return;
-                // P1 priority: a P1 Y press misread as P2 (Steam slot shuffle / Rewired
-                // aggregate) must not open a P2 inventory session on the same frame
-                // vanilla P1 handles pickup-vs-inventory. Only proceed when the strict
-                // P2 pad really went down. Both-pressed-same-frame still proceeds so
-                // each player gets their own pickup.
-                try
-                {
-                    bool strictP2 = false;
-                    try { strictP2 = IsStrictP2YDown(); } catch { strictP2 = false; }
-                    // Edge latch above is level-based; GetButtonDown edges are gone by
-                    // now, so recompute strict from held state as a fallback: if the
-                    // P2 pad is not held at all, this edge came from P1 aliasing.
-                    if (!strictP2)
-                    {
-                        bool p2Held = false;
-                        try
-                        {
-                            if (PadRouter.IsBound) p2Held = PadRouter.IsP2ButtonHeld(3);
-                            else p2Held = Input.GetKey(KeyCode.Joystick2Button3);
-                        }
-                        catch { p2Held = false; }
-                        if (!p2Held) return;
-                    }
-                }
-                catch { }
+                // Requisicao single-fire do CoopPlayer (alt-interact do P2 falhou).
+                // A validacao strict anti-aliasing ja foi feita ao enfileirar o edge;
+                // aqui valem so os gates de mundo/menu.
+                if (!req) return;
                 if (!IsGameNormalPhase()) return;
                 try
                 {
@@ -391,16 +381,9 @@ namespace YonderMultiplayerMod.Core
                 try { SetInventoryUser(p2); } catch { }
                 // SEM swap: a abertura roda sempre como P1 (instance intocado), caminho
                 // identico ao vanilla. So garante que o singleton nao esta preso no P2.
+                // (O alt-interact ja foi tentado uma unica vez no CoopPlayer; aqui nao
+                // se tenta de novo — era o segundo disparo do mesmo Y.)
                 try { EnsureP1Instance(); } catch { }
-                // Prioridade P1: alt-interact do P2 primeiro (usa o proprio targetActor
-                // do P2, sem precisar do singleton); so abre inventario se falhar.
-                bool altDone = false;
-                try { altDone = p2.AttemptAlternativeInteraction(); } catch { altDone = false; }
-                if (altDone)
-                {
-                    try { ClearInventoryUser(); } catch { }
-                    return;
-                }
                 try
                 {
                     if ((object)GameController.instance != null) GameController.instance.Action_InGameInventory(0, MenuTemplate.TransitionDirection.UP);

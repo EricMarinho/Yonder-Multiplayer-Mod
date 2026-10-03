@@ -37,6 +37,7 @@ namespace YonderMultiplayerMod.Core
         private bool _useToolQueued;
         private bool _interactQueued;
         private bool _altInteractQueued;
+        private bool _altStrictEdge;
         private bool _teleportQueued;
         private float _nextUseToolTime;
 
@@ -452,8 +453,22 @@ namespace YonderMultiplayerMod.Core
                 }
 
                 bool altInteract = false;
-                try { altInteract = _altInteractQueued; _altInteractQueued = false; } catch { altInteract = false; }
-                try { if (!altInteract) altInteract = _source.AltInteractDown(); } catch { }
+                bool altStrict = false;
+                try { altInteract = _altInteractQueued; _altInteractQueued = false; altStrict = _altStrictEdge; _altStrictEdge = false; } catch { altInteract = false; altStrict = false; }
+                try
+                {
+                    if (!altInteract)
+                    {
+                        try { altInteract = _source.AltInteractDown(); } catch { altInteract = false; }
+                        if (altInteract)
+                        {
+                            // Fallback de leitura direta (fila perdida): bordas nao sao
+                            // confiaveis no FixedUpdate, valida por nivel segurado.
+                            try { altStrict = P2InventoryPatch.CheckStrictP2YHeld(); } catch { altStrict = false; }
+                        }
+                    }
+                }
+                catch { }
                 if (altInteract && !farmMode)
                 {
                     didAltThisFrame = true;
@@ -471,6 +486,13 @@ namespace YonderMultiplayerMod.Core
                             // useTool cooldown as the X-path and drop any queued useTool.
                             try { _nextUseToolTime = now2 + 0.45f; } catch { }
                             try { _useToolQueued = false; } catch { }
+                        }
+                        else if (altStrict)
+                        {
+                            // Single-fire: este e o UNICO AttemptAlternativeInteraction
+                            // do gesto (o PollP2Trigger nao tenta mais). So abre o
+                            // inventario quando o alt falha — prioridade alt-primeiro.
+                            try { P2InventoryPatch.RequestP2Inventory(); } catch { }
                         }
                     }
                     else
@@ -620,7 +642,14 @@ namespace YonderMultiplayerMod.Core
                 try
                 {
                     bool at = false; try { at = _source.AltInteractDown(); } catch { at = false; }
-                    if (at) _altInteractQueued = true;
+                    if (at)
+                    {
+                        try { _altInteractQueued = true; } catch { }
+                        // Validacao strict anti-aliasing no Update (borda valida
+                        // aqui): consumida no FixedUpdate para pedir inventario so
+                        // quando o Y for mesmo do P2.
+                        try { _altStrictEdge = P2InventoryPatch.CheckStrictP2YEdge(); } catch { _altStrictEdge = false; }
+                    }
                 }
                 catch { }
                 try
