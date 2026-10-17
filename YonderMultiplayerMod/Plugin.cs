@@ -262,8 +262,6 @@ public class Plugin : BaseUnityPlugin
                     try { cur = CoopConfig.SplitVertical; } catch { cur = true; }
                     try { CoopConfig.SplitVertical = !cur; } catch { }
                     try { SplitScreen.ApplyRects(); } catch { }
-                    try { YonderMultiplayerMod.Core.P2ToolHUDManager.OnSplitModeChanged(); } catch { }
-                    try { YonderMultiplayerMod.Core.P2WorldIconManager.OnSplitModeChanged(); } catch { }
                     string mode = "";
                     try { mode = CoopConfig.SplitVertical ? "V" : "H"; } catch { mode = "unknown"; }
                     try { Logger.LogInfo(string.Format("[YonderMultiplayerMod] split H/V toggled -> {0} (SplitVertical={1}) via {2}", mode, CoopConfig.SplitVertical, toggleSrc)); } catch { }

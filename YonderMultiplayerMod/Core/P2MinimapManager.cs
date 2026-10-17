@@ -458,13 +458,8 @@ namespace YonderMultiplayerMod.Core
                     try { moved = Math.Abs(_p2TargetRect.x - want.x) > 1f || Math.Abs(_p2TargetRect.y - want.y) > 1f || Math.Abs(_p2TargetRect.width - want.width) > 1f; } catch { moved = false; }
                     if (moved)
                     {
-                        // Preserve the slide-in offset (want.y + height*2, see creation
-                        // above). Setting startRect == want kills the show/hide slide
-                        // and leaves the map snapped on-screen across split toggles.
-                        Rect newStart = want;
-                        try { newStart.center = want.center; newStart.y += want.height * 2f; } catch { newStart = want; }
                         try { _p2MapCtrl.UpdateRectBasis(want); } catch { }
-                        try { _p2MapCtrl.startRect = newStart; } catch { }
+                        try { _p2MapCtrl.startRect = want; } catch { }
                         try { _p2MapCtrl.targetRect = want; } catch { }
                         try { _p2TargetRect = want; } catch { }
                     }
@@ -517,28 +512,8 @@ namespace YonderMultiplayerMod.Core
                 catch { same = false; }
                 if (!same)
                 {
-                    // Preserve vanilla off-screen delta so pause/map hide keeps
-                    // working after a split toggle (start == want would pin it
-                    // on-screen).
-                    Rect oldTarget = want;
-                    Rect oldStart = want;
-                    try { oldTarget = ctrl.targetRect; } catch { }
-                    try { oldStart = ctrl.startRect; } catch { }
-                    Vector2 delta = Vector2.zero;
-                    bool valid = false;
-                    try
-                    {
-                        delta = oldStart.center - oldTarget.center;
-                        if (delta.sqrMagnitude >= 1f) valid = true;
-                    }
-                    catch { valid = false; }
-                    Rect newStart = want;
-                    if (valid)
-                    {
-                        try { newStart.center = want.center + delta; } catch { }
-                    }
                     try { ctrl.UpdateRectBasis(want); } catch { }
-                    try { ctrl.startRect = newStart; } catch { }
+                    try { ctrl.startRect = want; } catch { }
                     try { ctrl.targetRect = want; } catch { }
                 }
                 try { _vanillaReanchored = true; } catch { }

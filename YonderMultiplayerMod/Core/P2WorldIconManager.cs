@@ -208,25 +208,6 @@ namespace YonderMultiplayerMod.Core
 
         public static P2WorldIconManager Instance { get { return _instance; } }
 
-        // Called right after SplitVertical flips. World-projected sprites smooth
-        // their screen centers (SmoothIconCenter) and context tips cache their
-        // viewport rects (_tipRectsInit). Without a reset the first prompt after
-        // the toggle slides from the old half-viewport and tips reuse stale
-        // rects when the toggle happens under a covering menu (Update early-outs
-        // while !show). Snap immediately, even when hidden.
-        public static void OnSplitModeChanged()
-        {
-            try
-            {
-                if (ReferenceEquals(_instance, null)) return;
-                try { if (!ReferenceEquals(_instance._smCenters, null)) _instance._smCenters.Clear(); } catch { }
-                try { _instance._tipRectsInit = false; } catch { }
-                try { _instance._promptOffset = new Vector2(46f * Helpers.aspectRatioScaler, -64f * Helpers.aspectRatioScaler); } catch { }
-                try { _instance.ReanchorContextTips(); } catch { }
-            }
-            catch { }
-        }
-
         private void Awake()
         {
             try { _promptOffset = new Vector2(46f * Helpers.aspectRatioScaler, -64f * Helpers.aspectRatioScaler); } catch { _promptOffset = Vector2.zero; }

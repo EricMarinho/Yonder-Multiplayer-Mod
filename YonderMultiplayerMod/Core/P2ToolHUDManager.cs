@@ -203,74 +203,6 @@ namespace YonderMultiplayerMod.Core
             catch { }
         }
 
-        // Preserves the off-screen startRect across viewport moves. Setting
-        // startRect == targetRect == on-screen (the old behaviour) destroys the
-        // TransitionOut slide path, leaving L1/R1 + main icon stuck on-screen
-        // over pause / map / inventory after the first split-mode toggle.
-        private static bool IsHidden(UIElement_AnimElement elem)
-        {
-            try
-            {
-                if (ReferenceEquals(elem, null)) return true;
-                try { if (elem.Equals(null)) return true; }
-                catch { }
-                try { return !elem.IsVisible(); }
-                catch { return false; }
-            }
-            catch { return false; }
-        }
-
-        private static void ReanchorPreserve(UIElement_AnimElement elem, Rect newTarget)
-        {
-            try
-            {
-                if (ReferenceEquals(elem, null)) return;
-                bool hidden = false;
-                try { hidden = IsHidden(elem); } catch { hidden = false; }
-                Rect oldTarget = newTarget;
-                Rect oldStart = newTarget;
-                try { oldTarget = elem.targetRect; } catch { oldTarget = newTarget; }
-                try { oldStart = elem.startRect; } catch { oldStart = newTarget; }
-                Vector2 delta = Vector2.zero;
-                bool valid = false;
-                try
-                {
-                    delta = oldStart.center - oldTarget.center;
-                    if (!float.IsNaN(delta.x) && !float.IsNaN(delta.y) && !float.IsInfinity(delta.x) && !float.IsInfinity(delta.y) && delta.sqrMagnitude >= 1f) valid = true;
-                }
-                catch { valid = false; }
-                Rect newStart = newTarget;
-                if (valid)
-                {
-                    try { newStart.center = newTarget.center + delta; } catch { newStart = newTarget; }
-                }
-                else
-                {
-                    try
-                    {
-                        float sx = 0f;
-                        float sy = 0f;
-                        try { sx = Helpers.screenRect.x - newTarget.width; } catch { sx = newTarget.x - newTarget.width; }
-                        try { sy = Helpers.screenRect.y - newTarget.height; } catch { sy = newTarget.y - newTarget.height; }
-                        if (float.IsNaN(sx) || float.IsInfinity(sx)) sx = newTarget.x - newTarget.width;
-                        if (float.IsNaN(sy) || float.IsInfinity(sy)) sy = newTarget.y - newTarget.height;
-                        newStart = new Rect(sx, sy, newTarget.width, newTarget.height);
-                    }
-                    catch { newStart = newTarget; }
-                }
-                // Never snap the live rect of a fully hidden (INACTIVE) element:
-                // UpdateRectBasis on a hidden prompt can resurrect it on-screen
-                // (the intro/no-tools L1/R1 bug). Just move its slide path.
-                if (!hidden)
-                {
-                    try { elem.UpdateRectBasis(newTarget); } catch { }
-                }
-                try { elem.startRect = newStart; } catch { }
-                try { elem.targetRect = newTarget; } catch { }
-            }
-            catch { }
-        }
-
         private void ReanchorBackingChildren(ToolSet set, Rect backingRect)
         {
             try
@@ -286,7 +218,9 @@ namespace YonderMultiplayerMod.Core
                 {
                     if (!ReferenceEquals(set.mainIcon, null))
                     {
-                        try { ReanchorPreserve(set.mainIcon, rect2); } catch { }
+                        try { set.mainIcon.UpdateRectBasis(rect2); } catch { }
+                        try { set.mainIcon.startRect = rect2; } catch { }
+                        try { set.mainIcon.targetRect = rect2; } catch { }
                     }
                 }
                 catch { }
@@ -297,7 +231,9 @@ namespace YonderMultiplayerMod.Core
                 {
                     if (!ReferenceEquals(set.left, null))
                     {
-                        try { ReanchorPreserve(set.left, r3); } catch { }
+                        try { set.left.UpdateRectBasis(r3); } catch { }
+                        try { set.left.startRect = r3; } catch { }
+                        try { set.left.targetRect = r3; } catch { }
                     }
                 }
                 catch { }
@@ -306,53 +242,12 @@ namespace YonderMultiplayerMod.Core
                 {
                     if (!ReferenceEquals(set.right, null))
                     {
-                        try { ReanchorPreserve(set.right, r3); } catch { }
+                        try { set.right.UpdateRectBasis(r3); } catch { }
+                        try { set.right.startRect = r3; } catch { }
+                        try { set.right.targetRect = r3; } catch { }
                     }
                 }
                 catch { }
-            }
-            catch { }
-        }
-
-        // Called right after SplitVertical flips (see Plugin toggle). The per-frame
-        // Update reanchor is skipped while a covering menu is open (show==false),
-        // so without this the P2 rects stay stale until gameplay resumes and the
-        // first L1/R1 TransitionIn slides from the old viewport. Force it now,
-        // even when hidden, so hide/show keeps working across the toggle.
-        public static void OnSplitModeChanged()
-        {
-            try
-            {
-                if (ReferenceEquals(_instance, null)) return;
-                try { _instance.ForceReanchorForSplitToggle(); } catch { }
-            }
-            catch { }
-        }
-
-        private void ForceReanchorForSplitToggle()
-        {
-            try
-            {
-                Rect cur2 = GetVanillaBackingRect();
-                try { cur2 = GetExpectedP2Rect(); } catch { }
-                if (!ReferenceEquals(_p2.backing, null) && _p2.created)
-                {
-                    try { _p2.backingRect = cur2; } catch { }
-                    try { ReanchorPreserve(_p2.backing, cur2); } catch { try { _p2.backing.UpdateRectBasis(cur2); _p2.backing.targetRect = cur2; } catch { } }
-                    try { ReanchorBackingChildren(_p2, cur2); } catch { }
-                    // Don't touch live wheel rects while fully hidden: refreshing
-                    // sub-icon positions here resurrected L1/R1 at the intro.
-                    bool hidden = true;
-                    try { hidden = IsHidden(_p2.backing); } catch { hidden = false; }
-                    if (!hidden)
-                    {
-                        try { SetToolIconPositionsForSet(_p2, (float)_p2.currentIdx); } catch { }
-                    }
-                }
-                else
-                {
-                    try { _p2.backingRect = cur2; } catch { }
-                }
             }
             catch { }
         }
@@ -420,11 +315,8 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                // Unconditional: never gate on backing.IsVisible(). The intro/no-tools
-                // bug was backing INACTIVE while L1/R1 stayed ACTIVE, and the early
-                // return meant the prompts never got TransitionOut().
-                if (ReferenceEquals(set, null)) return;
-                try { if (!ReferenceEquals(set.backing, null) && (int)set.backing.transitionState != 1) set.backing.TransitionOut(); } catch { }
+                if (ReferenceEquals(set.backing, null) || !set.backing.IsVisible()) return;
+                try { if ((int)set.backing.transitionState != 1) set.backing.TransitionOut(); } catch { }
                 try { if (!ReferenceEquals(set.mainIcon, null) && (int)set.mainIcon.transitionState != 1) set.mainIcon.TransitionOut(); } catch { }
                 try { if (!ReferenceEquals(set.left, null) && (int)set.left.transitionState != 1) set.left.TransitionOut(); } catch { }
                 try { if (!ReferenceEquals(set.right, null) && (int)set.right.transitionState != 1) set.right.TransitionOut(); } catch { }
@@ -439,12 +331,12 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                if (ReferenceEquals(pc, null) || ReferenceEquals(set.backing, null)) { try { set.timer = 0f; set.dir = 0; } catch { } TransitionOutSet(set); return; }
+                if (ReferenceEquals(pc, null) || ReferenceEquals(set.backing, null)) { TransitionOutSet(set); return; }
                 List<IngredientTypes> toolList = null; List<int> toolListNum = null; int selIdx = 0;
                 try { toolList = pc.toolList; } catch { toolList = null; }
                 try { toolListNum = pc.toolListNum; } catch { toolListNum = null; }
                 try { selIdx = pc.selectedToolIndex; } catch { selIdx = 0; }
-                if (ReferenceEquals(toolList, null) || toolList.Count <= 1) { try { set.timer = 0f; set.dir = 0; } catch { } TransitionOutSet(set); return; }
+                if (ReferenceEquals(toolList, null) || toolList.Count <= 1) { TransitionOutSet(set); return; }
                 TransitionInSet(set);
                 if (set.currentIdx != selIdx) { set.dir = 1; set.currentIdx = selIdx; }
                 if (set.dir != 0)
@@ -557,17 +449,59 @@ namespace YonderMultiplayerMod.Core
                     if (ok1 && (Math.Abs(_p1.backingRect.x - cur1.x) > 1f || Math.Abs(_p1.backingRect.y - cur1.y) > 1f))
                     {
                         _p1.backingRect = cur1;
-                        try { ReanchorPreserve(_p1.backing, cur1); } catch { }
+                        try { _p1.backing.UpdateRectBasis(cur1); } catch { }
                         // re-init positions will be set in UpdateForPlayer
                     }
                     if (ok2 && (Math.Abs(_p2.backingRect.x - cur2.x) > 1f || Math.Abs(_p2.backingRect.y - cur2.y) > 1f))
                     {
                         _p2.backingRect = cur2;
+                        try { _p2.backing.UpdateRectBasis(cur2); } catch { }
                         // Preserve off-screen startRect for TransitionOut slide: never overwrite with on-screen cur2,
                         // otherwise TransitionOut animates target->start = nowhere and sprite stays on-screen over menus.
-                        // ReanchorPreserve skips UpdateRectBasis on fully hidden elements so a
-                        // reanchor can never resurrect intro/no-tools L1/R1.
-                        try { ReanchorPreserve(_p2.backing, cur2); } catch { try { if (!ReferenceEquals(_p2.backing, null)) _p2.backing.targetRect = cur2; } catch { } }
+                        try
+                        {
+                            if (!ReferenceEquals(_p2.backing, null))
+                            {
+                                UIElement_AnimElement backing = _p2.backing;
+                                Rect oldTarget = backing.targetRect;
+                                Rect oldStart = backing.startRect;
+                                // delta that was used to go off-screen (target -> start)
+                                Vector2 delta = Vector2.zero;
+                                try { delta = oldStart.center - oldTarget.center; } catch { delta = Vector2.zero; }
+                                bool deltaValid = true;
+                                try
+                                {
+                                    if (float.IsNaN(delta.x) || float.IsNaN(delta.y) || float.IsInfinity(delta.x) || float.IsInfinity(delta.y)) deltaValid = false;
+                                    if (!deltaValid || delta.sqrMagnitude < 1f)
+                                    {
+                                        // fallback: recompute canonical off-screen start like EnsureSet does
+                                        float sx = 0f; float sy = 0f; float sw = cur2.width; float sh = cur2.height;
+                                        try { sx = Helpers.screenRect.x - sw; } catch { sx = cur2.x - sw; }
+                                        try { sy = Helpers.screenRect.y - sh; } catch { sy = cur2.y - sh; }
+                                        if (float.IsNaN(sx) || float.IsInfinity(sx)) sx = cur2.x - sw;
+                                        if (float.IsNaN(sy) || float.IsInfinity(sy)) sy = cur2.y - sh;
+                                        Rect off = new Rect(sx, sy, sw, sh);
+                                        backing.startRect = off;
+                                    }
+                                    else
+                                    {
+                                        // preserve distance/direction: newStart = newTarget + delta
+                                        Rect newStart = cur2;
+                                        try { newStart.center = cur2.center + delta; } catch { newStart = cur2; }
+                                        backing.startRect = newStart;
+                                    }
+                                } catch
+                                {
+                                    try
+                                    {
+                                        float sx2 = Helpers.screenRect.x - cur2.width;
+                                        float sy2 = Helpers.screenRect.y - cur2.height;
+                                        backing.startRect = new Rect(sx2, sy2, cur2.width, cur2.height);
+                                    } catch { }
+                                }
+                                backing.targetRect = cur2;
+                            }
+                        } catch { try { if (!ReferenceEquals(_p2.backing, null)) _p2.backing.targetRect = cur2; } catch { } }
                         try { ReanchorBackingChildren(_p2, cur2); } catch { }
                     }
                 }
@@ -575,8 +509,8 @@ namespace YonderMultiplayerMod.Core
                 PlayerController p1 = null, p2 = null;
                 try { p1 = PlayerRegistry.P1; } catch { p1 = null; }
                 try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
-                try { if (ok1) UpdateForPlayer(p1, _p1); else if (_p1.created) TransitionOutSet(_p1); } catch { }
-                try { if (ok2) UpdateForPlayer(p2, _p2); else if (_p2.created) TransitionOutSet(_p2); } catch { }
+                try { if (ok1) UpdateForPlayer(p1, _p1); } catch { }
+                try { if (ok2) UpdateForPlayer(p2, _p2); } catch { }
                 try { TickSet(_p1); } catch { }
                 try { TickSet(_p2); } catch { }
             }
