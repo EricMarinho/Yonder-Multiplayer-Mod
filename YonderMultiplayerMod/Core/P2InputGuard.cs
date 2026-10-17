@@ -12,6 +12,40 @@ namespace YonderMultiplayerMod.Core
         private static readonly object _lock = new object();
         internal static bool _coopDriveActive = false;
 
+        // P1 camera anti-stick state (hysteresis per axis): once P2 stick alone
+        // zeroes P1, stay blocked until P2 releases below 0.20. P1 intent
+        // (>=0.15) always wins immediately so motion onset never sticks.
+        internal static bool _camXBlocked = false;
+        internal static bool _camYBlocked = false;
+
+        // P1-priority leak filter for the vanilla aggregated Rewired player.
+        // Returns true = block (P2 alone, output 0); false = run vanilla.
+        // Asymmetric thresholds: P2 must be clearly deflected (>=0.35) while
+        // P1 is centered (<0.15) to block; P2 drift (0.20-0.35) never gates
+        // P1 fine control. Unknown P1 (NaN/unbound) never blocks.
+        internal static bool ShouldBlockP2CamLeak(float p1, float p2, ref bool blocked)
+        {
+            try
+            {
+                if (float.IsNaN(p1)) { try { blocked = false; } catch { } return false; }
+                if (float.IsNaN(p2)) { try { blocked = false; } catch { } return false; }
+                float a1 = 0f;
+                float a2 = 0f;
+                try { a1 = Math.Abs(p1); } catch { a1 = 0f; }
+                try { a2 = Math.Abs(p2); } catch { a2 = 0f; }
+                // P1 intent always wins — clears latch instantly
+                if (a1 >= 0.15f) { try { blocked = false; } catch { } return false; }
+                if (blocked)
+                {
+                    if (a2 < 0.20f) { try { blocked = false; } catch { } return false; }
+                    return true;
+                }
+                if (a2 >= 0.35f && a1 < 0.15f) { try { blocked = true; } catch { } return true; }
+                return false;
+            }
+            catch { return false; }
+        }
+
         public static void EnsurePatched()
         {
             try
@@ -133,6 +167,7 @@ namespace YonderMultiplayerMod.Core
                     lock (_lock) { _p2Ids.Clear(); }
                 }
                 catch { }
+                try { _camXBlocked = false; _camYBlocked = false; } catch { }
                 try { Debug.Log("[YonderMultiplayerMod] P2InputGuard unregistered"); } catch { }
             }
             catch { }
@@ -863,16 +898,20 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(__instance, null)) return true;
                 bool active = false;
                 try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
-                if (!active) return true;
+                if (!active) { try { P2InputGuard._camXBlocked = false; } catch { } return true; }
+                // Unbound: mapping unknown — never gate P1 (previous hardcoded
+                // idx fallback could zero P1 on P2 drift).
+                bool bound = false;
+                try { bound = PadRouter.IsBound; } catch { bound = false; }
+                if (!bound) { try { P2InputGuard._camXBlocked = false; } catch { } return true; }
                 // block P2 right stick from rotating P1 camera: if PadRouter bound, recompute P1-only stick X
-                float p1x = 0f;
-                float p2x = 0f;
-                try { p1x = PadRouter.GetP1Axis(2); } catch { p1x = 0f; }
-                try { p2x = PadRouter.GetP2Axis(2); } catch { p2x = 0f; }
-                bool p1Has = false; bool p2Has = false;
-                try { p1Has = !float.IsNaN(p1x) && Math.Abs(p1x) > 0.2f; } catch { }
-                try { p2Has = !float.IsNaN(p2x) && Math.Abs(p2x) > 0.2f; } catch { }
-                if (p2Has && !p1Has)
+                float p1x = float.NaN;
+                float p2x = float.NaN;
+                try { p1x = PadRouter.GetP1Axis(2); } catch { p1x = float.NaN; }
+                try { p2x = PadRouter.GetP2Axis(2); } catch { p2x = float.NaN; }
+                bool block = false;
+                try { block = P2InputGuard.ShouldBlockP2CamLeak(p1x, p2x, ref P2InputGuard._camXBlocked); } catch { block = false; }
+                if (block)
                 {
                     __result = 0f;
                     return false;
@@ -892,14 +931,16 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(__instance, null)) return true;
                 bool active = false;
                 try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
-                if (!active) return true;
-                float p1y = 0f; float p2y = 0f;
-                try { p1y = PadRouter.GetP1Axis(3); } catch { p1y = 0f; }
-                try { p2y = PadRouter.GetP2Axis(3); } catch { p2y = 0f; }
-                bool p1Has = false; bool p2Has = false;
-                try { p1Has = !float.IsNaN(p1y) && Math.Abs(p1y) > 0.2f; } catch { }
-                try { p2Has = !float.IsNaN(p2y) && Math.Abs(p2y) > 0.2f; } catch { }
-                if (p2Has && !p1Has)
+                if (!active) { try { P2InputGuard._camYBlocked = false; } catch { } return true; }
+                bool bound = false;
+                try { bound = PadRouter.IsBound; } catch { bound = false; }
+                if (!bound) { try { P2InputGuard._camYBlocked = false; } catch { } return true; }
+                float p1y = float.NaN; float p2y = float.NaN;
+                try { p1y = PadRouter.GetP1Axis(3); } catch { p1y = float.NaN; }
+                try { p2y = PadRouter.GetP2Axis(3); } catch { p2y = float.NaN; }
+                bool block = false;
+                try { block = P2InputGuard.ShouldBlockP2CamLeak(p1y, p2y, ref P2InputGuard._camYBlocked); } catch { block = false; }
+                if (block)
                 {
                     __result = 0f;
                     return false;

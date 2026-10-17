@@ -291,6 +291,13 @@ namespace YonderMultiplayerMod.Core
 				try { fishing = IsFishingActive(); } catch { fishing = false; }
 				if (!fishing) return;
 				if ((object)CurrentFisher == null) return;
+				// CameraController.instance owns P1's camera. Driving it while
+				// P2 is the fisher steals/fights P1's camera (P1 stiff). P2 has
+				// its own camera path (SplitScreen.LateTickP2), so only drive
+				// here for a P1 fisher.
+				bool p2Fisher = false;
+				try { p2Fisher = IsFisherP2(); } catch { p2Fisher = false; }
+				if (p2Fisher) return;
 				CameraController cc = null;
 				try { cc = CameraController.instance; } catch { cc = null; }
 				if (ReferenceEquals(cc, null)) return;
