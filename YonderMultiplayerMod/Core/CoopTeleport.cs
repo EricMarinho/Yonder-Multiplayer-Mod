@@ -283,46 +283,117 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { offset = new Vector3(1.2f, 0f, 0f); }
                 Vector3 destOff = dest + offset;
-                return DoWarp(p2, destOff, rot, "story");
+                return DoWarp(p2, destOff, dest, rot, "story");
             }
             catch { return false; }
         }
 
-        private static bool DoWarp(PlayerController pc, Vector3 dest, Quaternion rot, string reason)
+        // Anti-void: existe chao (collider) embaixo deste ponto?
+        public static bool HasGroundAt(Vector3 pos)
+        {
+            try
+            {
+                RaycastHit hit;
+                try { if (Physics.Raycast(pos + Vector3.up * 1.5f, Vector3.down, out hit, 3f)) return true; } catch { return false; }
+            }
+            catch { }
+            return false;
+        }
+
+        private static Vector3 ResolveGrounded(PlayerController pc, Vector3 dest)
+        {
+            Vector3 grounded = dest;
+            try { grounded = pc.GetSpawnPosWithRaycast(dest, false); } catch { grounded = dest; }
+            try
+            {
+                bool same = false;
+                try { same = (grounded - dest).sqrMagnitude < 0.0001f; } catch { same = false; }
+                if (same)
+                {
+                    RaycastHit hit;
+                    Vector3 from = dest + Vector3.up * 32f;
+                    try { if (Physics.Raycast(from, Vector3.down, out hit, 64f)) grounded = hit.point + Vector3.up * 0.12f; } catch { }
+                }
+                else
+                {
+                    try { grounded = grounded + Vector3.up * 0.12f; } catch { }
+                }
+            }
+            catch { }
+            try
+            {
+                RaycastHit hitChk; bool hasNear = false;
+                try { hasNear = Physics.Raycast(grounded + Vector3.up * 1.5f, Vector3.down, out hitChk, 3f); } catch { hasNear = false; }
+                if (!hasNear)
+                {
+                    RaycastHit hit2; Vector3 from2 = dest + Vector3.up * 32f;
+                    try { if (Physics.Raycast(from2, Vector3.down, out hit2, 64f)) grounded = hit2.point + Vector3.up * 0.12f; } catch { }
+                }
+            }
+            catch { }
+            return grounded;
+        }
+
+        private static void SealSafeRespawn(PlayerController pc, Vector3 pos)
+        {
+            try
+            {
+                if (ReferenceEquals(pc, null)) return;
+                if (pos.sqrMagnitude < 0.01f) return;
+                FieldInfo fSafe = typeof(PlayerController).GetField("safeRespawnPos", BindingFlags.NonPublic | BindingFlags.Instance);
+                if (!ReferenceEquals(fSafe, null))
+                {
+                    Vector3[] arr = null;
+                    try { arr = fSafe.GetValue(pc) as Vector3[]; } catch { arr = null; }
+                    if (!ReferenceEquals(arr, null))
+                    {
+                        for (int si = 0; si < arr.Length; si++) arr[si] = pos;
+                    }
+                }
+                FieldInfo fCand = typeof(PlayerController).GetField("safeRespawnPosCandidate", BindingFlags.NonPublic | BindingFlags.Instance);
+                if (!ReferenceEquals(fCand, null)) try { fCand.SetValue(pc, pos); } catch { }
+            }
+            catch { }
+        }
+
+        private static bool DoWarp(PlayerController pc, Vector3 destOff, Vector3 destRaw, Quaternion rot, string reason)
         {
             try
             {
                 if (ReferenceEquals(pc, null)) return false;
                 if (ReferenceEquals(pc.gameObject, null)) return false;
-                Vector3 grounded = dest;
-                try { grounded = pc.GetSpawnPosWithRaycast(dest, false); } catch { grounded = dest; }
+                // Anti-void (intro/hub ainda streamando): tenta com offset, depois dest
+                // cru; se nenhum tem chao embaixo, NAO commita — retorna false para
+                // o caller agendar retry em vez de largar o P2 no vazio.
+                Vector3 grounded = Vector3.zero;
+                bool haveGround = false;
+                string picked = "none";
                 try
                 {
-                    bool same = false;
-                    try { same = (grounded - dest).sqrMagnitude < 0.0001f; } catch { same = false; }
-                    if (same)
-                    {
-                        RaycastHit hit;
-                        Vector3 from = dest + Vector3.up * 32f;
-                        try { if (Physics.Raycast(from, Vector3.down, out hit, 64f)) grounded = hit.point + Vector3.up * 0.12f; } catch { }
-                    }
-                    else
-                    {
-                        try { grounded = grounded + Vector3.up * 0.12f; } catch { }
-                    }
+                    Vector3 gOff = ResolveGrounded(pc, destOff);
+                    if (HasGroundAt(gOff)) { grounded = gOff; haveGround = true; picked = "offset"; }
                 }
                 catch { }
-                try
+                if (!haveGround)
                 {
-                    RaycastHit hitChk; bool hasNear = false;
-                    try { hasNear = Physics.Raycast(grounded + Vector3.up * 1.5f, Vector3.down, out hitChk, 3f); } catch { hasNear = false; }
-                    if (!hasNear)
+                    try
                     {
-                        RaycastHit hit2; Vector3 from2 = dest + Vector3.up * 32f;
-                        try { if (Physics.Raycast(from2, Vector3.down, out hit2, 64f)) grounded = hit2.point + Vector3.up * 0.12f; } catch { }
+                        Vector3 gRaw = ResolveGrounded(pc, destRaw);
+                        if (HasGroundAt(gRaw)) { grounded = gRaw; haveGround = true; picked = "raw"; }
                     }
+                    catch { }
                 }
-                catch { }
+                if (!haveGround)
+                {
+                    try
+                    {
+                        string ds = "";
+                        try { ds = string.Format("{0:F1},{1:F1},{2:F1}", destRaw.x, destRaw.y, destRaw.z); } catch { ds = destRaw.ToString(); }
+                        Debug.Log(string.Format("[YonderMultiplayerMod] {0} P2 warp refused (no ground yet) dest={1}", reason, ds));
+                    }
+                    catch { }
+                    return false;
+                }
                 try { pc.RemoveAllMovement(); } catch { }
                 try { if (!ReferenceEquals(pc.loco, null)) { try { ((Behaviour)pc.loco).enabled = true; pc.loco.enabled = true; } catch { } try { pc.loco.bGravity = true; } catch { } } } catch { }
                 try { ((Behaviour)pc).enabled = true; pc.enabled = true; } catch { }
@@ -370,9 +441,10 @@ namespace YonderMultiplayerMod.Core
                 }
                 catch { }
                 try { pc.RemoveAllMovement(); } catch { }
+                try { SealSafeRespawn(pc, grounded); } catch { }
                 string groundedStr = "";
                 try { groundedStr = string.Format("{0:F1},{1:F1},{2:F1}", grounded.x, grounded.y, grounded.z); } catch { groundedStr = grounded.ToString(); }
-                try { Debug.Log(string.Format("[YonderMultiplayerMod] {0} P2 to {1} didMove={2}", reason, groundedStr, didMove)); } catch { }
+                try { Debug.Log(string.Format("[YonderMultiplayerMod] {0} P2 to {1} picked={2} didMove={3}", reason, groundedStr, picked, didMove)); } catch { }
                 return true;
             }
             catch (Exception ex) { try { Debug.Log(string.Format("[YonderMultiplayerMod] MirrorP2 failed {0}:{1}", ex.GetType().Name, ex.Message)); } catch { } return false; }
