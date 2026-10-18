@@ -298,15 +298,18 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                if (ReferenceEquals(set.backing, null) || set.backing.IsVisible()) return;
-                // check transitionState via IsVisible
-                try { set.backing.TransitionIn(); } catch { }
-                try { set.mainIcon.TransitionIn(); } catch { }
-                try { set.left.TransitionIn(); } catch { }
-                try { set.right.TransitionIn(); } catch { }
-                try { set.chevronL.TransitionIn(); } catch { }
-                try { set.chevronR.TransitionIn(); } catch { }
-                for (int i = 0; i < ToolIconNum; i++) try { if (!ReferenceEquals(set.subIcons[i], null)) set.subIcons[i].TransitionIn(); } catch { }
+                if (ReferenceEquals(set, null) || ReferenceEquals(set.backing, null)) return;
+                // Transition in each hidden element independently (no early-return on
+                // backing state): children can diverge from the backing, and a diverged
+                // child would otherwise never be re-shown. TransitionIn on an already
+                // visible element would restart its animation, so only touch INACTIVE ones.
+                try { if (!set.backing.IsVisible()) set.backing.TransitionIn(); } catch { }
+                try { if (!ReferenceEquals(set.mainIcon, null) && !set.mainIcon.IsVisible()) set.mainIcon.TransitionIn(); } catch { }
+                try { if (!ReferenceEquals(set.left, null) && !set.left.IsVisible()) set.left.TransitionIn(); } catch { }
+                try { if (!ReferenceEquals(set.right, null) && !set.right.IsVisible()) set.right.TransitionIn(); } catch { }
+                try { if (!ReferenceEquals(set.chevronL, null) && !set.chevronL.IsVisible()) set.chevronL.TransitionIn(); } catch { }
+                try { if (!ReferenceEquals(set.chevronR, null) && !set.chevronR.IsVisible()) set.chevronR.TransitionIn(); } catch { }
+                for (int i = 0; i < ToolIconNum; i++) try { if (!ReferenceEquals(set.subIcons, null) && !ReferenceEquals(set.subIcons[i], null) && !set.subIcons[i].IsVisible()) set.subIcons[i].TransitionIn(); } catch { }
             }
             catch { }
         }
@@ -315,14 +318,18 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                if (ReferenceEquals(set.backing, null) || !set.backing.IsVisible()) return;
+                if (ReferenceEquals(set, null) || ReferenceEquals(set.backing, null)) return;
+                // Hide each visible element independently (no early-return on backing
+                // state): the L1/R1 InputPrompts redraw their text on every TickMe even
+                // when INACTIVE, so a prompt that diverges from an already-hidden
+                // backing would otherwise stay on screen forever.
                 try { if ((int)set.backing.transitionState != 1) set.backing.TransitionOut(); } catch { }
                 try { if (!ReferenceEquals(set.mainIcon, null) && (int)set.mainIcon.transitionState != 1) set.mainIcon.TransitionOut(); } catch { }
                 try { if (!ReferenceEquals(set.left, null) && (int)set.left.transitionState != 1) set.left.TransitionOut(); } catch { }
                 try { if (!ReferenceEquals(set.right, null) && (int)set.right.transitionState != 1) set.right.TransitionOut(); } catch { }
                 try { if (!ReferenceEquals(set.chevronL, null) && (int)set.chevronL.transitionState != 1) set.chevronL.TransitionOut(); } catch { }
                 try { if (!ReferenceEquals(set.chevronR, null) && (int)set.chevronR.transitionState != 1) set.chevronR.TransitionOut(); } catch { }
-                for (int i = 0; i < ToolIconNum; i++) try { if (!ReferenceEquals(set.subIcons[i], null) && (int)set.subIcons[i].transitionState != 1) set.subIcons[i].TransitionOut(); } catch { }
+                for (int i = 0; i < ToolIconNum; i++) try { if (!ReferenceEquals(set.subIcons, null) && !ReferenceEquals(set.subIcons[i], null) && (int)set.subIcons[i].transitionState != 1) set.subIcons[i].TransitionOut(); } catch { }
             }
             catch { }
         }
@@ -400,13 +407,20 @@ namespace YonderMultiplayerMod.Core
 
         private void TickSet(ToolSet set)
         {
-            try { if (!ReferenceEquals(set.backing, null)) set.backing.TickMe(); } catch { }
-            try { if (!ReferenceEquals(set.mainIcon, null)) set.mainIcon.TickMe(); } catch { }
-            try { if (!ReferenceEquals(set.left, null)) set.left.TickMe(); } catch { }
-            try { if (!ReferenceEquals(set.right, null)) set.right.TickMe(); } catch { }
-            try { if (!ReferenceEquals(set.chevronL, null)) set.chevronL.TickMe(); } catch { }
-            try { if (!ReferenceEquals(set.chevronR, null)) set.chevronR.TickMe(); } catch { }
-            if (!ReferenceEquals(set.subIcons, null)) for (int i = 0; i < set.subIcons.Length; i++) try { if (!ReferenceEquals(set.subIcons[i], null)) set.subIcons[i].TickMe(); } catch { }
+            // Mirror vanilla MenuTemplate.TickElements: only tick elements that are
+            // still visible (state != INACTIVE). UIElement_InputPrompt.TickMe draws
+            // its L1/R1 text unconditionally, so ticking an INACTIVE prompt keeps
+            // re-submitting it to DynamicTextController every frame and it never
+            // disappears. Skipping INACTIVE is safe: DynamicTextController clears
+            // unsubmitted text each frame, and TRANSITION_OUT elements are still
+            // visible so their slide-out animation keeps ticking to completion.
+            try { if (!ReferenceEquals(set.backing, null) && set.backing.IsVisible()) set.backing.TickMe(); } catch { }
+            try { if (!ReferenceEquals(set.mainIcon, null) && set.mainIcon.IsVisible()) set.mainIcon.TickMe(); } catch { }
+            try { if (!ReferenceEquals(set.left, null) && set.left.IsVisible()) set.left.TickMe(); } catch { }
+            try { if (!ReferenceEquals(set.right, null) && set.right.IsVisible()) set.right.TickMe(); } catch { }
+            try { if (!ReferenceEquals(set.chevronL, null) && set.chevronL.IsVisible()) set.chevronL.TickMe(); } catch { }
+            try { if (!ReferenceEquals(set.chevronR, null) && set.chevronR.IsVisible()) set.chevronR.TickMe(); } catch { }
+            if (!ReferenceEquals(set.subIcons, null)) for (int i = 0; i < set.subIcons.Length; i++) try { if (!ReferenceEquals(set.subIcons[i], null) && set.subIcons[i].IsVisible()) set.subIcons[i].TickMe(); } catch { }
         }
 
         private void Update()
