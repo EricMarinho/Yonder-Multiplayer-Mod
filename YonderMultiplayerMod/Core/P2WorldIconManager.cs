@@ -1281,11 +1281,25 @@ namespace YonderMultiplayerMod.Core
                 float magnitude = 0f;
                 try { magnitude = (p2cam.transform.position - wPos).magnitude; } catch { magnitude = 10f; }
                 if (float.IsNaN(magnitude) || float.IsInfinity(magnitude) || magnitude < 0.01f) magnitude = 10f;
-                // world scaling for markers
+                // world scaling for markers (mirrors vanilla size = base/dist*8). Near-size
+                // cap: freeze growth at WorldIconMinScaleDist so the icon stops getting
+                // bigger when hugging the NPC; projection/fade below still use the real
+                // distance. Without the cap the icon grows without bound up close.
                 float curW = w; float curH = h;
                 if (bWorldScaling)
                 {
-                    try { curW = w / magnitude * 8f; curH = h / magnitude * 8f; if (float.IsNaN(curW) || float.IsInfinity(curW) || curW < 4f) curW = w; if (float.IsNaN(curH) || float.IsInfinity(curH) || curH < 4f) curH = h; if (curW > 500f) curW = w; if (curH > 500f) curH = h; } catch { curW = w; curH = h; }
+                    float dScale = magnitude;
+                    try
+                    {
+                        if (CoopConfig.WorldIconNearSizeCap)
+                        {
+                            float minD = CoopConfig.WorldIconMinScaleDist;
+                            if (float.IsNaN(minD) || float.IsInfinity(minD) || minD < 1f) minD = 5f;
+                            if (dScale < minD) dScale = minD;
+                        }
+                    }
+                    catch { dScale = magnitude; }
+                    try { curW = w / dScale * 8f; curH = h / dScale * 8f; if (float.IsNaN(curW) || float.IsInfinity(curW) || curW < 4f) curW = w; if (float.IsNaN(curH) || float.IsInfinity(curH) || curH < 4f) curH = h; if (curW > 500f) curW = w; if (curH > 500f) curH = h; } catch { curW = w; curH = h; }
                 }
                 Vector2 vector2 = Vector2.zero;
                 try { vector2 = new Vector2(ui.x, (float)Screen.height - ui.y - curH / 2f) + screenOffset; } catch { vector2 = Vector2.zero; }

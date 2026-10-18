@@ -115,6 +115,12 @@ namespace YonderMultiplayerMod.Core
         /// <summary>Se true, icones de mundo (marcadores !/trade, prompts de interacao) sao recortados no viewport (pixelRect) da camera que os projeta — P1 nao vaza icone no lado do P2 e vice-versa; o marker desliza sob a linha do split. Cinematicos (rect 0,0,1,1) e single-player ficam no-op. Default true.</summary>
         public static bool WorldIconViewportMask = true;
 
+        /// <summary>Se true, trava o crescimento de proximidade dos icones com world scaling (quest/trade): a formula vanilla size = base/dist*8 nao tem teto e o icone fica gigante colado no NPC; o chao em WorldIconMinScaleDist congela o tamanho mantendo projecao e fade na distancia real. Vale para P1 (postfix do TickMe) e P2. Default true.</summary>
+        public static bool WorldIconNearSizeCap = true;
+
+        /// <summary>Distancia minima (m) usada so no calculo do tamanho dos icones com world scaling. Ex.: base 92px -> em 5m o icone estaciona em ~147px em vez de crescer até 300px+ colado no NPC. Default 5.</summary>
+        public static float WorldIconMinScaleDist = 5f;
+
         /// <summary>Se true, o cursor do farm build trava no jogador que abriu o livro (opener) até sair; se false (padrão), o cursor segue o último ator (last-wins) e os inputs de ambos dirigem a sessão compartilhada.</summary>
         public static bool FarmAnchorLockedToOpener = false;
     }

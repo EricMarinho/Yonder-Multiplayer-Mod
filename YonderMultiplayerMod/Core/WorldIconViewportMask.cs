@@ -131,9 +131,12 @@ namespace YonderMultiplayerMod.Core
     /// P1's vanilla world icons (HUD iconPool) are positioned by UIElement_WorldIconElement.TickMe
     /// using the active camera (P1's viewCamera, whose .rect the mod sets to the top/side half).
     /// Postfix re-issues the sprite clipped to that camera's viewport so markers whose target is
-    /// outside P1's half (but within fade distance) no longer draw over P2's half. Runs after
-    /// vanilla's UpdateDrawRect in the same tick, so the clipped rect is the one materialized by
-    /// the sprite layers; next tick vanilla re-issues from scratch, so this is stateless/self-healing.
+    /// outside P1's half (but within fade distance) no longer draw over P2's half. Also applies
+    /// the near-size cap (CoopConfig.WorldIconNearSizeCap): vanilla world scaling grows icons as
+    /// base/dist*8 with no ceiling; oversized quads are shrunk toward their center before the
+    /// clip, keeping full UVs coherent. Runs after vanilla's UpdateDrawRect in the same tick, so
+    /// the final rect is the one materialized by the sprite layers; next tick vanilla re-issues
+    /// from scratch, so this is stateless/self-healing.
     /// </summary>
     [HarmonyPatch(typeof(UIElement_WorldIconElement), "TickMe")]
     internal static class Patch_UIElement_WorldIconElement_TickMe_ViewportMask
@@ -189,7 +192,39 @@ namespace YonderMultiplayerMod.Core
                 Camera cam = null;
                 try { cam = CameraController.instance.GetActiveCameraObject().camera; } catch { cam = null; }
                 if (ReferenceEquals(cam, null)) return;
-                WorldIconViewportMask.ApplyClipToSprite(spr, rect, tex, angle, cam);
+                // Near-size cap (parity with the P2 path): vanilla grows world-scaled icons
+                // as base/dist*8 with no ceiling, so they balloon when hugging the NPC.
+                // Shrink uniformly toward the center BEFORE the viewport clip below, so the
+                // clip still crops from full UVs. Base size comes from currentRect, whose
+                // width/height vanilla never touches (TickMe only moves centers).
+                Rect drawR = rect;
+                try
+                {
+                    if (CoopConfig.WorldIconNearSizeCap)
+                    {
+                        float minD = CoopConfig.WorldIconMinScaleDist;
+                        if (float.IsNaN(minD) || float.IsInfinity(minD) || minD < 1f) minD = 5f;
+                        Rect baseR = new Rect(0f, 0f, 0f, 0f);
+                        try { baseR = __instance.currentRect; } catch { baseR = new Rect(0f, 0f, 0f, 0f); }
+                        if (baseR.width > 4f && baseR.height > 4f && drawR.width > 4f && drawR.height > 4f)
+                        {
+                            float capW = baseR.width / minD * 8f;
+                            float capH = baseR.height / minD * 8f;
+                            if (capW > 8f && capH > 8f && (drawR.width > capW + 0.5f || drawR.height > capH + 0.5f))
+                            {
+                                float f = Mathf.Min(capW / drawR.width, capH / drawR.height);
+                                if (!float.IsNaN(f) && !float.IsInfinity(f) && f > 0.05f && f < 1f)
+                                {
+                                    Rect nr = new Rect(0f, 0f, drawR.width * f, drawR.height * f);
+                                    nr.center = drawR.center;
+                                    drawR = nr;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+                WorldIconViewportMask.ApplyClipToSprite(spr, drawR, tex, angle, cam);
             }
             catch { }
         }
