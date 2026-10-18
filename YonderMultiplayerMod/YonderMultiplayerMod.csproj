@@ -70,6 +70,7 @@
     <Compile Include="Core\P2PostMirror.cs" />
     <Compile Include="Core\GlobalUIRenderer.cs" />
     <Compile Include="Core\P2WorldIconManager.cs" />
+    <Compile Include="Core\WorldIconViewportMask.cs" />
     <Compile Include="Core\P2GainNotifyManager.cs" />
     <Compile Include="Core\P2MinimapManager.cs" />
     <Compile Include="Core\P2ToolHUDManager.cs" />

@@ -21,6 +21,14 @@ namespace YonderMultiplayerMod.Core
         private Dictionary<GameObject, Sprite> _worldMarkerSprites = new Dictionary<GameObject, Sprite>();
         private Dictionary<GameObject, UIMenu_InGameHUD.WorldIconType> _worldMarkerTypes = new Dictionary<GameObject, UIMenu_InGameHUD.WorldIconType>();
         private List<GameObject> _worldMarkerToRemove = new List<GameObject>();
+        // P2-side resolved markers: (GORef -> type) for P2-near icon sources, resolved
+        // from P2's own proximity. Supplements the vanilla usedIconPool mirror, whose
+        // membership is only created by P1-gated vanilla ticks (map near-active for P1).
+        // Without this, P2 sees no !/trade markers until P1 also walks into range.
+        private Dictionary<GameObject, UIMenu_InGameHUD.WorldIconType> _p2ResolvedMarkers = new Dictionary<GameObject, UIMenu_InGameHUD.WorldIconType>();
+        private int _p2MarkerScanCooldown = 0;
+        private const int P2MarkerScanIntervalFrames = 15;
+        private const float P2MarkerScanRadius = 40f;
         private FieldInfo _usedPoolField;
         // Per-player context tips - clones for P1 top (300) and P2 bottom (840) simultaneous
         private UIElement_InputPrompt _p1ContextTip;
@@ -630,6 +638,7 @@ namespace YonderMultiplayerMod.Core
                     }
                     _worldMarkerSprites.Clear();
                     _worldMarkerTypes.Clear();
+                    try { if (!ReferenceEquals(_p2ResolvedMarkers, null)) _p2ResolvedMarkers.Clear(); } catch { }
                     try { if (!ReferenceEquals(_smCenters, null)) _smCenters.Clear(); } catch { }
                 }
             }
@@ -871,41 +880,48 @@ namespace YonderMultiplayerMod.Core
         {
             try
             {
-                UIMenu_InGameHUD hud = null;
-                try { hud = GameController.instance.menuInGameHUD; } catch { hud = null; }
-                if (ReferenceEquals(hud, null)) return;
-                // reflect usedIconPool
+                // P2-side resolution, throttled: supplement the vanilla pool mirror (which
+                // is only populated by P1-gated vanilla ticks) with markers resolved from
+                // P2's own proximity, so P2 sees world icons even when P1 is nowhere near.
                 try
                 {
-                    if (ReferenceEquals(_usedPoolField, null))
+                    _p2MarkerScanCooldown--;
+                    if (_p2MarkerScanCooldown <= 0)
                     {
-                        _usedPoolField = typeof(UIMenu_InGameHUD).GetField("usedIconPool", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Public);
+                        _p2MarkerScanCooldown = P2MarkerScanIntervalFrames;
+                        try { RefreshP2ResolvedMarkers(); } catch { }
                     }
                 }
-                catch { _usedPoolField = null; }
-                if (ReferenceEquals(_usedPoolField, null)) return;
-                object usedObj = null;
-                try { usedObj = _usedPoolField.GetValue(hud); } catch { usedObj = null; }
-                if (ReferenceEquals(usedObj, null)) return;
-                System.Collections.IList usedList = usedObj as System.Collections.IList;
-                if (ReferenceEquals(usedList, null)) return;
+                catch { try { _p2MarkerScanCooldown = P2MarkerScanIntervalFrames; } catch { } }
+                // Union membership: vanilla pool entries first (authoritative on conflict),
+                // then P2-resolved entries for sources vanilla never ticked.
+                Dictionary<GameObject, UIMenu_InGameHUD.WorldIconType> merged = new Dictionary<GameObject, UIMenu_InGameHUD.WorldIconType>();
+                try { CollectVanillaMarkerTypes(merged); } catch { }
+                try
+                {
+                    if (!ReferenceEquals(_p2ResolvedMarkers, null))
+                    {
+                        foreach (KeyValuePair<GameObject, UIMenu_InGameHUD.WorldIconType> kv in _p2ResolvedMarkers)
+                        {
+                            try
+                            {
+                                if (ReferenceEquals(kv.Key, null) || kv.Key.Equals(null)) continue;
+                                if (merged.ContainsKey(kv.Key)) continue;
+                                if (!IsWorldMarkerType(kv.Value)) continue;
+                                merged[kv.Key] = kv.Value;
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
 
                 // mark all current GORefs for removal tracking
                 HashSet<GameObject> seen = new HashSet<GameObject>();
-                for (int i = 0; i < usedList.Count; i++)
+                foreach (KeyValuePair<GameObject, UIMenu_InGameHUD.WorldIconType> kv in merged)
                 {
-                    object wi = null;
-                    try { wi = usedList[i]; } catch { continue; }
-                    if (ReferenceEquals(wi, null)) continue;
                     GameObject goRef = null; UIMenu_InGameHUD.WorldIconType type = UIMenu_InGameHUD.WorldIconType.NONE;
-                    try
-                    {
-                        FieldInfo fGo = wi.GetType().GetField("GORef", BindingFlags.Public | BindingFlags.Instance);
-                        FieldInfo fType = wi.GetType().GetField("type", BindingFlags.Public | BindingFlags.Instance);
-                        if (!ReferenceEquals(fGo, null)) goRef = fGo.GetValue(wi) as GameObject;
-                        if (!ReferenceEquals(fType, null)) type = (UIMenu_InGameHUD.WorldIconType)fType.GetValue(wi);
-                    }
-                    catch { continue; }
+                    try { goRef = kv.Key; type = kv.Value; } catch { continue; }
                     if (ReferenceEquals(goRef, null) || goRef.Equals(null)) continue;
                     if (!IsWorldMarkerType(type)) continue;
                     seen.Add(goRef);
@@ -941,7 +957,7 @@ namespace YonderMultiplayerMod.Core
                     catch { }
                     try { UpdateSpriteOne(spr, type, goRef, Vector2.zero, p2cam, fadeDist, bWorldScaling); } catch { }
                 }
-                // remove stale markers no longer in usedPool
+                // remove stale markers no longer in either membership source
                 try
                 {
                     _worldMarkerToRemove.Clear();
@@ -964,6 +980,341 @@ namespace YonderMultiplayerMod.Core
                 catch { }
             }
             catch { }
+        }
+
+        private void CollectVanillaMarkerTypes(Dictionary<GameObject, UIMenu_InGameHUD.WorldIconType> outTypes)
+        {
+            try
+            {
+                if (ReferenceEquals(outTypes, null)) return;
+                UIMenu_InGameHUD hud = null;
+                try { hud = GameController.instance.menuInGameHUD; } catch { hud = null; }
+                if (ReferenceEquals(hud, null)) return;
+                // reflect usedIconPool
+                try
+                {
+                    if (ReferenceEquals(_usedPoolField, null))
+                    {
+                        _usedPoolField = typeof(UIMenu_InGameHUD).GetField("usedIconPool", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Public);
+                    }
+                }
+                catch { _usedPoolField = null; }
+                if (ReferenceEquals(_usedPoolField, null)) return;
+                object usedObj = null;
+                try { usedObj = _usedPoolField.GetValue(hud); } catch { usedObj = null; }
+                if (ReferenceEquals(usedObj, null)) return;
+                System.Collections.IList usedList = usedObj as System.Collections.IList;
+                if (ReferenceEquals(usedList, null)) return;
+
+                for (int i = 0; i < usedList.Count; i++)
+                {
+                    object wi = null;
+                    try { wi = usedList[i]; } catch { continue; }
+                    if (ReferenceEquals(wi, null)) continue;
+                    GameObject goRef = null; UIMenu_InGameHUD.WorldIconType type = UIMenu_InGameHUD.WorldIconType.NONE;
+                    try
+                    {
+                        FieldInfo fGo = wi.GetType().GetField("GORef", BindingFlags.Public | BindingFlags.Instance);
+                        FieldInfo fType = wi.GetType().GetField("type", BindingFlags.Public | BindingFlags.Instance);
+                        if (!ReferenceEquals(fGo, null)) goRef = fGo.GetValue(wi) as GameObject;
+                        if (!ReferenceEquals(fType, null)) type = (UIMenu_InGameHUD.WorldIconType)fType.GetValue(wi);
+                    }
+                    catch { continue; }
+                    if (ReferenceEquals(goRef, null) || goRef.Equals(null)) continue;
+                    if (!IsWorldMarkerType(type)) continue;
+                    try { outTypes[goRef] = type; } catch { }
+                }
+            }
+            catch { }
+        }
+
+        private void RefreshP2ResolvedMarkers()
+        {
+            try
+            {
+                if (ReferenceEquals(_p2ResolvedMarkers, null)) _p2ResolvedMarkers = new Dictionary<GameObject, UIMenu_InGameHUD.WorldIconType>();
+                _p2ResolvedMarkers.Clear();
+                PlayerController p2 = null;
+                try { p2 = PlayerRegistry.P2; } catch { p2 = null; }
+                if (ReferenceEquals(p2, null)) return;
+                Vector3 p2pos = Vector3.zero;
+                bool havePos = false;
+                try { p2pos = p2.GetPos(); havePos = true; } catch { havePos = false; }
+                if (!havePos) try { p2pos = p2.transform.position; havePos = true; } catch { havePos = false; }
+                if (!havePos) return;
+                if (float.IsNaN(p2pos.x) || float.IsNaN(p2pos.y) || float.IsNaN(p2pos.z) || float.IsInfinity(p2pos.x) || float.IsInfinity(p2pos.y) || float.IsInfinity(p2pos.z)) return;
+                float rSq = P2MarkerScanRadius * P2MarkerScanRadius;
+                // NPCs (covers traders / upcyclers / sailors / clue givers via inheritance)
+                try
+                {
+                    NPCController[] npcs = UnityEngine.Object.FindObjectsOfType(typeof(NPCController)) as NPCController[];
+                    if (!ReferenceEquals(npcs, null))
+                    {
+                        for (int i = 0; i < npcs.Length; i++)
+                        {
+                            NPCController npc = null;
+                            try { npc = npcs[i]; } catch { continue; }
+                            if (ReferenceEquals(npc, null)) continue;
+                            Vector3 np = Vector3.zero;
+                            try { np = npc.GetPos(); } catch { try { np = npc.transform.position; } catch { continue; } }
+                            if (float.IsNaN(np.x) || float.IsNaN(np.y) || float.IsNaN(np.z)) continue;
+                            try { if ((np - p2pos).sqrMagnitude > rSq) continue; } catch { continue; }
+                            UIMenu_InGameHUD.WorldIconType t = UIMenu_InGameHUD.WorldIconType.NONE;
+                            try { t = ResolveNPCMarkerForP2(npc); } catch { t = UIMenu_InGameHUD.WorldIconType.NONE; }
+                            if (!IsWorldMarkerType(t)) continue;
+                            GameObject goRef = null;
+                            try { goRef = npc.IconGOReference; } catch { goRef = null; }
+                            if (ReferenceEquals(goRef, null) || goRef.Equals(null)) continue;
+                            try { _p2ResolvedMarkers[goRef] = t; } catch { }
+                        }
+                    }
+                }
+                catch { }
+                // quest boards
+                try
+                {
+                    OBJ_QuestBoard[] boards = UnityEngine.Object.FindObjectsOfType(typeof(OBJ_QuestBoard)) as OBJ_QuestBoard[];
+                    if (!ReferenceEquals(boards, null))
+                    {
+                        for (int i = 0; i < boards.Length; i++)
+                        {
+                            OBJ_QuestBoard board = null;
+                            try { board = boards[i]; } catch { continue; }
+                            if (ReferenceEquals(board, null)) continue;
+                            Vector3 bp = Vector3.zero;
+                            try { bp = board.transform.position; } catch { continue; }
+                            if (float.IsNaN(bp.x) || float.IsNaN(bp.y) || float.IsNaN(bp.z)) continue;
+                            try { if ((bp - p2pos).sqrMagnitude > rSq) continue; } catch { continue; }
+                            UIMenu_InGameHUD.WorldIconType t = UIMenu_InGameHUD.WorldIconType.NONE;
+                            try { t = ResolveQuestBoardMarkerForP2(board); } catch { t = UIMenu_InGameHUD.WorldIconType.NONE; }
+                            if (!IsWorldMarkerType(t)) continue;
+                            GameObject goRef = null;
+                            try { goRef = board.iconGOReference; } catch { goRef = null; }
+                            if (ReferenceEquals(goRef, null) || goRef.Equals(null)) continue;
+                            try { _p2ResolvedMarkers[goRef] = t; } catch { }
+                        }
+                    }
+                }
+                catch { }
+                // farm bins
+                try
+                {
+                    OBJ_FarmBin[] bins = UnityEngine.Object.FindObjectsOfType(typeof(OBJ_FarmBin)) as OBJ_FarmBin[];
+                    if (!ReferenceEquals(bins, null))
+                    {
+                        for (int i = 0; i < bins.Length; i++)
+                        {
+                            OBJ_FarmBin bin = null;
+                            try { bin = bins[i]; } catch { continue; }
+                            if (ReferenceEquals(bin, null)) continue;
+                            Vector3 bp = Vector3.zero;
+                            try { bp = bin.transform.position; } catch { continue; }
+                            if (float.IsNaN(bp.x) || float.IsNaN(bp.y) || float.IsNaN(bp.z)) continue;
+                            try { if ((bp - p2pos).sqrMagnitude > rSq) continue; } catch { continue; }
+                            UIMenu_InGameHUD.WorldIconType t = UIMenu_InGameHUD.WorldIconType.NONE;
+                            try { t = ResolveFarmBinMarkerForP2(bin); } catch { t = UIMenu_InGameHUD.WorldIconType.NONE; }
+                            if (!IsWorldMarkerType(t)) continue;
+                            GameObject goRef = null;
+                            try { goRef = bin.iconGOReference; } catch { goRef = null; }
+                            if (ReferenceEquals(goRef, null) || goRef.Equals(null)) continue;
+                            try { _p2ResolvedMarkers[goRef] = t; } catch { }
+                        }
+                    }
+                }
+                catch { }
+            }
+            catch { }
+        }
+
+        // Display-only mirrors of each source class's CheckIconDisplay type logic.
+        // They never touch the vanilla pool or AI state (no bWantsToInteractWithPlayer),
+        // so resolving here has no effect on P1's HUD or NPC behaviour.
+        private UIMenu_InGameHUD.WorldIconType ResolveNPCMarkerForP2(NPCController npc)
+        {
+            try
+            {
+                if (ReferenceEquals(npc, null)) return UIMenu_InGameHUD.WorldIconType.NONE;
+                try
+                {
+                    NPCTraderController trader = npc as NPCTraderController;
+                    if (!ReferenceEquals(trader, null))
+                    {
+                        try { if (trader.IsActorActive()) return UIMenu_InGameHUD.WorldIconType.TRADEOFFER; } catch { }
+                        return UIMenu_InGameHUD.WorldIconType.NONE;
+                    }
+                }
+                catch { }
+                try
+                {
+                    NPCUpcyclerController up = npc as NPCUpcyclerController;
+                    if (!ReferenceEquals(up, null))
+                    {
+                        try { if (up.IsActorActive()) return UIMenu_InGameHUD.WorldIconType.UPCYCLEOFFER; } catch { }
+                        return UIMenu_InGameHUD.WorldIconType.NONE;
+                    }
+                }
+                catch { }
+                try
+                {
+                    NPCSailor sailor = npc as NPCSailor;
+                    if (!ReferenceEquals(sailor, null))
+                    {
+                        try
+                        {
+                            bool flag = false;
+                            try { flag = PlayerController.instance.HasActiveQuestType(QuestType.FIND_THE_MISSING_CREW); } catch { flag = false; }
+                            if (sailor.sailorType != NPCSailor.SailorType.CAPTAIN_PULLIN && flag)
+                            {
+                                try { if (sailor.bFound) return UIMenu_InGameHUD.WorldIconType.NONE; } catch { }
+                                return UIMenu_InGameHUD.WorldIconType.QUESTOFFER;
+                            }
+                        }
+                        catch { }
+                        // otherwise fall through to base NPC logic, like vanilla
+                    }
+                }
+                catch { }
+                try
+                {
+                    NPCClueGiver clue = npc as NPCClueGiver;
+                    if (!ReferenceEquals(clue, null))
+                    {
+                        try { ApplyClueGiverOverrideForP2(clue); } catch { }
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (npc.bNoInteract) return UIMenu_InGameHUD.WorldIconType.NONE;
+                    try { if (!npc.IsActorActive()) return UIMenu_InGameHUD.WorldIconType.NONE; } catch { return UIMenu_InGameHUD.WorldIconType.NONE; }
+                    if (npc.bOverrideIconType) return npc.overrideIconType;
+                    QuestInterface qi = null; DialogueInterface di = null;
+                    try { qi = npc.questInterface; } catch { qi = null; }
+                    try { di = npc.dialogueInterface; } catch { di = null; }
+                    if (ReferenceEquals(qi, null)) return UIMenu_InGameHUD.WorldIconType.NONE;
+                    UIMenu_InGameHUD.WorldIconType t = UIMenu_InGameHUD.WorldIconType.NONE;
+                    try { t = qi.CheckForQuestCompletionIcon(di); } catch { t = UIMenu_InGameHUD.WorldIconType.NONE; }
+                    if (t != UIMenu_InGameHUD.WorldIconType.NONE) return t;
+                    bool offer = false;
+                    try { offer = QuestsCollection.instance.HasNewQuestToServe(qi); } catch { offer = false; }
+                    if (!offer) try { offer = HasOpenQuestAtTaskStartForP2(qi.questComplete); } catch { offer = false; }
+                    if (!offer) try { offer = HasOpenQuestAtTaskStartForP2(qi.questGive); } catch { offer = false; }
+                    if (offer) return UIMenu_InGameHUD.WorldIconType.QUESTOFFER;
+                    return UIMenu_InGameHUD.WorldIconType.NONE;
+                }
+                catch { return UIMenu_InGameHUD.WorldIconType.NONE; }
+            }
+            catch { return UIMenu_InGameHUD.WorldIconType.NONE; }
+        }
+
+        private void ApplyClueGiverOverrideForP2(NPCClueGiver clue)
+        {
+            try
+            {
+                if (ReferenceEquals(clue, null)) return;
+                LostLamgingtonClueGiver component = null;
+                try { component = clue.gameObject.GetComponent<LostLamgingtonClueGiver>(); } catch { component = null; }
+                if (ReferenceEquals(component, null)) return;
+                Quest questByID = null;
+                try { questByID = QuestsCollection.instance.GetQuestByID(QuestType.LAURENS_LOST_LAMINGTONS); } catch { questByID = null; }
+                if (ReferenceEquals(questByID, null)) return;
+                bool flag = false;
+                try { flag = PlayerController.instance.HasActiveQuestType(questByID.Type); } catch { flag = false; }
+                if (flag)
+                {
+                    bool exempt = false;
+                    try
+                    {
+                        exempt = component.clueGiverType == LostLamgingtonClueGiverType.AMIBLE
+                            || component.clueGiverType == LostLamgingtonClueGiverType.BAX
+                            || component.clueGiverType == LostLamgingtonClueGiverType.IMOLKIN
+                            || GlobalFlagsController.instance.IsFlagTrue(component.clueGiverType.ToString() + "_CLUES");
+                    }
+                    catch { exempt = true; }
+                    if (!exempt)
+                    {
+                        clue.bOverrideIconType = true;
+                        clue.overrideIconType = UIMenu_InGameHUD.WorldIconType.QUESTOFFER;
+                    }
+                    else
+                    {
+                        clue.bOverrideIconType = true;
+                        clue.overrideIconType = UIMenu_InGameHUD.WorldIconType.NONE;
+                    }
+                }
+                else
+                {
+                    clue.bOverrideIconType = false;
+                }
+            }
+            catch { }
+        }
+
+        private bool HasOpenQuestAtTaskStartForP2(List<QuestType> quests)
+        {
+            try
+            {
+                if (ReferenceEquals(quests, null)) return false;
+                for (int i = 0; i < quests.Count; i++)
+                {
+                    Quest questByID = null;
+                    try { questByID = QuestsCollection.instance.GetQuestByID(quests[i]); } catch { questByID = null; }
+                    if (!ReferenceEquals(questByID, null))
+                    {
+                        bool open = false;
+                        try { open = questByID.IsOpenAtStart(); } catch { open = false; }
+                        if (open) return true;
+                    }
+                }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        private UIMenu_InGameHUD.WorldIconType ResolveQuestBoardMarkerForP2(OBJ_QuestBoard board)
+        {
+            try
+            {
+                if (ReferenceEquals(board, null)) return UIMenu_InGameHUD.WorldIconType.NONE;
+                try { if (!board.bShowIcons) return UIMenu_InGameHUD.WorldIconType.NONE; } catch { return UIMenu_InGameHUD.WorldIconType.NONE; }
+                QuestInterface qi = null; DialogueInterface di = null;
+                try { qi = board.questInterface; } catch { qi = null; }
+                try { di = board.dialogueInterface; } catch { di = null; }
+                if (ReferenceEquals(qi, null) || ReferenceEquals(di, null)) return UIMenu_InGameHUD.WorldIconType.NONE;
+                bool done = false;
+                try { done = qi.CheckForQuestCompletion(di, true); } catch { done = false; }
+                if (done) return UIMenu_InGameHUD.WorldIconType.QUESTCOMPLETE;
+                bool offer = false;
+                try { offer = QuestsCollection.instance.CheckForQuestOffer(qi, di, true); } catch { offer = false; }
+                if (offer) return UIMenu_InGameHUD.WorldIconType.QUESTOFFER;
+                return UIMenu_InGameHUD.WorldIconType.NONE;
+            }
+            catch { return UIMenu_InGameHUD.WorldIconType.NONE; }
+        }
+
+        private UIMenu_InGameHUD.WorldIconType ResolveFarmBinMarkerForP2(OBJ_FarmBin bin)
+        {
+            try
+            {
+                if (ReferenceEquals(bin, null)) return UIMenu_InGameHUD.WorldIconType.NONE;
+                OBJ_OwnedBuilding pb = null;
+                try { pb = bin.parentBuilding; } catch { pb = null; }
+                if (ReferenceEquals(pb, null)) return UIMenu_InGameHUD.WorldIconType.NONE;
+                // mirror vanilla Tick: refresh before reading, so the offer state is current
+                try { if (!ReferenceEquals(pb.ownedBuildingInterface, null)) pb.ownedBuildingInterface.RefreshInventory(); } catch { }
+                bool has = false;
+                try
+                {
+                    has = !ReferenceEquals(pb.ownedBuildingInterface, null)
+                        && !ReferenceEquals(pb.ownedBuildingInterface.recieveInventory, null)
+                        && pb.IsActorActive()
+                        && pb.ownedBuildingInterface.recieveInventory.GetNonEmptySlotCount(-1) > 0;
+                }
+                catch { has = false; }
+                if (has) return UIMenu_InGameHUD.WorldIconType.TRADEOFFER;
+                return UIMenu_InGameHUD.WorldIconType.NONE;
+            }
+            catch { return UIMenu_InGameHUD.WorldIconType.NONE; }
         }
 
         private void UpdateSpriteOne(Sprite spr, UIMenu_InGameHUD.WorldIconType type, GameObject goRef, Vector2 screenOffset, Camera p2cam, float fadeDist, bool bWorldScaling)
@@ -1022,8 +1373,19 @@ namespace YonderMultiplayerMod.Core
                     Rect r = new Rect(0f, 0f, curW, curH);
                     r.center = vector2;
                     if (float.IsNaN(r.x) || float.IsNaN(r.y) || float.IsInfinity(r.x) || float.IsInfinity(r.y) || r.width < 4f || r.height < 4f || r.width > 500f) return;
-                    // Sprite.UpdateDrawRect handles Hidden check internally, but we already ensured Show
-                    spr.UpdateDrawRect(r);
+                    // Mask to THIS sprite's projecting camera viewport (pixelRect): P2 icons whose
+                    // target is off p2cam but within fade distance must not draw over P1's half
+                    // (same class of leak as P1's vanilla icons over P2's half). Full tex is passed
+                    // every frame so UVs self-heal after a clipped frame.
+                    if (CoopConfig.WorldIconViewportMask)
+                    {
+                        WorldIconViewportMask.ApplyClipToSprite(spr, r, GetTexForType(type), 0f, p2cam);
+                    }
+                    else
+                    {
+                        // Sprite.UpdateDrawRect handles Hidden check internally, but we already ensured Show
+                        spr.UpdateDrawRect(r);
+                    }
                     // y adjust for world scaling like vanilla yMax - height
                     if (bWorldScaling)
                     {

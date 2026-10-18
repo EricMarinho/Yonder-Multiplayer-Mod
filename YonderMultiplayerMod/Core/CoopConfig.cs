@@ -112,6 +112,9 @@ namespace YonderMultiplayerMod.Core
         /// <summary>Se true, minimapa duplicado por player (P1 centrado no P1, P2 centrado no P2). Default true — corrige marker do P2 sumindo longe do P1.</summary>
         public static bool DualMinimap = true;
 
+        /// <summary>Se true, icones de mundo (marcadores !/trade, prompts de interacao) sao recortados no viewport (pixelRect) da camera que os projeta — P1 nao vaza icone no lado do P2 e vice-versa; o marker desliza sob a linha do split. Cinematicos (rect 0,0,1,1) e single-player ficam no-op. Default true.</summary>
+        public static bool WorldIconViewportMask = true;
+
         /// <summary>Se true, o cursor do farm build trava no jogador que abriu o livro (opener) até sair; se false (padrão), o cursor segue o último ator (last-wins) e os inputs de ambos dirigem a sessão compartilhada.</summary>
         public static bool FarmAnchorLockedToOpener = false;
     }
