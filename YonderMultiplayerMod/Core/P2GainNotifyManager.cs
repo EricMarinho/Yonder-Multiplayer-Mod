@@ -31,8 +31,6 @@ namespace YonderMultiplayerMod.Core
             public float life;
             public bool active;
             public bool blindLogged;
-            public Vector2 smC;
-            public bool smInit;
         }
 
         private class QueuedGain
@@ -48,11 +46,6 @@ namespace YonderMultiplayerMod.Core
         private const float NotifySpawnTime = 2.857143f;
         private const float GainSizeDim = 32f;
         private const float GainSizeTextDim = 24f;
-        // Screen-space smoothing for the tracked center: kills anchor bob
-        // (head-bone idle sway) and sub-frame judder without gameplay lag.
-        // Snap threshold avoids streaking on teleports/respawns.
-        private const float SmoothRate = 15f;
-        private const float SnapDistSqr = 160000f;
 
         private GainSlot[] _pool;
         private List<GainSlot> _available;
@@ -482,7 +475,7 @@ namespace YonderMultiplayerMod.Core
                 string s = "";
                 try { s = IngredientsCollection.instance.GetFriendlyIngredientIcon(q.itemType) + " +" + q.numGained.ToString(); } catch { try { s = " +" + q.numGained.ToString(); } catch { s = "+1"; } }
                 try { sl.textRef.UpdateString(s); } catch { }
-                try { sl.itemType = q.itemType; sl.numGained = q.numGained; sl.anchor = q.anchor; sl.fallbackPos = q.fallbackPos; sl.life = 0f; sl.active = true; sl.blindLogged = false; sl.smInit = false; } catch { }
+                try { sl.itemType = q.itemType; sl.numGained = q.numGained; sl.anchor = q.anchor; sl.fallbackPos = q.fallbackPos; sl.life = 0f; sl.active = true; sl.blindLogged = false; } catch { }
                 try { sl.textRef.SetGOParent(null); } catch { }
                 try { sl.textRef.TransitionIn(); } catch { }
                 try { _used.Add(sl); } catch { }
@@ -542,29 +535,6 @@ namespace YonderMultiplayerMod.Core
                 Vector2 c = Vector2.zero;
                 try { c = new Vector2(ui.x, (float)Screen.height - ui.y - curH / 2f); } catch { return; }
                 if (float.IsNaN(c.x) || float.IsNaN(c.y) || float.IsInfinity(c.x) || float.IsInfinity(c.y)) return;
-                // Screen-space smoothing: snap on first sight or large jumps
-                // (teleport/respawn), otherwise damp anchor bob + sub-frame judder.
-                try
-                {
-                    if (!sl.smInit) { sl.smC = c; sl.smInit = true; }
-                    else
-                    {
-                        Vector2 dd = c - sl.smC;
-                        if (dd.sqrMagnitude > SnapDistSqr) sl.smC = c;
-                        else
-                        {
-                            float sdt = 0f;
-                            try { sdt = AppDelta(); } catch { sdt = 0.016f; }
-                            if (float.IsNaN(sdt) || float.IsInfinity(sdt) || sdt < 0f) sdt = 0.016f;
-                            if (sdt > 0.1f) sdt = 0.1f;
-                            float t = 1f - Mathf.Exp(-sdt * SmoothRate);
-                            if (float.IsNaN(t) || float.IsInfinity(t) || t <= 0f || t > 1f) t = 1f;
-                            sl.smC = sl.smC + dd * t;
-                        }
-                    }
-                    c = sl.smC;
-                }
-                catch { }
                 // Move CENTERS only, exactly like vanilla UIElement_TextBox.TickMe.
                 // Sizes must stay as initialized (start 0x0 -> target 32px) so the
                 // SQUISHY transition animates the pop-in. UpdateRectBasis here

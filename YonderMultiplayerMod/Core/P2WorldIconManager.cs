@@ -54,11 +54,6 @@ namespace YonderMultiplayerMod.Core
         private Rect _p2TipRect15;
         private Rect _p2TipRect16;
         private bool _tipRectsInit = false;
-        // Screen-space smoothing for world-projected P2 sprites: same anchor-bob
-        // + desync judder as the gain popup. Keyed by sprite; dropped with it.
-        private const float IconSmoothRate = 15f;
-        private const float IconSnapDistSqr = 160000f;
-        private Dictionary<Sprite, Vector2> _smCenters;
 
         private void GetExpectedContextTipRects(bool isP1, out Rect rect15, out Rect rect16)
         {
@@ -639,7 +634,6 @@ namespace YonderMultiplayerMod.Core
                     _worldMarkerSprites.Clear();
                     _worldMarkerTypes.Clear();
                     try { if (!ReferenceEquals(_p2ResolvedMarkers, null)) _p2ResolvedMarkers.Clear(); } catch { }
-                    try { if (!ReferenceEquals(_smCenters, null)) _smCenters.Clear(); } catch { }
                 }
             }
             catch { }
@@ -825,57 +819,6 @@ namespace YonderMultiplayerMod.Core
             catch { }
         }
 
-        private Vector2 SmoothIconCenter(Sprite key, Vector2 target)
-        {
-            try
-            {
-                if (ReferenceEquals(key, null)) return target;
-                if (ReferenceEquals(_smCenters, null)) _smCenters = new Dictionary<Sprite, Vector2>();
-                try { if (_smCenters.Count > 96) _smCenters.Clear(); } catch { }
-                Vector2 last = target;
-                bool has = false;
-                try { has = _smCenters.TryGetValue(key, out last); } catch { has = false; }
-                bool snap = false;
-                try
-                {
-                    if (!has) snap = true;
-                    else if (key.Hidden) snap = true;
-                    else
-                    {
-                        Vector2 dd = target - last;
-                        if (dd.sqrMagnitude > IconSnapDistSqr) snap = true;
-                    }
-                }
-                catch { snap = true; }
-                if (snap)
-                {
-                    try { _smCenters[key] = target; } catch { }
-                    return target;
-                }
-                float dt = 0.016f;
-                try
-                {
-                    if (!ReferenceEquals(TimeController.instance, null)) dt = TimeController.instance.GetAppTimeDelta();
-                    else dt = Time.deltaTime;
-                }
-                catch { dt = 0.016f; }
-                if (float.IsNaN(dt) || float.IsInfinity(dt) || dt < 0f) dt = 0.016f;
-                if (dt > 0.1f) dt = 0.1f;
-                float t = 1f;
-                try { t = 1f - Mathf.Exp(-dt * IconSmoothRate); } catch { t = 1f; }
-                if (float.IsNaN(t) || float.IsInfinity(t) || t <= 0f || t > 1f) t = 1f;
-                Vector2 sm = last + (target - last) * t;
-                if (float.IsNaN(sm.x) || float.IsNaN(sm.y) || float.IsInfinity(sm.x) || float.IsInfinity(sm.y))
-                {
-                    try { _smCenters[key] = target; } catch { }
-                    return target;
-                }
-                try { _smCenters[key] = sm; } catch { }
-                return sm;
-            }
-            catch { return target; }
-        }
-
         private void UpdateWorldMarkers(Camera p2cam)
         {
             try
@@ -974,7 +917,6 @@ namespace YonderMultiplayerMod.Core
                         try { if (!ReferenceEquals(s, null)) s.RemoveSprite(); } catch { }
                         try { _worldMarkerSprites.Remove(k); } catch { }
                         try { _worldMarkerTypes.Remove(k); } catch { }
-                        try { if (!ReferenceEquals(_smCenters, null)) _smCenters.Remove(s); } catch { }
                     }
                 }
                 catch { }
@@ -1348,9 +1290,6 @@ namespace YonderMultiplayerMod.Core
                 Vector2 vector2 = Vector2.zero;
                 try { vector2 = new Vector2(ui.x, (float)Screen.height - ui.y - curH / 2f) + screenOffset; } catch { vector2 = Vector2.zero; }
                 if (float.IsNaN(vector2.x) || float.IsNaN(vector2.y) || float.IsInfinity(vector2.x) || float.IsInfinity(vector2.y)) { try { if (!spr.Hidden) spr.Hide(); } catch { } return; }
-                // Damp anchor bob + sub-frame judder in screen space; snap on
-                // first sight / re-show / teleports (see SmoothIconCenter).
-                try { vector2 = SmoothIconCenter(spr, vector2); } catch { }
                 // fade for markers
                 Color col = Color.white;
                 if (fadeDist > 0f)
