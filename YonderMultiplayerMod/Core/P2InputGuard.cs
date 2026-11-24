@@ -46,6 +46,192 @@ namespace YonderMultiplayerMod.Core
             catch { return false; }
         }
 
+        // Isolamento total P1-only da camera (fix vazamento P2->P1 quando ambos mexem).
+        // Vanilla: PollInput_CameraRotateX = (PollWeight(CAMERA_ROTATEX) + mouse) * Flip * Speed,
+        // onde PollWeight = clamp(KB[0,1] + padInControl[2] + RewiredPlayer0-agregado). Tanto o
+        // InControl[2] (ActiveDevice) quanto o Rewired player0 agregam os dois pads, por isso o
+        // filtro anterior (so zerar quando P2 sozinho) vazava no simultaneo. Aqui recomputamos
+        // sem nunca rodar o vanilla: KB ([0],[1] preserva rebinds, pula [2]=pad) + stick P1
+        // isolado via PadRouter + mesmo termo de mouse do vanilla. net35 safe.
+        internal static float P1StickX()
+        {
+            try
+            {
+                float v = float.NaN;
+                try { v = PadRouter.GetP1Axis(2); } catch { v = float.NaN; }
+                if (float.IsNaN(v)) return 0f;
+                return v;
+            }
+            catch { return 0f; }
+        }
+
+        internal static float P1StickY()
+        {
+            try
+            {
+                float v = float.NaN;
+                try { v = PadRouter.GetP1Axis(3); } catch { v = float.NaN; }
+                if (float.IsNaN(v)) return 0f;
+                return v;
+            }
+            catch { return 0f; }
+        }
+
+        internal static float P1KeyboardCamX(InputController ic)
+        {
+            try
+            {
+                if (ReferenceEquals(ic, null)) return 0f;
+                object paObj = null;
+                try { paObj = ic.playerActions; } catch { paObj = null; }
+                InControlPlayerActions pa = paObj as InControlPlayerActions;
+                if (ReferenceEquals(pa, null)) return 0f;
+                float sum = 0f;
+                try
+                {
+                    // [0],[1] = teclado (J/L); pula [2] = RightStick (ActiveDevice agrega P2).
+                    if (!ReferenceEquals(pa.CameraLeft, null))
+                    {
+                        if (pa.CameraLeft.Length > 0 && !ReferenceEquals(pa.CameraLeft[0], null)) { try { sum += pa.CameraLeft[0].PollWeight(); } catch { } }
+                        if (pa.CameraLeft.Length > 1 && !ReferenceEquals(pa.CameraLeft[1], null)) { try { sum += pa.CameraLeft[1].PollWeight(); } catch { } }
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (!ReferenceEquals(pa.CameraRight, null))
+                    {
+                        if (pa.CameraRight.Length > 0 && !ReferenceEquals(pa.CameraRight[0], null)) { try { sum += pa.CameraRight[0].PollWeight(); } catch { } }
+                        if (pa.CameraRight.Length > 1 && !ReferenceEquals(pa.CameraRight[1], null)) { try { sum += pa.CameraRight[1].PollWeight(); } catch { } }
+                    }
+                }
+                catch { }
+                return sum;
+            }
+            catch { return 0f; }
+        }
+
+        internal static float P1KeyboardCamY(InputController ic)
+        {
+            try
+            {
+                if (ReferenceEquals(ic, null)) return 0f;
+                object paObj = null;
+                try { paObj = ic.playerActions; } catch { paObj = null; }
+                InControlPlayerActions pa = paObj as InControlPlayerActions;
+                if (ReferenceEquals(pa, null)) return 0f;
+                float sum = 0f;
+                try
+                {
+                    if (!ReferenceEquals(pa.CameraUp, null))
+                    {
+                        if (pa.CameraUp.Length > 0 && !ReferenceEquals(pa.CameraUp[0], null)) { try { sum += pa.CameraUp[0].PollWeight(); } catch { } }
+                        if (pa.CameraUp.Length > 1 && !ReferenceEquals(pa.CameraUp[1], null)) { try { sum += pa.CameraUp[1].PollWeight(); } catch { } }
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (!ReferenceEquals(pa.CameraDown, null))
+                    {
+                        if (pa.CameraDown.Length > 0 && !ReferenceEquals(pa.CameraDown[0], null)) { try { sum += pa.CameraDown[0].PollWeight(); } catch { } }
+                        if (pa.CameraDown.Length > 1 && !ReferenceEquals(pa.CameraDown[1], null)) { try { sum += pa.CameraDown[1].PollWeight(); } catch { } }
+                    }
+                }
+                catch { }
+                return sum;
+            }
+            catch { return 0f; }
+        }
+
+        private static System.Reflection.FieldInfo _fMouseCamXMod = null;
+        private static System.Reflection.FieldInfo _fMouseCamYMod = null;
+        private static System.Reflection.FieldInfo _fMouseCamClamp = null;
+        private static bool _mouseFieldsResolved = false;
+
+        internal static float P1OnlyCameraRotateX(InputController ic)
+        {
+            try
+            {
+                if (ReferenceEquals(ic, null)) return 0f;
+                float kb = 0f;
+                try { kb = P1KeyboardCamX(ic); } catch { kb = 0f; }
+                float stick = 0f;
+                try { stick = P1StickX(); } catch { stick = 0f; }
+                float weight = 0f;
+                try { weight = Mathf.Clamp(kb + stick, -1f, 1f); } catch { weight = 0f; }
+                float mouse = 0f;
+                try
+                {
+                    Vector2 mw = ic.GetMouseWeight();
+                    float mod = 0.125f;
+                    float clampR = 4f;
+                    try
+                    {
+                        if (!_mouseFieldsResolved)
+                        {
+                            try { _fMouseCamXMod = typeof(InputController).GetField("mouseCameraX_Mod", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance); } catch { _fMouseCamXMod = null; }
+                            try { _fMouseCamClamp = typeof(InputController).GetField("mouseCamera_ClampRange", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance); } catch { _fMouseCamClamp = null; }
+                            _mouseFieldsResolved = true;
+                        }
+                        if (!ReferenceEquals(_fMouseCamXMod, null)) { object o = _fMouseCamXMod.GetValue(ic); if (o is float) mod = (float)o; }
+                        if (!ReferenceEquals(_fMouseCamClamp, null)) { object o = _fMouseCamClamp.GetValue(ic); if (o is float) clampR = (float)o; }
+                    }
+                    catch { }
+                    try { mouse = Mathf.Clamp(mw.x * mod, -clampR, clampR); } catch { mouse = 0f; }
+                }
+                catch { mouse = 0f; }
+                float flip = 1f;
+                try { flip = ic.GetFlipXAxisWeight(); } catch { flip = 1f; }
+                float speed = 1.5f;
+                try { speed = ic.GetCameraSpeed(); } catch { speed = 1.5f; }
+                return (weight + mouse) * flip * speed;
+            }
+            catch { return 0f; }
+        }
+
+        internal static float P1OnlyCameraRotateY(InputController ic)
+        {
+            try
+            {
+                if (ReferenceEquals(ic, null)) return 0f;
+                float kb = 0f;
+                try { kb = P1KeyboardCamY(ic); } catch { kb = 0f; }
+                float stick = 0f;
+                try { stick = P1StickY(); } catch { stick = 0f; }
+                float weight = 0f;
+                try { weight = Mathf.Clamp(kb + stick, -1f, 1f); } catch { weight = 0f; }
+                float mouse = 0f;
+                try
+                {
+                    Vector2 mw = ic.GetMouseWeight();
+                    float mod = 0.25f;
+                    float clampR = 4f;
+                    try
+                    {
+                        if (!_mouseFieldsResolved)
+                        {
+                            try { _fMouseCamXMod = typeof(InputController).GetField("mouseCameraX_Mod", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance); } catch { _fMouseCamXMod = null; }
+                            try { _fMouseCamClamp = typeof(InputController).GetField("mouseCamera_ClampRange", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance); } catch { _fMouseCamClamp = null; }
+                            _mouseFieldsResolved = true;
+                        }
+                        try { if (ReferenceEquals(_fMouseCamYMod, null)) _fMouseCamYMod = typeof(InputController).GetField("mouseCameraY_Mod", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance); } catch { _fMouseCamYMod = null; }
+                        if (!ReferenceEquals(_fMouseCamYMod, null)) { object o = _fMouseCamYMod.GetValue(ic); if (o is float) mod = (float)o; }
+                        if (!ReferenceEquals(_fMouseCamClamp, null)) { object o = _fMouseCamClamp.GetValue(ic); if (o is float) clampR = (float)o; }
+                    }
+                    catch { }
+                    try { mouse = Mathf.Clamp(mw.y * mod, -clampR, clampR); } catch { mouse = 0f; }
+                }
+                catch { mouse = 0f; }
+                float flip = 1f;
+                try { flip = ic.GetFlipYAxisWeight(); } catch { flip = 1f; }
+                float speed = 1.5f;
+                try { speed = ic.GetCameraSpeed(); } catch { speed = 1.5f; }
+                return (weight + mouse) * flip * speed;
+            }
+            catch { return 0f; }
+        }
+
         public static void EnsurePatched()
         {
             try
@@ -898,25 +1084,15 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(__instance, null)) return true;
                 bool active = false;
                 try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
-                if (!active) { try { P2InputGuard._camXBlocked = false; } catch { } return true; }
-                // Unbound: mapping unknown — never gate P1 (previous hardcoded
-                // idx fallback could zero P1 on P2 drift).
-                bool bound = false;
-                try { bound = PadRouter.IsBound; } catch { bound = false; }
-                if (!bound) { try { P2InputGuard._camXBlocked = false; } catch { } return true; }
-                // block P2 right stick from rotating P1 camera: if PadRouter bound, recompute P1-only stick X
-                float p1x = float.NaN;
-                float p2x = float.NaN;
-                try { p1x = PadRouter.GetP1Axis(2); } catch { p1x = float.NaN; }
-                try { p2x = PadRouter.GetP2Axis(2); } catch { p2x = float.NaN; }
-                bool block = false;
-                try { block = P2InputGuard.ShouldBlockP2CamLeak(p1x, p2x, ref P2InputGuard._camXBlocked); } catch { block = false; }
-                if (block)
-                {
-                    __result = 0f;
-                    return false;
-                }
-                return true;
+                if (!active) return true;
+                // Isolamento total: nunca roda o vanilla agregado (Rewired player0 +
+                // InControl ActiveDevice somam P1+P2). Recomputa P1-only sempre,
+                // inclusive unbound (PadRouter usa fallback idx0) e single-pad
+                // (P1Idx=-1 => stick 0, sobra KB/mouse). Igual MoveX/Y.
+                float v = 0f;
+                try { v = P2InputGuard.P1OnlyCameraRotateX(__instance); } catch { v = 0f; }
+                __result = v;
+                return false;
             } catch { return true; }
         }
     }
@@ -931,21 +1107,11 @@ namespace YonderMultiplayerMod.Core
                 if (ReferenceEquals(__instance, null)) return true;
                 bool active = false;
                 try { active = PlayerRegistry.IsP2Active; } catch { active = false; }
-                if (!active) { try { P2InputGuard._camYBlocked = false; } catch { } return true; }
-                bool bound = false;
-                try { bound = PadRouter.IsBound; } catch { bound = false; }
-                if (!bound) { try { P2InputGuard._camYBlocked = false; } catch { } return true; }
-                float p1y = float.NaN; float p2y = float.NaN;
-                try { p1y = PadRouter.GetP1Axis(3); } catch { p1y = float.NaN; }
-                try { p2y = PadRouter.GetP2Axis(3); } catch { p2y = float.NaN; }
-                bool block = false;
-                try { block = P2InputGuard.ShouldBlockP2CamLeak(p1y, p2y, ref P2InputGuard._camYBlocked); } catch { block = false; }
-                if (block)
-                {
-                    __result = 0f;
-                    return false;
-                }
-                return true;
+                if (!active) return true;
+                float v = 0f;
+                try { v = P2InputGuard.P1OnlyCameraRotateY(__instance); } catch { v = 0f; }
+                __result = v;
+                return false;
             } catch { return true; }
         }
     }
